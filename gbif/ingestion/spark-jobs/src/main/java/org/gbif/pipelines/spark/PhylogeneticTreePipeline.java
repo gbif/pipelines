@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -97,17 +98,21 @@ public final class PhylogeneticTreePipeline {
         outputPath,
         datasetKey,
         attempt,
-        readOccurrences(spark, config, datasetKey, attempt),
+        () -> readOccurrences(spark, config, datasetKey, attempt),
         MetadataServiceClient.create(config.getGbifApi()),
         labelMatcher(MultiTaxonomyTransform.create(config)));
   }
 
+  /**
+   * @param occurrences only read if the dataset has trees: reading a path checks it exists, and a
+   *     dataset without trees needs no occurrences
+   */
   static void run(
       SparkSession spark,
       String outputPath,
       String datasetKey,
       int attempt,
-      Dataset<Occurrence> occurrences,
+      Supplier<Dataset<Occurrence>> occurrences,
       MetadataServiceClient registry,
       Function<String, PhylogenyTaxonomy> matchLabel)
       throws IOException {
@@ -126,10 +131,9 @@ public final class PhylogeneticTreePipeline {
     List<TreeNode> nodes = files.stream().flatMap(file -> file.getNodes().stream()).toList();
 
     // 2. Link each node to an occurrence referencing its label, or match its label against the
-    // matching
-    // service, and write
+    // matching service, and write
     Dataset<OccurrencePhylogenetic> occurrencesWithPhylogeneticExtension =
-        linkOccurrenceWithPhylogeneticExtension(occurrences);
+        linkOccurrenceWithPhylogeneticExtension(occurrences.get());
     List<TaxonomicTree> trees =
         PhylogeneticTreeBuilder.build(
             nodes,

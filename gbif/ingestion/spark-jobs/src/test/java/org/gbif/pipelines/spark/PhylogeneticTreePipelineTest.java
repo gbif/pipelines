@@ -16,6 +16,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.SneakyThrows;
@@ -80,7 +81,7 @@ class PhylogeneticTreePipelineTest {
 
   @Test
   void linkNodesTest(@TempDir Path dir) throws Exception {
-    Dataset<Occurrence> occurrences =
+    Supplier<Dataset<Occurrence>> occurrences =
         occurrences(
             occurrence("1001", "Puma_concolor", NEXUS_FILE, "2435099", "Puma concolor (L., 1771)"),
             // wrong file name, linked by label only
@@ -237,7 +238,9 @@ class PhylogeneticTreePipelineTest {
         dir.toString(),
         DATASET_KEY,
         ATTEMPT,
-        occurrences(occurrence("1001", "Puma_concolor", NEXUS_FILE, "2435099", "Puma")),
+        () -> {
+          throw new AssertionError("Occurrences must not be read without trees");
+        },
         registry(Map.of()),
         PhylogeneticTreePipelineTest::matchLabel);
 
@@ -288,8 +291,8 @@ class PhylogeneticTreePipelineTest {
     };
   }
 
-  private static Dataset<Occurrence> occurrences(Occurrence... occurrences) {
-    return spark.createDataset(Arrays.asList(occurrences), Encoders.bean(Occurrence.class));
+  private static Supplier<Dataset<Occurrence>> occurrences(Occurrence... occurrences) {
+    return () -> spark.createDataset(Arrays.asList(occurrences), Encoders.bean(Occurrence.class));
   }
 
   @SneakyThrows
