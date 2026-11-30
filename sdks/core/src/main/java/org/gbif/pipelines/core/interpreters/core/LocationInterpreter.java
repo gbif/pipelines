@@ -134,6 +134,23 @@ public class LocationInterpreter {
   }
 
   /**
+   * Uses the interpreted {@link DwcTerm#decimalLatitude} and {@link DwcTerm#decimalLongitude} terms
+   * to populate {@link GbifTerm#marineRegion} with the identifiers of the Marine Regions (EEZ, IHO
+   * and LME layers) containing the coordinates.
+   */
+  public static BiConsumer<ExtendedRecord, LocationRecord> interpretMarineRegion(
+      KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore) {
+    return (er, lr) -> {
+      if (geocodeKvStore != null && Boolean.TRUE.equals(lr.getHasCoordinate())) {
+        List<String> marineRegions = MarineRegionParser.parseMarineRegions(lr, geocodeKvStore);
+        if (!marineRegions.isEmpty()) {
+          lr.setMarineRegion(marineRegions);
+        }
+      }
+    };
+  }
+
+  /**
    * Uses the interpreted {@link DwcTerm#footprintSRS} and {@link DwcTerm#footprintWKT} terms to
    * populate the footprintWKT in WGS84 projection.
    */

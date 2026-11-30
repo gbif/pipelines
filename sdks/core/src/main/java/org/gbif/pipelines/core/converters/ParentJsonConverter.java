@@ -274,6 +274,7 @@ public class ParentJsonConverter {
         .setFootprintWKT(location.getFootprintWKT())
         .setGeoreferencedBy(location.getGeoreferencedBy())
         .setHigherGeography(location.getHigherGeography())
+        .setMarineRegion(location.getMarineRegion())
         .setGbifRegion(location.getGbifRegion())
         .setPublishedByGbifRegion(location.getPublishedByGbifRegion());
 

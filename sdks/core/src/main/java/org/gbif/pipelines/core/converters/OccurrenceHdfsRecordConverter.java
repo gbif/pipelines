@@ -207,6 +207,7 @@ public class OccurrenceHdfsRecordConverter {
             });
     occurrenceHdfsRecord.setDistancefromcentroidinmeters(
         locationRecord.getDistanceFromCentroidInMeters());
+    occurrenceHdfsRecord.setMarineregion(locationRecord.getMarineRegion());
     occurrenceHdfsRecord.setGbifregion(locationRecord.getGbifRegion());
     occurrenceHdfsRecord.setPublishedbygbifregion(locationRecord.getPublishedByGbifRegion());
     occurrenceHdfsRecord.setHighergeography(locationRecord.getHigherGeography());
