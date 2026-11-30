@@ -48,8 +48,9 @@ public class OccurrencePhylogenetic implements Serializable {
   private PhylogenyTaxonomy taxonomy;
 
   /**
-   * The occurrence of the occurrence, or null if it has no Phylogenetic Material Citation row with
-   * a tip id. Only one row per occurrence is expected, the first one is used.
+   * The tree node an occurrence references, with the occurrence's gbifID and taxonomy, or null if
+   * it has no Phylogenetic Material Citation row with a tip id. Only one row per occurrence is
+   * expected, the first one is used.
    */
   public static OccurrencePhylogenetic from(
       ExtendedRecord verbatim, IdentifierRecord identifier, MultiTaxonRecord taxon) {

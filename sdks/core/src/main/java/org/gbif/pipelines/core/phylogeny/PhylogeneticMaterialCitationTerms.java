@@ -9,8 +9,6 @@ import lombok.NoArgsConstructor;
  *
  * <p>See
  * https://rs.gbif.org/sandbox/extension/gbif/1.0/phylogenetic_material_citation_2026-10-07.xml
- *
- * <p>
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class PhylogeneticMaterialCitationTerms {
