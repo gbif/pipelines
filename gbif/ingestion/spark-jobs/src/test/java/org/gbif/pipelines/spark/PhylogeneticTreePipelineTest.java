@@ -192,7 +192,8 @@ class PhylogeneticTreePipelineTest {
         dir.toString(),
         DATASET_KEY,
         ATTEMPT,
-        occurrences(occurrence("1001", "Puma_concolor", "broken.nwk", "2435099", "Puma")),
+        // no labelled nodes, so the occurrences aren't read
+        PhylogeneticTreePipelineTest::notRead,
         registry(Map.of("broken.nwk", "((A:0.1,B:0.2):0.3,C:0.4;(((")),
         PhylogeneticTreePipelineTest::matchLabel);
 
@@ -295,9 +296,7 @@ class PhylogeneticTreePipelineTest {
             dir.toString(),
             DATASET_KEY,
             ATTEMPT,
-            () -> {
-              throw new AssertionError("Occurrences must not be read without trees");
-            },
+            PhylogeneticTreePipelineTest::notRead,
             registry(Map.of()),
             PhylogeneticTreePipelineTest::matchLabel);
 
@@ -331,6 +330,11 @@ class PhylogeneticTreePipelineTest {
   }
 
   /** Only Canidae matches a taxon */
+  /** Occurrences for a run that must not read them */
+  private static Dataset<Occurrence> notRead() {
+    throw new AssertionError("Occurrences must not be read without labelled nodes");
+  }
+
   private static PhylogenyTaxonomy matchLabel(String label) {
     return label.equals("Canidae")
         ? new PhylogenyTaxonomy("Canidae", "9701", null)

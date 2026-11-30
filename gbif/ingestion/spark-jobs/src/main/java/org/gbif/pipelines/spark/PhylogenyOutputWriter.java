@@ -28,7 +28,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeRow;
-import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.TaxonomicTree;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.Status;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.TreeSummary;
@@ -93,7 +93,7 @@ class PhylogenyOutputWriter {
   }
 
   /** Writes a CSV per tree of a published file, then the file's metadata. */
-  void write(TreeParseResult file, List<TaxonomicTree> trees) throws IOException {
+  void write(TreeParseResult file, List<PhylogeneticTree> trees) throws IOException {
     String directory = uniqueName(file.getFileName(), directories);
     Path dir = Files.createDirectories(attemptDir.resolve(directory));
     PhylogenyFileMetadata metadata =
@@ -112,7 +112,7 @@ class PhylogenyOutputWriter {
 
     Set<String> csvNames = new HashSet<>();
     List<String> conflicts = new ArrayList<>();
-    for (TaxonomicTree tree : trees) {
+    for (PhylogeneticTree tree : trees) {
       String csv = uniqueName(tree.getTreeName(), csvNames) + ".csv";
       writeCsv(dir.resolve(csv), tree.getRows());
       metadata.getTrees().add(summary(tree, csv));
@@ -145,7 +145,7 @@ class PhylogenyOutputWriter {
     return listed;
   }
 
-  private static TreeSummary summary(TaxonomicTree tree, String csv) {
+  private static TreeSummary summary(PhylogeneticTree tree, String csv) {
     return TreeSummary.builder()
         .treeName(tree.getTreeName())
         .csv(csv)
@@ -158,7 +158,7 @@ class PhylogenyOutputWriter {
         .build();
   }
 
-  private static long count(TaxonomicTree tree, NodeType type) {
+  private static long count(PhylogeneticTree tree, NodeType type) {
     return tree.getRows().stream().filter(row -> row.type() == type).count();
   }
 

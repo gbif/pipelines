@@ -3,11 +3,13 @@ package org.gbif.pipelines.core.phylogeny;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeRow;
-import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.TaxonomicTree;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.NodeType;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 import org.junit.Assert;
@@ -20,17 +22,17 @@ public class PhylogeneticTreeBuilderTest {
 
   @Test
   public void fileAndTreeMatchTest() {
-    List<TaxonomicTree> result =
+    List<PhylogeneticTree> result =
         build(
             Arrays.asList(tip("cats.nex", "tree_a", "Puma"), tip("cats.nex", "tree_b", "Puma")),
             Collections.singletonList(occurrence("1", "cats.nex", "tree_a", "Puma", "10")));
 
-    TaxonomicTree treeA = tree(result, "cats.nex", "tree_a");
+    PhylogeneticTree treeA = tree(result, "cats.nex", "tree_a");
     Assert.assertEquals("10", row(treeA, "Puma").taxonomy().getTaxonKey());
     Assert.assertEquals(1, treeA.getMatchedByOccurrence());
 
     // the occurrence names tree_a, so in tree_b the label is matched instead
-    TaxonomicTree treeB = tree(result, "cats.nex", "tree_b");
+    PhylogeneticTree treeB = tree(result, "cats.nex", "tree_b");
     Assert.assertEquals(NO_MATCH, row(treeB, "Puma").taxonomy());
     Assert.assertEquals(0, treeB.getMatchedByOccurrence());
     Assert.assertEquals(1, treeB.getUnmatched());
@@ -38,7 +40,7 @@ public class PhylogeneticTreeBuilderTest {
 
   @Test
   public void emptyTreeNameLinksEveryTreeOfTheFileTest() {
-    List<TaxonomicTree> result =
+    List<PhylogeneticTree> result =
         build(
             Arrays.asList(tip("cats.nex", "tree_a", "Puma"), tip("cats.nex", "tree_b", "Puma")),
             Collections.singletonList(occurrence("1", "cats.nex", null, "Puma", "10")));
@@ -49,14 +51,14 @@ public class PhylogeneticTreeBuilderTest {
 
   @Test
   public void otherFileIsNotLinkedTest() {
-    List<TaxonomicTree> result =
+    List<PhylogeneticTree> result =
         build(
             Collections.singletonList(tip("cats.nex", "tree1", "Puma")),
             Arrays.asList(
                 occurrence("1", "dogs.nex", null, "Puma", "10"),
                 occurrence("2", null, null, "Puma", "20")));
 
-    TaxonomicTree tree = tree(result, "cats.nex", "tree1");
+    PhylogeneticTree tree = tree(result, "cats.nex", "tree1");
     Assert.assertEquals(NO_MATCH, row(tree, "Puma").taxonomy());
     Assert.assertEquals(0, tree.getMatchedByOccurrence());
     Assert.assertEquals(1, tree.getUnmatched());
@@ -64,7 +66,7 @@ public class PhylogeneticTreeBuilderTest {
 
   @Test
   public void otherFileIsIgnoredTest() {
-    List<TaxonomicTree> result =
+    List<PhylogeneticTree> result =
         build(
             Collections.singletonList(tip("cats.nex", "tree1", "Puma")),
             Arrays.asList(
@@ -72,7 +74,7 @@ public class PhylogeneticTreeBuilderTest {
                 occurrence("1", "dogs.nex", null, "Puma", "10"),
                 occurrence("2", "cats.nex", null, "Puma", "20")));
 
-    TaxonomicTree tree = tree(result, "cats.nex", "tree1");
+    PhylogeneticTree tree = tree(result, "cats.nex", "tree1");
     Assert.assertEquals("20", row(tree, "Puma").taxonomy().getTaxonKey());
     Assert.assertEquals(1, tree.getMatchedByOccurrence());
     Assert.assertTrue(tree.getConflicts().isEmpty());
@@ -80,21 +82,21 @@ public class PhylogeneticTreeBuilderTest {
 
   @Test
   public void tieWithSameTaxonKeyIsNotAConflictTest() {
-    List<TaxonomicTree> result =
+    List<PhylogeneticTree> result =
         build(
             Collections.singletonList(tip("cats.nex", "tree1", "Puma")),
             Arrays.asList(
                 occurrence("1002", "cats.nex", null, "Puma", "10"),
                 occurrence("1001", "cats.nex", null, "Puma", "10")));
 
-    TaxonomicTree tree = tree(result, "cats.nex", "tree1");
+    PhylogeneticTree tree = tree(result, "cats.nex", "tree1");
     Assert.assertEquals("10", row(tree, "Puma").taxonomy().getTaxonKey());
     Assert.assertTrue(tree.getConflicts().isEmpty());
   }
 
   @Test
   public void tieWithDifferentTaxonKeysIsAConflictTest() {
-    List<TaxonomicTree> result =
+    List<PhylogeneticTree> result =
         build(
             Collections.singletonList(tip("cats.nex", "tree1", "Puma")),
             Arrays.asList(
@@ -103,7 +105,7 @@ public class PhylogeneticTreeBuilderTest {
                 occurrence("999", "cats.nex", null, "Puma", "10"),
                 occurrence("1001", "cats.nex", null, "Puma", "10")));
 
-    TaxonomicTree tree = tree(result, "cats.nex", "tree1");
+    PhylogeneticTree tree = tree(result, "cats.nex", "tree1");
     Assert.assertEquals("10", row(tree, "Puma").taxonomy().getTaxonKey());
     Assert.assertEquals(
         Collections.singletonList(
@@ -133,13 +135,53 @@ public class PhylogeneticTreeBuilderTest {
   }
 
   @Test
+  public void treeWithoutLabelledNodesTest() {
+    TreeParseResult file =
+        TreeParseResult.builder()
+            .fileName("cats.nex")
+            .treeNames(new ArrayList<>(Arrays.asList("tree_a", "tree_b")))
+            .nodes(new ArrayList<>(Collections.singletonList(tip("cats.nex", "tree_a", "Puma"))))
+            .build();
+
+    List<PhylogeneticTree> result =
+        PhylogeneticTreeBuilder.build(
+            Collections.singletonList(file), occurrencesOf(List.of()), label -> NO_MATCH);
+
+    // tree_b has no labelled nodes, it's still returned, in file order, with no rows
+    Assert.assertEquals(2, result.size());
+    Assert.assertEquals("tree_a", result.get(0).getTreeName());
+    Assert.assertEquals(1, result.get(0).getRows().size());
+    Assert.assertEquals("tree_b", result.get(1).getTreeName());
+    Assert.assertTrue(result.get(1).getRows().isEmpty());
+  }
+
+  @Test
+  public void noLabelledNodesDoesNotReadOccurrencesTest() {
+    TreeParseResult invalid =
+        TreeParseResult.builder()
+            .fileName("broken.nwk")
+            .status(TreeParseResult.Status.INVALID)
+            .build();
+
+    List<PhylogeneticTree> result =
+        PhylogeneticTreeBuilder.build(
+            Collections.singletonList(invalid),
+            labels -> {
+              throw new AssertionError("Occurrences must not be read without labelled nodes");
+            },
+            label -> NO_MATCH);
+
+    Assert.assertTrue(result.isEmpty());
+  }
+
+  @Test
   public void unmatchedNodeTest() {
-    List<TaxonomicTree> result =
+    List<PhylogeneticTree> result =
         build(
             Arrays.asList(tip("cats.nex", "tree1", "Puma"), tip("cats.nex", "tree1", "Felis")),
             Collections.singletonList(occurrence("1", "cats.nex", null, "Puma", "10")));
 
-    TaxonomicTree tree = tree(result, "cats.nex", "tree1");
+    PhylogeneticTree tree = tree(result, "cats.nex", "tree1");
     // tips keep the order of the tree
     Assert.assertEquals(
         Arrays.asList(
@@ -152,14 +194,14 @@ public class PhylogeneticTreeBuilderTest {
 
   @Test
   public void internalNodeTest() {
-    List<TaxonomicTree> result =
+    List<PhylogeneticTree> result =
         build(
             Arrays.asList(
                 node("cats.nex", "tree1", "Felidae", NodeType.INTERNAL),
                 tip("cats.nex", "tree1", "Puma")),
             Collections.singletonList(occurrence("1", "cats.nex", null, "Felidae", "9703")));
 
-    TaxonomicTree tree = tree(result, "cats.nex", "tree1");
+    PhylogeneticTree tree = tree(result, "cats.nex", "tree1");
     Assert.assertEquals(
         Arrays.asList(
             new NodeRow(
@@ -179,9 +221,9 @@ public class PhylogeneticTreeBuilderTest {
               : NO_MATCH;
         };
 
-    List<TaxonomicTree> result =
+    List<PhylogeneticTree> result =
         PhylogeneticTreeBuilder.build(
-            Arrays.asList(
+            files(
                 node("cats.nex", "tree1", "Felidae", NodeType.INTERNAL),
                 tip("cats.nex", "tree1", "Puma"),
                 tip("cats.nex", "tree1", "clade_x"),
@@ -190,7 +232,7 @@ public class PhylogeneticTreeBuilderTest {
                 Collections.singletonList(occurrence("1", "cats.nex", null, "Puma", "10"))),
             matchLabel);
 
-    TaxonomicTree tree = tree(result, "cats.nex", "tree1");
+    PhylogeneticTree tree = tree(result, "cats.nex", "tree1");
     Assert.assertEquals(
         Arrays.asList(
             new NodeRow(
@@ -207,9 +249,29 @@ public class PhylogeneticTreeBuilderTest {
   }
 
   /** Matches with a label matcher that never finds a taxon */
-  private static List<TaxonomicTree> build(
+  private static List<PhylogeneticTree> build(
       List<TreeNode> treeNodes, List<OccurrencePhylogenetic> occurrences) {
-    return PhylogeneticTreeBuilder.build(treeNodes, occurrencesOf(occurrences), label -> NO_MATCH);
+    return PhylogeneticTreeBuilder.build(
+        files(treeNodes), occurrencesOf(occurrences), label -> NO_MATCH);
+  }
+
+  /** The parsed files of the nodes, with their tree names in the order of the nodes */
+  private static List<TreeParseResult> files(TreeNode... nodes) {
+    return files(Arrays.asList(nodes));
+  }
+
+  private static List<TreeParseResult> files(List<TreeNode> nodes) {
+    Map<String, TreeParseResult> files = new LinkedHashMap<>();
+    for (TreeNode node : nodes) {
+      TreeParseResult file =
+          files.computeIfAbsent(
+              node.getFileName(), name -> TreeParseResult.builder().fileName(name).build());
+      if (!file.getTreeNames().contains(node.getTreeName())) {
+        file.getTreeNames().add(node.getTreeName());
+      }
+      file.getNodes().add(node);
+    }
+    return new ArrayList<>(files.values());
   }
 
   /** Like the Spark join: the occurrences referencing the given labels */
@@ -237,14 +299,15 @@ public class PhylogeneticTreeBuilderTest {
         .build();
   }
 
-  private static TaxonomicTree tree(List<TaxonomicTree> trees, String fileName, String treeName) {
+  private static PhylogeneticTree tree(
+      List<PhylogeneticTree> trees, String fileName, String treeName) {
     return trees.stream()
         .filter(t -> t.getFileName().equals(fileName) && t.getTreeName().equals(treeName))
         .findFirst()
         .orElseThrow();
   }
 
-  private static NodeRow row(TaxonomicTree tree, String label) {
+  private static NodeRow row(PhylogeneticTree tree, String label) {
     return tree.getRows().stream().filter(r -> r.label().equals(label)).findFirst().orElseThrow();
   }
 }

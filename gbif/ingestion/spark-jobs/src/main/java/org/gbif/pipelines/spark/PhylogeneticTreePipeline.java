@@ -28,7 +28,6 @@ import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,11 +51,10 @@ import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.phylogeny.OccurrencePhylogenetic;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder;
-import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.TaxonomicTree;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeReader;
 import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult;
-import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 import org.gbif.pipelines.core.utils.ModelUtils;
 import org.gbif.pipelines.core.ws.metadata.MetadataServiceClient;
 import org.gbif.pipelines.core.ws.metadata.response.PhylogenyFile;
@@ -78,7 +76,7 @@ import org.gbif.pipelines.transform.MultiTaxonomyTransform;
  *
  * <ul>
  *   <li><b>tree side</b>, the registry: the tree files published with the dataset ({@code files}),
- *       parsed into their labelled nodes ({@link TreeNode}, {@code nodes});
+ *       parsed into their trees and labelled nodes ({@link TreeParseResult});
  *   <li><b>occurrence side</b>, the interpreted occurrences: the node each occurrence says it is
  *       ({@link OccurrencePhylogenetic}, {@code occurrencesWithPhylogeneticExtension}), with its
  *       taxonomy. The referenced file, tree and label may not exist in the trees.
@@ -166,30 +164,23 @@ public final class PhylogeneticTreePipeline {
       log.info("No phylogenetic trees published with {}", datasetKey);
       return metrics(files, List.of());
     }
-    List<TreeNode> nodes = files.stream().flatMap(file -> file.getNodes().stream()).toList();
 
     // 2. Link each node to an occurrence referencing its label, or match its label against the
     // matching service, and write
-    Dataset<OccurrencePhylogenetic> occurrencesWithPhylogeneticExtension =
-        linkOccurrenceWithPhylogeneticExtension(occurrences.get());
-    List<TaxonomicTree> trees =
-        withEmptyTrees(
+    List<PhylogeneticTree> trees =
+        PhylogeneticTreeBuilder.build(
             files,
-            PhylogeneticTreeBuilder.build(
-                nodes,
-                labels ->
-                    matchOccurrencesWithTreeLabels(
-                        spark, occurrencesWithPhylogeneticExtension, labels),
-                matchLabel));
+            labels -> matchOccurrencesWithTreeLabels(spark, occurrences, labels),
+            matchLabel);
     PhylogenyOutputWriter writer = new PhylogenyOutputWriter(outputPath, datasetKey, attempt);
     for (TreeParseResult file : files) {
-      writer.write(file, treesOf(file, trees));
+      writer.write(file, selectFileTrees(file, trees));
     }
     return metrics(files, trees);
   }
 
   /** Counts of the files and the nodes of their trees, all 0 for a dataset without trees. */
-  static Map<String, Long> metrics(List<TreeParseResult> files, List<TaxonomicTree> trees) {
+  static Map<String, Long> metrics(List<TreeParseResult> files, List<PhylogeneticTree> trees) {
     Map<String, Long> metrics = new LinkedHashMap<>();
     metrics.put(PHYLOGENY_FILES_COUNT, (long) files.size());
     metrics.put(PHYLOGENY_REPAIRED_FILES_COUNT, count(files, TreeParseResult.Status.REPAIRED));
@@ -198,10 +189,11 @@ public final class PhylogeneticTreePipeline {
     metrics.put(PHYLOGENY_NODES_COUNT, sum(trees, tree -> tree.getRows().size()));
     metrics.put(
         PHYLOGENY_NODES_MATCHED_BY_OCCURRENCE_COUNT,
-        sum(trees, TaxonomicTree::getMatchedByOccurrence));
+        sum(trees, PhylogeneticTree::getMatchedByOccurrence));
     metrics.put(
-        PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT, sum(trees, TaxonomicTree::getMatchedByTaxonomy));
-    metrics.put(PHYLOGENY_NODES_UNMATCHED_COUNT, sum(trees, TaxonomicTree::getUnmatched));
+        PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT,
+        sum(trees, PhylogeneticTree::getMatchedByTaxonomy));
+    metrics.put(PHYLOGENY_NODES_UNMATCHED_COUNT, sum(trees, PhylogeneticTree::getUnmatched));
     metrics.put(PHYLOGENY_CONFLICTS_COUNT, sum(trees, tree -> tree.getConflicts().size()));
     return metrics;
   }
@@ -210,7 +202,7 @@ public final class PhylogeneticTreePipeline {
     return files.stream().filter(file -> file.getStatus() == status).count();
   }
 
-  private static long sum(List<TaxonomicTree> trees, ToLongFunction<TaxonomicTree> count) {
+  private static long sum(List<PhylogeneticTree> trees, ToLongFunction<PhylogeneticTree> count) {
     return trees.stream().mapToLong(count).sum();
   }
 
@@ -219,9 +211,9 @@ public final class PhylogeneticTreePipeline {
    * are collected to the driver. left_semi keeps them without adding any column.
    */
   private static List<OccurrencePhylogenetic> matchOccurrencesWithTreeLabels(
-      SparkSession spark,
-      Dataset<OccurrencePhylogenetic> occurrencesWithPhylogeneticExtension,
-      Set<String> labels) {
+      SparkSession spark, Supplier<Dataset<Occurrence>> occurrences, Set<String> labels) {
+    Dataset<OccurrencePhylogenetic> occurrencesWithPhylogeneticExtension =
+        linkOccurrenceWithPhylogeneticExtension(occurrences.get());
     Dataset<Row> labelRows =
         spark.createDataset(new ArrayList<>(labels), Encoders.STRING()).toDF("label");
     return occurrencesWithPhylogeneticExtension
@@ -306,28 +298,8 @@ public final class PhylogeneticTreePipeline {
     }
   }
 
-  /**
-   * Every tree of the files, in the order of the files: the built trees, and an empty one for each
-   * tree without labelled nodes, which the builder doesn't see. So every parsed tree has a CSV and
-   * a summary in the metadata, with 0 nodes.
-   */
-  static List<TaxonomicTree> withEmptyTrees(
-      List<TreeParseResult> files, List<TaxonomicTree> built) {
-    Map<String, TaxonomicTree> byKey = new HashMap<>();
-    built.forEach(tree -> byKey.put(tree.getFileName() + "/" + tree.getTreeName(), tree));
-    return files.stream()
-        .flatMap(
-            file ->
-                file.getTreeNames().stream()
-                    .map(
-                        name ->
-                            byKey.getOrDefault(
-                                file.getFileName() + "/" + name,
-                                new TaxonomicTree(file.getFileName(), name))))
-        .toList();
-  }
-
-  private static List<TaxonomicTree> treesOf(TreeParseResult file, List<TaxonomicTree> trees) {
+  private static List<PhylogeneticTree> selectFileTrees(
+      TreeParseResult file, List<PhylogeneticTree> trees) {
     return trees.stream().filter(tree -> tree.getFileName().equals(file.getFileName())).toList();
   }
 }

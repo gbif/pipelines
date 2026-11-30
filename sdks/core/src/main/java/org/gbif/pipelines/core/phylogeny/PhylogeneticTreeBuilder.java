@@ -64,7 +64,7 @@ public final class PhylogeneticTreeBuilder {
 
   /** The labelled nodes of one tree, with how each was linked. */
   @Data
-  public static class TaxonomicTree {
+  public static class PhylogeneticTree {
     private final String fileName;
     private final String treeName;
 
@@ -115,18 +115,36 @@ public final class PhylogeneticTreeBuilder {
               OccurrencePhylogenetic::getGbifId, Comparator.nullsLast(Comparator.naturalOrder()));
 
   /**
-   * @param nodes tree side: the labelled nodes of all the trees published with the dataset
+   * @param files tree side: the parsed tree files published with the dataset
    * @param matchOccurrencesWithTreeLabels occurrence side: the occurrences with any of the given
    *     labels as tip id, whatever file or tree they name. Called once, with the distinct labels of
-   *     the nodes.
+   *     the nodes, and not called when there are no labelled nodes.
    * @param matchLabel taxonomy of a label, for the nodes no occurrence references. Called once per
    *     distinct label.
-   * @return one per tree, in the order of the nodes
+   * @return one per parsed tree, in the order of the files, also the trees without labelled nodes
+   *     (with no rows), so every tree gets a CSV
    */
-  public static List<TaxonomicTree> build(
-      List<TreeNode> nodes,
+  public static List<PhylogeneticTree> build(
+      List<TreeParseResult> files,
       Function<Set<String>, List<OccurrencePhylogenetic>> matchOccurrencesWithTreeLabels,
       Function<String, PhylogenyTaxonomy> matchLabel) {
+
+    // every tree, also the ones without labelled nodes. Key "fileName/treeName", in file order
+    Map<String, PhylogeneticTree> trees = new LinkedHashMap<>();
+    for (TreeParseResult file : files) {
+      file.getTreeNames()
+          .forEach(
+              name ->
+                  trees.put(
+                      key(file.getFileName(), name),
+                      new PhylogeneticTree(file.getFileName(), name)));
+    }
+
+    List<TreeNode> nodes = files.stream().flatMap(file -> file.getNodes().stream()).toList();
+    if (nodes.isEmpty()) {
+      // nothing to link, so the occurrences aren't read
+      return new ArrayList<>(trees.values());
+    }
 
     // get tree labels
     Set<String> labels = nodes.stream().map(TreeNode::getLabel).collect(Collectors.toSet());
@@ -136,16 +154,11 @@ public final class PhylogeneticTreeBuilder {
         matchOccurrencesWithTreeLabels.apply(labels).stream()
             .collect(Collectors.groupingBy(OccurrencePhylogenetic::getTipId));
 
-    // key "fileName/treeName", in the order the trees are found
-    Map<String, TaxonomicTree> trees = new LinkedHashMap<>();
     // the same label can be in several trees
     Map<String, PhylogenyTaxonomy> labelTaxonomies = new HashMap<>();
 
     for (TreeNode node : nodes) {
-      TaxonomicTree tree =
-          trees.computeIfAbsent(
-              node.getFileName() + "/" + node.getTreeName(),
-              key -> new TaxonomicTree(node.getFileName(), node.getTreeName()));
+      PhylogeneticTree tree = trees.get(key(node.getFileName(), node.getTreeName()));
       List<OccurrencePhylogenetic> occurrencePhylogenetics =
           occurrencesByLabel.getOrDefault(node.getLabel(), List.of()).stream()
               .filter(occurrence -> matchesTree(occurrence, node))
@@ -160,13 +173,17 @@ public final class PhylogeneticTreeBuilder {
     return new ArrayList<>(trees.values());
   }
 
+  private static String key(String fileName, String treeName) {
+    return fileName + "/" + treeName;
+  }
+
   /**
    * Links the node to the first of the occurrences referencing it.
    *
    * @param occurrencePhylogenetics sorted, not empty
    */
   private static void link(
-      TaxonomicTree tree, TreeNode node, List<OccurrencePhylogenetic> occurrencePhylogenetics) {
+      PhylogeneticTree tree, TreeNode node, List<OccurrencePhylogenetic> occurrencePhylogenetics) {
     tree.addLinked(node, occurrencePhylogenetics.get(0));
     if (haveDifferentTaxonKeys(occurrencePhylogenetics)) {
       tree.getConflicts().add(conflictMessage(node, occurrencePhylogenetics));
