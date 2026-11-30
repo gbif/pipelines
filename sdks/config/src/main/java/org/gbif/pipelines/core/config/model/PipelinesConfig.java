@@ -129,6 +129,8 @@ public class PipelinesConfig implements Serializable {
 
   private DnaConfig dnaConfig = new DnaConfig();
 
+  private PhylogenyConfig phylogenyConfig = new PhylogenyConfig();
+
   private TableBuildConfig tableBuildConfig = new TableBuildConfig();
 
   /**

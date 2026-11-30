@@ -7,19 +7,25 @@ rowType: `http://rs.gbif.org/terms/1.0/PhylogeneticMaterialCitation`
 
 Datasets publish a phylogenetic tree (Newick or Nexus) through the registry. The Phylogenetic
 Material Citation extension links each occurrence to a tip of that tree. It is only a link:
-`phylogeneticTreeTipID`, `phylogeneticTreeFileName`, `phylogeneticTreeName`.
+`phylogeneticTreeTipLabel`, `phylogeneticTreeFileName`, `phylogeneticTreeName`.
 
 After `runTransforms` in `OccurrenceInterpretationPipeline`:
 
 1. fetch the dataset's tree files from the registry;
-2. traverse each tree and, for every tip, find the occurrence whose extension row points to it,
-   linking whenever possible (see "Tip matching rules");
-3. take from that occurrence's interpreted taxonomy the 3 columns we need:
+2. build each tree with the taxonomy of every labelled node (tips and internal nodes, e.g. a clade
+   named `Felidae`; support values like `0.95` are skipped):
+   - if an occurrence's extension row points to the node, take its interpreted taxonomy, linking
+     whenever possible (see "Tip matching rules");
+   - otherwise match the node label against the default checklist (`MultiTaxonomyTransform`, as
+     the `scientificName` of a record). The label is sent as it is, matching-ws cleans it. If the
+     match fails, the label is still the row id, `scientificName` and `taxonKey` are empty and
+     `matchIssues` says why (e.g. `TAXON_MATCH_NONE`);
+3. the taxonomy has the 3 columns we need:
    - `scientificName`
    - `taxonKey` (the most specific usage key, no higher classification)
    - `matchIssues`
-4. write one CSV per tree (tip id + those 3 columns);
-5. tips with no linked occurrence: run a taxonomy match on the tip label (**TODO**).
+4. write one CSV per tree (node label + node type + those 3 columns) and a `metadata.json` per tree
+   file, as plain files (local disk or NFS), so a web service can serve them.
 
 Occurrence records are **not** modified. This step only produces the tree enrichment output.
 
@@ -41,7 +47,7 @@ Occurrence records are **not** modified. This step only produces the tree enrich
 ## Tip matching rules
 
 The goal is to link whenever possible. For each tip `T` of tree `N` in file `F`, the candidate
-occurrences are those whose extension row has `phylogeneticTreeTipID == T`, ranked:
+occurrences are those whose extension row has `phylogeneticTreeTipLabel == T`, ranked:
 
 1. **File match.** `phylogeneticTreeFileName == F`, and `phylogeneticTreeName` is either `N` or
    empty. An empty tree name links to tip `T` in every tree of `F`.
@@ -49,9 +55,9 @@ occurrences are those whose extension row has `phylogeneticTreeTipID == T`, rank
    file name or tree name. This covers wrong or missing file names, renamed files, and conflicting
    tree names.
 
-- If several occurrences share the best rank for a tip, take the one with the lowest internal
-  gbifID (`Occurrence.id`, not `dwc:occurrenceID`). This is only a tie-breaker, so reruns produce
-  the same CSV. It can happen when several specimens cite the same tip, with duplicate records, or
+- If several occurrences share the best rank for a tip, take the one with the lowest gbifID
+  (`IdentifierRecord.internalId`, compared as a number). This is only a tie-breaker, so reruns produce
+  the same CSV. It can happen when several specimens reference the same tip, with duplicate records, or
   with tip-ID-only matches across files.
   - Tied occurrences with the **same** `taxonKey`: not a conflict, because the CSV row is the same
     whichever we pick. Nothing is recorded.
@@ -83,7 +89,7 @@ occurrences are those whose extension row has `phylogeneticTreeTipID == T`, rank
 ### 1. Hardcoded extension terms
 
 - New `PhylogeneticMaterialCitationTerms` constants class in `sdks/core` with the rowType and the 3
-  term URIs: `http://rs.gbif.org/terms/1.0/phylogeneticTreeTipID`, `.../phylogeneticTreeFileName`
+  term URIs: `http://rs.gbif.org/terms/1.0/phylogeneticTreeTipLabel`, `.../phylogeneticTreeFileName`
   and `.../phylogeneticTreeName`.
 - `// TODO replace with dwc-api terms`.
 
@@ -99,11 +105,12 @@ in `extensionsAllowedForVerbatimSet`. Add the rowType to:
 ### 3. Registry client for phylogeny files
 
 - `MetadataService` (`sdks/core/.../ws/metadata/MetadataService.java`) gets two new calls:
-  - `@GET("/v1/experimental/dataset/{datasetId}/phylogeny") Call<List<PhylogenyFile>> getPhylogenyFiles(...)`
-  - `@GET("/v1/experimental/dataset/{datasetId}/phylogeny/{fileName}") @Streaming Call<ResponseBody> getPhylogenyFile(...)`
+  - `@GET("/v1/experimental/dataset/{datasetKey}/phylogeny") Call<List<PhylogenyFile>> getPhylogenyFiles(...)`
+  - `@GET("/v1/experimental/dataset/{datasetKey}/phylogeny/{fileName}") @Streaming Call<ResponseBody> getPhylogenyFile(...)`
 - New `ws/metadata/response/PhylogenyFile` POJO with `fileName`, `size`, `format`, `error`,
   `trees`, `treesTruncated` and `isValid`.
-- `MetadataServiceClient`: matching methods that reuse `performCall`.
+- `MetadataServiceClient`: `getPhylogenyFiles(datasetKey)` and
+  `getPhylogenyFileContent(datasetKey, fileName)`, which reuse `performCall`.
 - Skip everything when `config.isBypassRegistry()`.
 
 ### 4. Tree reading with BioJava
@@ -118,10 +125,11 @@ in `extensionsAllowedForVerbatimSet`. Add the rowType to:
   - A missing or unsupported format makes the file `INVALID` with "Unsupported format: X".
   - `TreeParseResult.format` records the format used, for the metadata file.
 - New `PhylogeneticTreeReader` in `sdks/core`. It takes the file content and `format`, parses with
-  the forester Newick/Nexus parser, and iterates the external nodes of each tree. It returns a
-  `TreeParseResult` with:
-  - `tips`: a `List<TreeTip>` (nested in `TreeParseResult`), where `TreeTip` holds `fileName`, `treeName`, `tipId` (the node
-    name) and the label;
+  the forester Newick/Nexus parser, and iterates all the nodes of each tree in preorder. It returns
+  a `TreeParseResult` with:
+  - `nodes`: a `List<TreeNode>` (nested in `TreeParseResult`), where `TreeNode` holds `fileName`,
+    `treeName`, `label` and `type` (`TIP` or `INTERNAL`). Unlabelled nodes, and internal nodes
+    whose label is a support value (`95`, `0.95`, `1/74`), are skipped;
   - `status`: `VALID`, `REPAIRED` or `INVALID`;
   - `repairsApplied`: the names of the repairs that were applied, e.g. `EXPONENT_UNDERSCORE`;
   - `errors`: the parser error messages, both from the first attempt and, if any, the retry.
@@ -149,52 +157,57 @@ in `extensionsAllowedForVerbatimSet`. Add the rowType to:
 
 ### 5. Spark step: `PhylogeneticTreePipeline`
 
-New `PhylogeneticTreePipeline.run(spark, config, datasetId, attempt, interpreted)`:
+New `PhylogeneticTreePipeline.run(spark, config, datasetKey, attempt)` in `spark-jobs`. It reads
+the attempt's interpreted occurrences from `SIMPLE_OCCURRENCE`, so it can also run alone. Trees
+are small, so they are downloaded, parsed and built on the driver; Spark is only used to find the
+occurrences referencing a node label. The rules are plain Java (`PhylogeneticTreeBuilder` in
+`sdks/core`), so they are unit-tested without Spark.
 
-1. **Occurrence side.** Map `interpreted` (`Dataset<Occurrence>`) to rows of `occurrenceId`,
-   `fileName`, `treeName`, `tipId`, `scientificName`, `taxonKey` and `matchIssues`:
-   - read the extension row from `verbatim` (`ExtendedRecord`), and drop occurrences without it;
-   - read the default-checklist `TaxonRecord` from `taxon` (`MultiTaxonRecord`).
+`run` starts from the trees, not from the occurrences: every labelled node gets a row, whether an
+occurrence references it or not.
 
-   If no occurrence has the extension, return early so we make no registry calls.
-2. **Tree side, on the driver.**
-   - Call `/phylogeny`.
-   - Download **every** file the registry lists for the dataset, not only those named in the
-     extension rows, because the tip-ID-only fallback can match tips in any file. Parse each one
-     with `PhylogeneticTreeReader` and build a `Dataset<TreeTip>`. Trees are small (around 10k
-     tips).
-   - Log a warning for files referenced by occurrences but missing in the registry, and for files
-     skipped because they couldn't be parsed or repaired. Neither writes a CSV, but both get a
-     metadata file (step 5). Rows pointing at a missing file can still be linked through the
-     tip-ID-only fallback.
-3. **Join**, following the tip matching rules:
-   - Left join tips with occurrence rows on `tipId` only.
-   - Compute `matchRank`:
-     - `1` when `fileName` matches and `treeName` is equal or empty on the row;
-     - `2` otherwise.
-   - Keep one occurrence per `(fileName, treeName, tipId)` with a window
-     `row_number() over (partition by fileName, treeName, tipId order by matchRank, occurrenceId)`.
-   - Conflicts: over the same partition, restricted to the candidates at the best rank, count the
-     distinct `taxonKey`s. A tip is a conflict only when that count is greater than 1. Collect the
-     conflicting tips with their candidate gbifIDs and taxonKeys for the metadata warnings, capped
-     at e.g. 100 listed so the file stays small. The count is always exact.
-   - Tips without an occurrence: `// TODO taxonomy match on tip label`. For now leave the columns
-     empty.
-   - Log counts of tips matched at rank 1, tips matched at rank 2, unmatched tips, conflicts, and
-     extension rows that didn't link to any tip.
-4. **Write to HDFS.** Exactly one CSV file per tree, at
-   `{phylogenyConfig.outputPath}/{datasetKey}/{attempt}/{fileName}/{treeName}.csv`, with a header
-   and the columns `tipId,scientificName,taxonKey,matchIssues`.
-   - Spark writes `coalesce(1)` with header on to a temp directory, e.g.
-     `{datasetKey}/{attempt}/{fileName}/_tmp_{treeName}`.
-   - Rename the single `part-*.csv` to `{treeName}.csv` with the Hadoop `FileSystem`, overwriting
-     any existing file, then delete the temp directory.
+1. **Tree side (driver).**
+   - Call `/phylogeny` and download **every** listed file. Parse each one with
+     `PhylogeneticTreeReader`. A file that can't be downloaded is treated as `INVALID`
+     ("Download failed: ..."). If the dataset has no files, return early so the occurrences are
+     not read.
+2. **Occurrence side (Spark).** Map the interpreted occurrences (`Dataset<Occurrence>`) to
+   `OccurrencePhylogenetic`s (`sdks/core`): `gbifId`, `fileName`, `treeName`, `tipId` and the
+   occurrence's taxonomy (`PhylogenyTaxonomy`).
+   - The extension row comes from `verbatim` (`ExtendedRecord`), the gbifID from `identifier`
+     (`IdentifierRecord.internalId`), the taxonomy from the default-checklist `TaxonRecord` in
+     `taxon` (`MultiTaxonRecord`). Occurrences without the extension or a tip id are dropped.
+   - A `left_semi` join with the node labels keeps only the occurrences referencing a label in the
+     trees, and only those are collected to the driver.
+3. **Build the trees (driver)** with `PhylogeneticTreeBuilder.build(nodes,
+   matchOccurrencesWithTreeLabels, matchLabel)`, following the tip matching rules. It returns a
+   `TaxonomicTree` per tree: its rows (`NodeRow`: label, node type, taxonomy), the counts (by
+   file, by label only, by taxonomy, unmatched) and the conflicts.
+   - `matchOccurrencesWithTreeLabels` is the Spark join of step 2, called once with the distinct
+     labels of the nodes. It's a function so `sdks/core` doesn't depend on Spark.
+   - `matchLabel` gives the taxonomy of the nodes no occurrence references: the interpretation's
+     `MultiTaxonomyTransform`, with the label as `scientificName`; the default checklist's record
+     is used. Each distinct label is matched once. It's a parameter so tests don't need the
+     matching service.
+   - Counts per tree are logged at `info`.
+4. **Write (driver, `PhylogenyOutputWriter`).** Plain files written with `java.nio`, not HDFS:
+   `outputPath` is a local path, e.g. an NFS mount that a web service also reads, and only the
+   driver needs it mounted. The output directory of the attempt
+   (`{phylogenyConfig.outputPath}/{datasetKey}/{attempt}`) is deleted first, so a rerun doesn't
+   leave files of trees that are gone.
+   - TODO: write to a temporary directory and rename it at the end, so the web service never
+     reads a half-written attempt.
+   - Exactly one CSV per tree, written directly (no Spark `coalesce(1)` and rename), at
+     `{datasetKey}/{attempt}/{fileName}/{treeName}.csv`, with a header and the columns
+     `label,nodeType,scientificName,taxonKey,matchIssues`. Values with commas, quotes or newlines are
+     quoted (scientific names with authorship contain commas).
+   - File and tree names are made safe as path segments (characters other than
+     `A-Za-z0-9._-` become `_`); the `csv` field of the metadata has the actual name.
 5. **Write the metadata file.** One `metadata.json` per tree file, in the same directory as its
    CSVs: `{phylogenyConfig.outputPath}/{datasetKey}/{attempt}/{fileName}/metadata.json`.
-   - Written for every tree file referenced by the extension, including skipped ones (`INVALID`,
-     `NOT_FOUND`), so problems are visible without reading the logs.
-   - Written with the Hadoop `FileSystem` and Jackson (`MAPPER`) from the driver, not Spark.
-     Overwrite if it exists.
+   - Written for every published file, so problems are visible without reading the logs. It is
+     also the index of the file's directory for the web service: tree name → CSV name.
+   - Written with Jackson from the driver.
    - Content (a `PhylogenyFileMetadata` POJO):
 
      ```json
@@ -213,13 +226,14 @@ New `PhylogeneticTreePipeline.run(spark, config, datasetId, attempt, interpreted
            "treeName": "UNTITLED",
            "csv": "UNTITLED.csv",
            "tips": 9524,
+           "internalNodes": 0,
            "matchedByFile": 9050,
-           "matchedByTipIdOnly": 50,
-           "unmatchedTips": 424,
+           "matchedByLabelOnly": 50,
+           "matchedByTaxonomy": 400,
+           "unmatched": 24,
            "conflicts": 2
          }
        ],
-       "extensionRowsNotLinked": 3,
        "created": "2026-11-12T10:00:00Z"
      }
      ```
@@ -230,48 +244,54 @@ New `PhylogeneticTreePipeline.run(spark, config, datasetId, attempt, interpreted
        error are always present;
      - `INVALID`: couldn't be fixed, so it was skipped; there's no CSV, `trees` is empty, and the
        warnings hold the parser errors;
-     - `NOT_FOUND`: referenced by the extension but not listed by the registry `/phylogeny`
-       endpoint.
    - `warnings` collects every warning logged for that file (the same messages as `log.warn`), so
      the log and the metadata stay consistent. It includes `TreeParseResult.warnings` from the
-     reader, e.g. `Tip label 'Puma_concolor' appears 2 times in tree 'tree_a'` (repeated labels
+     reader, e.g. `Node label 'Puma_concolor' appears 2 times in tree 'tree_a'` (repeated labels
      are kept once, because tips are matched by label only).
 
 Configuration, following the `DnaConfig` pattern:
 
 - New `PhylogenyConfig` (`sdks/config/.../config/model/PhylogenyConfig.java`, `Serializable`) with:
   - `boolean enabled = false`
-  - `String outputPath`: the HDFS base path for the CSVs
-- `PipelinesConfig`: add `private PhylogenyConfig phylogenyConfig = new PhylogenyConfig();`.
-- Add a `phylogenyConfig:` section to `gbif/ingestion/spark-jobs/pipelines.yaml`, the test
-  templates, and the `spark-coordinator` configmap.
-- If `enabled` is true but `outputPath` is empty, fail fast with a clear error.
+  - `String outputPath`: the base path of the output in the local file system (e.g. an NFS
+    mount the web service also reads), not HDFS
+- `PipelinesConfig`: `private PhylogenyConfig phylogenyConfig = new PhylogenyConfig();`.
+- No section in the YAML files of this repo: `dnaConfig` isn't there either, the deployed config
+  lives elsewhere. It has to be added there to enable the step.
+- If `outputPath` is empty, the step fails with a clear error.
+- Skipped when `bypassRegistry` is set (validator).
 
-Wiring in `runInterpretation`: call it right after `runTransforms`, guarded by
-`config.getPhylogenyConfig().isEnabled()`. It only reads `interpreted`, so the order relative to the
-DNA step and the outputs doesn't matter.
+Wiring in `runInterpretation`: called right after `runTransforms`, guarded by
+`config.getPhylogenyConfig().isEnabled()`. `runTransforms` has written `SIMPLE_OCCURRENCE` by
+then, and the step only reads it, so its order relative to the outputs doesn't matter. A failure listing the registry's files fails the step, as
+the dataset metadata call does; a file that can't be downloaded or parsed doesn't.
 
-- New `OccurrenceInterpretType.PHYLOGENY` plus a case in `handleInterpretTypes` to rerun it alone
-  from `SIMPLE_OCCURRENCE`.
+- New `OccurrenceInterpretType.PHYLOGENY` plus a case in both interpret-type switches to rerun it alone. It runs regardless of `enabled`, as it's asked for explicitly.
 
 ### 6. Tests
 
-- `PhylogeneticTreeReader`: Newick, Nexus with `TRANSLATE`, multiple trees, malformed branch
-  lengths.
-- Registry client: mock server, like the other `ws` clients.
-- Occurrence-side mapping: occurrence with and without extension, with and without a taxon match.
-- Pipeline test: verbatim fixture with the extension, a local tree file, the registry mocked, and an
-  assertion that exactly one `{treeName}.csv` exists under `{datasetKey}/{attempt}/{fileName}/`
-  (no temp directory left behind) and on its content (matched and unmatched tips).
-- Matching rules:
+- `PhylogeneticTreeReaderTest`: Newick, Nexus with `TRANSLATE`, multiple and unnamed trees
+  (`tree{n}`), internal node labels and support values, repeated labels, malformed branch lengths
+  and unfixable files.
+- `MetadataServicePhylogenyTest`: registry client against a mock server, like the other `ws`
+  clients.
+- `OccurrencePhylogeneticTest`: occurrence with and without the extension, with and without a
+  taxon match.
+- `PhylogeneticTreeBuilderTest`, the matching rules:
   - file + tree match;
   - file match with an empty tree name (linked in every tree of the file);
   - wrong or missing file name, linked by tip ID only;
   - a rank-1 row beats a rank-2 row for the same tip;
-  - two occurrences at the same rank with the same taxonKey: lowest gbifID wins, no conflict;
+  - two occurrences at the same rank with the same taxonKey: no conflict;
   - two occurrences at the same rank with different taxonKeys: lowest gbifID wins, conflict
     counted and warning added;
-  - unnamed trees get `tree{n}`.
-- Metadata file: `metadata.json` is next to the CSV for `VALID` and `REPAIRED` files (with
-  `repairsApplied` and the warning). It is written without a CSV for `INVALID` and `NOT_FOUND`
-  files. Its counts match the CSV.
+  - internal nodes;
+  - nodes no occurrence references get the taxonomy of their label, matched once per distinct label.
+- `PhylogeneticTreePipelineTest`, with a local Spark session, the registry mocked and a fake
+  `matchLabel`:
+  - exactly one `{treeName}.csv` per tree and a `metadata.json` per published file under
+    `{datasetKey}/{attempt}/{fileName}/`, and their content (linked by file, by label only, by
+    taxonomy, unmatched);
+  - an `INVALID` file has a `metadata.json` and no CSV;
+  - a tree no occurrence references is still written;
+  - nothing is written when the dataset has no trees.

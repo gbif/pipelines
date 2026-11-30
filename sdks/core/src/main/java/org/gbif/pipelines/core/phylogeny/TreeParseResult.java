@@ -28,8 +28,11 @@ public class TreeParseResult implements Serializable {
   /** Names of the trees in the file, in file order. Empty when {@link Status#INVALID}. */
   @Builder.Default private List<String> treeNames = new ArrayList<>();
 
-  /** Tips of all trees in the file. Empty when {@link Status#INVALID}. */
-  @Builder.Default private List<TreeTip> tips = new ArrayList<>();
+  /**
+   * Labelled nodes, tips and internal nodes, of all trees in the file, in tree order. Empty when
+   * {@link Status#INVALID}.
+   */
+  @Builder.Default private List<TreeNode> nodes = new ArrayList<>();
 
   /** Names of the repairs that were applied, e.g. {@code EXPONENT_UNDERSCORE} */
   @Builder.Default private List<String> repairsApplied = new ArrayList<>();
@@ -37,7 +40,7 @@ public class TreeParseResult implements Serializable {
   /** Parser errors, from the first attempt and, if any, from the retry after the repairs */
   @Builder.Default private List<String> errors = new ArrayList<>();
 
-  /** Problems found in trees that were parsed, e.g. tip labels repeated within a tree */
+  /** Problems found in trees that were parsed, e.g. node labels repeated within a tree */
   @Builder.Default private List<String> warnings = new ArrayList<>();
 
   public enum Status {
@@ -49,12 +52,22 @@ public class TreeParseResult implements Serializable {
     INVALID
   }
 
-  /** A tip (external node) of a phylogenetic tree. */
+  public enum NodeType {
+    /** A leaf of the tree, e.g. a sampled specimen */
+    TIP,
+    /** A branching point, the common ancestor of the tips below it, e.g. a clade named Felidae */
+    INTERNAL
+  }
+
+  /**
+   * A labelled node of a phylogenetic tree. Unlabelled nodes and support values on internal nodes
+   * (e.g. 0.95) are not kept, see {@link PhylogeneticTreeReader}.
+   */
   @Data
   @Builder
   @NoArgsConstructor
   @AllArgsConstructor
-  public static class TreeTip implements Serializable {
+  public static class TreeNode implements Serializable {
 
     @Serial private static final long serialVersionUID = -3168712345982317601L;
 
@@ -64,7 +77,9 @@ public class TreeParseResult implements Serializable {
     /** Name of the tree within the file, see {@link PhylogeneticTreeReader} for unnamed trees */
     private String treeName;
 
-    /** Label of the tip, matched against the extension's phylogeneticTreeTipID */
-    private String tipId;
+    /** Label of the node, matched against the extension's phylogeneticTreeTipLabel */
+    private String label;
+
+    private NodeType type;
   }
 }

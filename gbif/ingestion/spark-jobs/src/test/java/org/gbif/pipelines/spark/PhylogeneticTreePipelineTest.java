@@ -1,0 +1,324 @@
+package org.gbif.pipelines.spark;
+
+import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_FILE_NAME;
+import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_TIP_LABEL;
+import static org.gbif.pipelines.spark.util.MapperUtil.MAPPER;
+import static org.gbif.pipelines.spark.util.MapperUtil.MAPPER_NON_EMPTY;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import lombok.SneakyThrows;
+import org.apache.spark.sql.Dataset;
+import org.apache.spark.sql.Encoders;
+import org.apache.spark.sql.SparkSession;
+import org.gbif.api.vocabulary.Extension;
+import org.gbif.pipelines.core.converters.OccurrenceJsonConverter;
+import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata;
+import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.Status;
+import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.TreeSummary;
+import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
+import org.gbif.pipelines.core.ws.metadata.MetadataServiceClient;
+import org.gbif.pipelines.core.ws.metadata.response.PhylogenyFile;
+import org.gbif.pipelines.io.avro.ExtendedRecord;
+import org.gbif.pipelines.io.avro.IdentifierRecord;
+import org.gbif.pipelines.io.avro.IssueRecord;
+import org.gbif.pipelines.io.avro.MultiTaxonRecord;
+import org.gbif.pipelines.io.avro.RankedNameWithAuthorship;
+import org.gbif.pipelines.io.avro.TaxonRecord;
+import org.gbif.pipelines.spark.pojo.Occurrence;
+import org.gbif.pipelines.spark.util.SparkTestSession;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class PhylogeneticTreePipelineTest {
+
+  private static final String DATASET_KEY = "3a1ca64a-e5bd-49a1-abe1-9af509c1143d";
+  private static final int ATTEMPT = 12;
+
+  private static final String NEXUS_FILE = "global_tree_renamed.nex";
+  // the exponent of a branch length needs a repair
+  private static final String NEXUS =
+      "#NEXUS\n"
+          + "BEGIN TREES;\n"
+          + "\tTRANSLATE\n"
+          + "\t\t1\tPuma_concolor,\n"
+          + "\t\t2\tFelis_catus,\n"
+          + "\t\t3\tCanis_lupus\n"
+          + "\t;\n"
+          + "\tTREE * UNTITLED = [&U] ((1:NaN,2:1.884795486e_05):0.9,3:NaN);\n"
+          + "END;\n";
+
+  private static final String NEWICK_FILE = "other.nwk";
+  private static final String NEWICK = "(Canis_lupus:0.1,Vulpes_vulpes:0.2)Canidae;";
+
+  private static SparkSession spark;
+
+  @BeforeAll
+  static void setUp() {
+    spark = SparkTestSession.createBuilder().appName("test").getOrCreate();
+  }
+
+  @AfterAll
+  static void tearDown() {
+    if (spark != null) {
+      spark.close();
+    }
+  }
+
+  @Test
+  void linkNodesTest(@TempDir Path dir) throws Exception {
+    Dataset<Occurrence> occurrences =
+        occurrences(
+            occurrence("1001", "Puma_concolor", NEXUS_FILE, "2435099", "Puma concolor (L., 1771)"),
+            // wrong file name, linked by label only
+            occurrence("1002", "Felis_catus", "renamed.nex", "2435035", "Felis catus L."),
+            // the label isn't in any tree
+            occurrence("1003", "Lynx_lynx", NEXUS_FILE, "2435240", "Lynx lynx"),
+            occurrence("1004", "Canis_lupus", NEXUS_FILE, "5219173", "Canis lupus"),
+            // no extension
+            occurrence("1005", null, null, "1", "Animalia"));
+
+    PhylogeneticTreePipeline.run(
+        spark,
+        dir.toString(),
+        DATASET_KEY,
+        ATTEMPT,
+        occurrences,
+        registry(Map.of(NEXUS_FILE, NEXUS, NEWICK_FILE, NEWICK)),
+        PhylogeneticTreePipelineTest::matchLabel);
+
+    Path base = dir.resolve(DATASET_KEY + "/" + ATTEMPT);
+    // exactly one CSV per tree and a metadata.json per published file
+    assertEquals(
+        List.of(
+            NEXUS_FILE + "/UNTITLED.csv",
+            NEXUS_FILE + "/metadata.json",
+            NEWICK_FILE + "/metadata.json",
+            NEWICK_FILE + "/tree1.csv"),
+        files(base));
+
+    // the Nexus file
+    assertEquals(
+        List.of(
+            "label,nodeType,scientificName,taxonKey,matchIssues",
+            "Puma_concolor,TIP,\"Puma concolor (L., 1771)\",2435099,",
+            "Felis_catus,TIP,Felis catus L.,2435035,",
+            "Canis_lupus,TIP,Canis lupus,5219173,"),
+        Files.readAllLines(base.resolve(NEXUS_FILE + "/UNTITLED.csv")));
+
+    PhylogenyFileMetadata nexus = metadata(base.resolve(NEXUS_FILE));
+    assertEquals(DATASET_KEY, nexus.getDatasetKey());
+    assertEquals(ATTEMPT, nexus.getAttempt());
+    assertEquals("NEXUS", nexus.getFormat());
+    assertEquals(Status.REPAIRED, nexus.getStatus());
+    assertEquals(List.of("EXPONENT_UNDERSCORE"), nexus.getRepairsApplied());
+    assertTrue(nexus.getWarnings().get(0).startsWith("File was invalid and had to be repaired"));
+    assertEquals(
+        List.of(
+            TreeSummary.builder()
+                .treeName("UNTITLED")
+                .csv("UNTITLED.csv")
+                .tips(3)
+                .internalNodes(0)
+                .matchedByFile(2)
+                .matchedByLabelOnly(1)
+                .matchedByTaxonomy(0)
+                .unmatched(0)
+                .conflicts(0)
+                .build()),
+        nexus.getTrees());
+
+    // the Newick file isn't referenced, but Canis_lupus is linked by label. The other nodes get the
+    // taxonomy of their label: Canidae (the root, an internal node) matches, Vulpes_vulpes doesn't
+    assertEquals(
+        List.of(
+            "label,nodeType,scientificName,taxonKey,matchIssues",
+            "Canidae,INTERNAL,Canidae,9701,",
+            "Canis_lupus,TIP,Canis lupus,5219173,",
+            "Vulpes_vulpes,TIP,,,TAXON_MATCH_NONE"),
+        Files.readAllLines(base.resolve(NEWICK_FILE + "/tree1.csv")));
+    PhylogenyFileMetadata newick = metadata(base.resolve(NEWICK_FILE));
+    assertEquals(Status.VALID, newick.getStatus());
+    assertEquals(2, newick.getTrees().get(0).getTips());
+    assertEquals(1, newick.getTrees().get(0).getInternalNodes());
+    assertEquals(1, newick.getTrees().get(0).getMatchedByLabelOnly());
+    assertEquals(1, newick.getTrees().get(0).getMatchedByTaxonomy());
+    assertEquals(1, newick.getTrees().get(0).getUnmatched());
+  }
+
+  @Test
+  void invalidFileTest(@TempDir Path dir) throws Exception {
+    PhylogeneticTreePipeline.run(
+        spark,
+        dir.toString(),
+        DATASET_KEY,
+        ATTEMPT,
+        occurrences(occurrence("1001", "Puma_concolor", "broken.nwk", "2435099", "Puma")),
+        registry(Map.of("broken.nwk", "((A:0.1,B:0.2):0.3,C:0.4;(((")),
+        PhylogeneticTreePipelineTest::matchLabel);
+
+    Path base = dir.resolve(DATASET_KEY + "/" + ATTEMPT);
+    // no CSV, only the metadata
+    assertEquals(List.of("broken.nwk/metadata.json"), files(base));
+    PhylogenyFileMetadata broken = metadata(base.resolve("broken.nwk"));
+    assertEquals(Status.INVALID, broken.getStatus());
+    assertTrue(broken.getWarnings().get(0).startsWith("File skipped: "));
+  }
+
+  @Test
+  void noLinkedOccurrencesTest(@TempDir Path dir) throws Exception {
+    PhylogeneticTreePipeline.run(
+        spark,
+        dir.toString(),
+        DATASET_KEY,
+        ATTEMPT,
+        occurrences(occurrence("1005", null, null, "1", "Animalia")),
+        registry(Map.of(NEWICK_FILE, NEWICK)),
+        PhylogeneticTreePipelineTest::matchLabel);
+
+    // the tree is still written, every node gets the taxonomy of its label
+    Path csv = dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/" + NEWICK_FILE + "/tree1.csv");
+    assertEquals(
+        List.of(
+            "label,nodeType,scientificName,taxonKey,matchIssues",
+            "Canidae,INTERNAL,Canidae,9701,",
+            "Canis_lupus,TIP,,,TAXON_MATCH_NONE",
+            "Vulpes_vulpes,TIP,,,TAXON_MATCH_NONE"),
+        Files.readAllLines(csv));
+  }
+
+  @Test
+  void noTreesTest(@TempDir Path dir) throws Exception {
+    PhylogeneticTreePipeline.run(
+        spark,
+        dir.toString(),
+        DATASET_KEY,
+        ATTEMPT,
+        occurrences(occurrence("1001", "Puma_concolor", NEXUS_FILE, "2435099", "Puma")),
+        registry(Map.of()),
+        PhylogeneticTreePipelineTest::matchLabel);
+
+    assertFalse(Files.exists(dir.resolve(DATASET_KEY)));
+  }
+
+  @Test
+  void csvValueTest() {
+    assertEquals("", PhylogenyOutputWriter.csvValue(null));
+    assertEquals("Puma", PhylogenyOutputWriter.csvValue("Puma"));
+    assertEquals("\"Puma, L.\"", PhylogenyOutputWriter.csvValue("Puma, L."));
+    assertEquals("\"say \"\"hi\"\"\"", PhylogenyOutputWriter.csvValue("say \"hi\""));
+  }
+
+  @Test
+  void safeNameTest() {
+    assertEquals("global_tree.nex", PhylogenyOutputWriter.safeName("global_tree.nex"));
+    assertEquals("my_tree_1_", PhylogenyOutputWriter.safeName("my tree/1:"));
+    assertEquals("_..", PhylogenyOutputWriter.safeName(".."));
+  }
+
+  /** Only Canidae matches a taxon */
+  private static PhylogenyTaxonomy matchLabel(String label) {
+    return label.equals("Canidae")
+        ? new PhylogenyTaxonomy("Canidae", "9701", null)
+        : new PhylogenyTaxonomy(null, null, "TAXON_MATCH_NONE");
+  }
+
+  private static MetadataServiceClient registry(Map<String, String> files) {
+    return new MetadataServiceClient() {
+      @Override
+      public List<PhylogenyFile> getPhylogenyFiles(String datasetKey) {
+        return files.keySet().stream()
+            .sorted()
+            .map(
+                f ->
+                    PhylogenyFile.builder()
+                        .fileName(f)
+                        .format(f.endsWith(".nex") ? "NEXUS" : "NEWICK")
+                        .build())
+            .collect(Collectors.toList());
+      }
+
+      @Override
+      public String getPhylogenyFileContent(String datasetKey, String fileName) {
+        return files.get(fileName);
+      }
+    };
+  }
+
+  private static Dataset<Occurrence> occurrences(Occurrence... occurrences) {
+    return spark.createDataset(Arrays.asList(occurrences), Encoders.bean(Occurrence.class));
+  }
+
+  @SneakyThrows
+  private static Occurrence occurrence(
+      String gbifId, String tipId, String fileName, String taxonKey, String scientificName) {
+    Map<String, List<Map<String, String>>> extensions = new HashMap<>();
+    if (tipId != null) {
+      Map<String, String> row = new HashMap<>();
+      row.put(PHYLOGENETIC_TREE_TIP_LABEL, tipId);
+      row.put(PHYLOGENETIC_TREE_FILE_NAME, fileName);
+      extensions.put(
+          Extension.PHYLOGENETIC_MATERIAL_CITATION.getRowType(), Collections.singletonList(row));
+    }
+    ExtendedRecord verbatim =
+        ExtendedRecord.newBuilder()
+            .setId("occ-" + gbifId)
+            .setCoreTerms(Map.of("http://rs.tdwg.org/dwc/terms/occurrenceID", "occ-" + gbifId))
+            .setExtensions(extensions)
+            .build();
+    IdentifierRecord identifier =
+        IdentifierRecord.newBuilder().setId("occ-" + gbifId).setInternalId(gbifId).build();
+    MultiTaxonRecord taxon =
+        MultiTaxonRecord.newBuilder()
+            .setId("occ-" + gbifId)
+            .setTaxonRecords(
+                new ArrayList<>(
+                    List.of(
+                        TaxonRecord.newBuilder()
+                            .setId("occ-" + gbifId)
+                            .setDatasetKey(OccurrenceJsonConverter.DEFAULT_TAXONOMY_KEY)
+                            .setUsage(
+                                RankedNameWithAuthorship.newBuilder()
+                                    .setKey(taxonKey)
+                                    .setName(scientificName)
+                                    .build())
+                            .setIssues(IssueRecord.newBuilder().build())
+                            .build())))
+            .build();
+
+    return Occurrence.builder()
+        .id("occ-" + gbifId)
+        .verbatim(MAPPER_NON_EMPTY.writeValueAsString(verbatim))
+        .identifier(MAPPER_NON_EMPTY.writeValueAsString(identifier))
+        .taxon(MAPPER_NON_EMPTY.writeValueAsString(taxon))
+        .build();
+  }
+
+  /** Files under the directory, relative to it, sorted. */
+  private static List<String> files(Path base) throws Exception {
+    try (Stream<Path> paths = Files.walk(base)) {
+      return paths
+          .filter(Files::isRegularFile)
+          .map(p -> base.relativize(p).toString())
+          .sorted()
+          .collect(Collectors.toList());
+    }
+  }
+
+  private static PhylogenyFileMetadata metadata(Path dir) throws Exception {
+    return MAPPER.readValue(dir.resolve("metadata.json").toFile(), PhylogenyFileMetadata.class);
+  }
+}

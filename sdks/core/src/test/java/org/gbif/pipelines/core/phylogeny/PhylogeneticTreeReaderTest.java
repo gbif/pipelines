@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.Status;
-import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeTip;
+import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -45,11 +45,49 @@ public class PhylogeneticTreeReaderTest {
     Assert.assertEquals(Status.VALID, result.getStatus());
     Assert.assertEquals(Collections.singletonList("tree1"), result.getTreeNames());
     Assert.assertEquals(
-        set("Puma_concolor", "Felis_catus", "Canis_lupus"), tipIds(result.getTips(), "tree1"));
+        set("Puma_concolor", "Felis_catus", "Canis_lupus"), labels(result.getNodes(), "tree1"));
     Assert.assertTrue(result.getRepairsApplied().isEmpty());
     Assert.assertTrue(result.getErrors().isEmpty());
     Assert.assertTrue(result.getWarnings().isEmpty());
-    result.getTips().forEach(t -> Assert.assertEquals("tree.nwk", t.getFileName()));
+    result.getNodes().forEach(t -> Assert.assertEquals("tree.nwk", t.getFileName()));
+  }
+
+  @Test
+  public void internalNodesTest() {
+    // Felidae and root are names, 0.95 and 88/0.9 are support values
+    TreeParseResult result =
+        PhylogeneticTreeReader.read(
+            "tree.nwk",
+            "NEWICK",
+            "(((Puma_concolor:0.1,Felis_catus:0.2)Felidae:0.3,Lynx_lynx:0.1)0.95:0.2,"
+                + "(Canis_lupus:0.4,Vulpes_vulpes:0.5)88/0.9:0.6)root;");
+
+    Assert.assertEquals(Status.VALID, result.getStatus());
+    Assert.assertEquals(
+        Arrays.asList(
+            "root INTERNAL",
+            "Felidae INTERNAL",
+            "Puma_concolor TIP",
+            "Felis_catus TIP",
+            "Lynx_lynx TIP",
+            "Canis_lupus TIP",
+            "Vulpes_vulpes TIP"),
+        result.getNodes().stream()
+            .map(n -> n.getLabel() + " " + n.getType())
+            .collect(Collectors.toList()));
+  }
+
+  @Test
+  public void supportValueTest() {
+    Assert.assertTrue(PhylogeneticTreeReader.isSupportValue("95"));
+    Assert.assertTrue(PhylogeneticTreeReader.isSupportValue("0.95"));
+    Assert.assertTrue(PhylogeneticTreeReader.isSupportValue(".95"));
+    Assert.assertTrue(PhylogeneticTreeReader.isSupportValue("1e-3"));
+    Assert.assertTrue(PhylogeneticTreeReader.isSupportValue("1/74"));
+    Assert.assertTrue(PhylogeneticTreeReader.isSupportValue("0.95|88"));
+    Assert.assertFalse(PhylogeneticTreeReader.isSupportValue("Felidae"));
+    Assert.assertFalse(PhylogeneticTreeReader.isSupportValue("clade_1"));
+    Assert.assertFalse(PhylogeneticTreeReader.isSupportValue("1a"));
   }
 
   @Test
@@ -61,7 +99,7 @@ public class PhylogeneticTreeReaderTest {
             "(Homo_sapiens:0.1[&&NHX:S=Human:T=9606],Pan_troglodytes:0.2[&&NHX:S=Chimpanzee:T=9598]);");
 
     Assert.assertEquals(Status.VALID, result.getStatus());
-    Assert.assertEquals(set("Homo_sapiens", "Pan_troglodytes"), tipIds(result.getTips(), "tree1"));
+    Assert.assertEquals(set("Homo_sapiens", "Pan_troglodytes"), labels(result.getNodes(), "tree1"));
   }
 
   @Test
@@ -82,8 +120,8 @@ public class PhylogeneticTreeReaderTest {
     Assert.assertEquals(Status.VALID, result.getStatus());
     Assert.assertEquals(Arrays.asList("tree_a", "tree_b"), result.getTreeNames());
     Set<String> expected = set("Puma_concolor", "Felis_catus", "Canis_lupus");
-    Assert.assertEquals(expected, tipIds(result.getTips(), "tree_a"));
-    Assert.assertEquals(expected, tipIds(result.getTips(), "tree_b"));
+    Assert.assertEquals(expected, labels(result.getNodes(), "tree_a"));
+    Assert.assertEquals(expected, labels(result.getNodes(), "tree_b"));
   }
 
   @Test
@@ -105,7 +143,7 @@ public class PhylogeneticTreeReaderTest {
             "Fabales_Fabaceae_Paramacrolobium_coeruleum",
             "Lamiales_Lamiaceae_Lavandula_angustifolia",
             "Ephedrales_Ephedraceae_Ephedra_sinica"),
-        tipIds(result.getTips(), "UNTITLED"));
+        labels(result.getNodes(), "UNTITLED"));
   }
 
   @Test
@@ -123,17 +161,17 @@ public class PhylogeneticTreeReaderTest {
     Assert.assertEquals(Status.VALID, result.getStatus());
     Assert.assertEquals(
         Arrays.asList("Puma_concolor", "Canis_lupus"),
-        result.getTips().stream()
+        result.getNodes().stream()
             .filter(t -> "tree_a".equals(t.getTreeName()))
-            .map(TreeTip::getTipId)
+            .map(TreeNode::getLabel)
             .collect(Collectors.toList()));
     // the same label in different trees is fine
     Assert.assertEquals(
-        set("Puma_concolor", "Felis_catus", "Canis_lupus"), tipIds(result.getTips(), "tree_b"));
+        set("Puma_concolor", "Felis_catus", "Canis_lupus"), labels(result.getNodes(), "tree_b"));
     Assert.assertEquals(
         Arrays.asList(
-            "Tip label 'Puma_concolor' appears 2 times in tree 'tree_a'",
-            "Tip label 'Canis_lupus' appears 3 times in tree 'tree_a'"),
+            "Node label 'Puma_concolor' appears 2 times in tree 'tree_a'",
+            "Node label 'Canis_lupus' appears 3 times in tree 'tree_a'"),
         result.getWarnings());
   }
 
@@ -173,7 +211,7 @@ public class PhylogeneticTreeReaderTest {
         PhylogeneticTreeReader.read("tree.nwk", "NEWICK", "((A:NaN,B:NaN):0.1,C:NaN);");
 
     Assert.assertEquals(Status.VALID, result.getStatus());
-    Assert.assertEquals(set("A", "B", "C"), tipIds(result.getTips(), "tree1"));
+    Assert.assertEquals(set("A", "B", "C"), labels(result.getNodes(), "tree1"));
   }
 
   @Test
@@ -182,7 +220,7 @@ public class PhylogeneticTreeReaderTest {
         PhylogeneticTreeReader.read("broken.nwk", "NEWICK", "((A:0.1,B:0.2):0.3,C:0.4;(((");
 
     Assert.assertEquals(Status.INVALID, result.getStatus());
-    Assert.assertTrue(result.getTips().isEmpty());
+    Assert.assertTrue(result.getNodes().isEmpty());
     Assert.assertTrue(result.getTreeNames().isEmpty());
     Assert.assertTrue(result.getRepairsApplied().isEmpty());
     Assert.assertFalse(result.getErrors().isEmpty());
@@ -194,7 +232,7 @@ public class PhylogeneticTreeReaderTest {
         PhylogeneticTreeReader.read("broken.nwk", "NEWICK", "((A:1e_05,B:0.2):0.3,C:0.4;(((");
 
     Assert.assertEquals(Status.INVALID, result.getStatus());
-    Assert.assertTrue(result.getTips().isEmpty());
+    Assert.assertTrue(result.getNodes().isEmpty());
     // errors of both attempts
     Assert.assertEquals(2, result.getErrors().size());
   }
@@ -232,7 +270,7 @@ public class PhylogeneticTreeReaderTest {
 
     Assert.assertEquals(Status.INVALID, result.getStatus());
     Assert.assertNull(result.getFormat());
-    Assert.assertTrue(result.getTips().isEmpty());
+    Assert.assertTrue(result.getNodes().isEmpty());
     Assert.assertEquals(
         Collections.singletonList("Unsupported format: PHYLOXML"), result.getErrors());
   }
@@ -255,10 +293,10 @@ public class PhylogeneticTreeReaderTest {
     Assert.assertEquals("a_3_3", PhylogeneticTreeReader.uniqueTreeName("a", 3, used));
   }
 
-  private static Set<String> tipIds(List<TreeTip> tips, String treeName) {
-    return tips.stream()
+  private static Set<String> labels(List<TreeNode> nodes, String treeName) {
+    return nodes.stream()
         .filter(t -> treeName.equals(t.getTreeName()))
-        .map(TreeTip::getTipId)
+        .map(TreeNode::getLabel)
         .collect(Collectors.toSet());
   }
 

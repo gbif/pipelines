@@ -1,0 +1,229 @@
+package org.gbif.pipelines.core.phylogeny;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Function;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeRow;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.TaxonomicTree;
+import org.gbif.pipelines.core.phylogeny.TreeParseResult.NodeType;
+import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
+import org.junit.Assert;
+import org.junit.Test;
+
+public class PhylogeneticTreeBuilderTest {
+
+  private static final PhylogenyTaxonomy NO_MATCH =
+      new PhylogenyTaxonomy(null, null, "TAXON_MATCH_NONE");
+
+  @Test
+  public void fileAndTreeMatchTest() {
+    List<TaxonomicTree> result =
+        build(
+            Arrays.asList(tip("cats.nex", "tree_a", "Puma"), tip("cats.nex", "tree_b", "Puma")),
+            Collections.singletonList(occurrence("1", "cats.nex", "tree_a", "Puma", "10")));
+
+    TaxonomicTree treeA = tree(result, "cats.nex", "tree_a");
+    Assert.assertEquals("10", row(treeA, "Puma").taxonomy().getTaxonKey());
+    Assert.assertEquals(1, treeA.getMatchedByFile());
+
+    // the occurrence names tree_a, so in tree_b it only links by tip id
+    TaxonomicTree treeB = tree(result, "cats.nex", "tree_b");
+    Assert.assertEquals("10", row(treeB, "Puma").taxonomy().getTaxonKey());
+    Assert.assertEquals(0, treeB.getMatchedByFile());
+    Assert.assertEquals(1, treeB.getMatchedByLabelOnly());
+  }
+
+  @Test
+  public void emptyTreeNameLinksEveryTreeOfTheFileTest() {
+    List<TaxonomicTree> result =
+        build(
+            Arrays.asList(tip("cats.nex", "tree_a", "Puma"), tip("cats.nex", "tree_b", "Puma")),
+            Collections.singletonList(occurrence("1", "cats.nex", null, "Puma", "10")));
+
+    Assert.assertEquals(1, tree(result, "cats.nex", "tree_a").getMatchedByFile());
+    Assert.assertEquals(1, tree(result, "cats.nex", "tree_b").getMatchedByFile());
+  }
+
+  @Test
+  public void wrongFileNameLinksByLabelOnlyTest() {
+    List<TaxonomicTree> result =
+        build(
+            Collections.singletonList(tip("cats.nex", "tree1", "Puma")),
+            Arrays.asList(
+                occurrence("1", "renamed.nex", null, "Puma", "10"),
+                occurrence("2", null, null, "Felis", "20")));
+
+    TaxonomicTree tree = tree(result, "cats.nex", "tree1");
+    Assert.assertEquals("10", row(tree, "Puma").taxonomy().getTaxonKey());
+    Assert.assertEquals(0, tree.getMatchedByFile());
+    Assert.assertEquals(1, tree.getMatchedByLabelOnly());
+  }
+
+  @Test
+  public void fileMatchBeatsLabelOnlyTest() {
+    List<TaxonomicTree> result =
+        build(
+            Collections.singletonList(tip("cats.nex", "tree1", "Puma")),
+            Arrays.asList(
+                // lower gbifID, but only a tip id match
+                occurrence("1", "other.nex", null, "Puma", "10"),
+                occurrence("2", "cats.nex", null, "Puma", "20")));
+
+    TaxonomicTree tree = tree(result, "cats.nex", "tree1");
+    Assert.assertEquals("20", row(tree, "Puma").taxonomy().getTaxonKey());
+    Assert.assertEquals(1, tree.getMatchedByFile());
+    Assert.assertTrue(tree.getConflicts().isEmpty());
+  }
+
+  @Test
+  public void tieWithSameTaxonKeyIsNotAConflictTest() {
+    List<TaxonomicTree> result =
+        build(
+            Collections.singletonList(tip("cats.nex", "tree1", "Puma")),
+            Arrays.asList(
+                occurrence("1002", "cats.nex", null, "Puma", "10"),
+                occurrence("1001", "cats.nex", null, "Puma", "10")));
+
+    TaxonomicTree tree = tree(result, "cats.nex", "tree1");
+    Assert.assertEquals("10", row(tree, "Puma").taxonomy().getTaxonKey());
+    Assert.assertTrue(tree.getConflicts().isEmpty());
+  }
+
+  @Test
+  public void tieWithDifferentTaxonKeysIsAConflictTest() {
+    List<TaxonomicTree> result =
+        build(
+            Collections.singletonList(tip("cats.nex", "tree1", "Puma")),
+            Arrays.asList(
+                occurrence("1002", "cats.nex", null, "Puma", "20"),
+                // numeric order, not string order: 999 < 1001
+                occurrence("999", "cats.nex", null, "Puma", "10"),
+                occurrence("1001", "cats.nex", null, "Puma", "10")));
+
+    TaxonomicTree tree = tree(result, "cats.nex", "tree1");
+    Assert.assertEquals("10", row(tree, "Puma").taxonomy().getTaxonKey());
+    Assert.assertEquals(
+        Collections.singletonList(
+            "Node 'Puma' in tree 'tree1' is referenced by occurrences with different taxonKeys: "
+                + "999 (taxonKey 10), 1001 (taxonKey 10), 1002 (taxonKey 20); using 999"),
+        tree.getConflicts());
+  }
+
+  @Test
+  public void unmatchedNodeTest() {
+    List<TaxonomicTree> result =
+        build(
+            Arrays.asList(tip("cats.nex", "tree1", "Puma"), tip("cats.nex", "tree1", "Felis")),
+            Collections.singletonList(occurrence("1", "cats.nex", null, "Puma", "10")));
+
+    TaxonomicTree tree = tree(result, "cats.nex", "tree1");
+    // tips keep the order of the tree
+    Assert.assertEquals(
+        Arrays.asList(
+            new NodeRow("Puma", NodeType.TIP, new PhylogenyTaxonomy("name", "10", null)),
+            new NodeRow("Felis", NodeType.TIP, NO_MATCH)),
+        tree.getRows());
+    Assert.assertEquals(1, tree.getMatchedByFile());
+    Assert.assertEquals(1, tree.getUnmatched());
+  }
+
+  @Test
+  public void internalNodeTest() {
+    List<TaxonomicTree> result =
+        build(
+            Arrays.asList(
+                node("cats.nex", "tree1", "Felidae", NodeType.INTERNAL),
+                tip("cats.nex", "tree1", "Puma")),
+            Collections.singletonList(occurrence("1", "cats.nex", null, "Felidae", "9703")));
+
+    TaxonomicTree tree = tree(result, "cats.nex", "tree1");
+    Assert.assertEquals(
+        Arrays.asList(
+            new NodeRow("Felidae", NodeType.INTERNAL, new PhylogenyTaxonomy("name", "9703", null)),
+            new NodeRow("Puma", NodeType.TIP, NO_MATCH)),
+        tree.getRows());
+  }
+
+  @Test
+  public void notLinkedNodesGetTheTaxonomyOfTheirLabelTest() {
+    List<String> matchedLabels = new ArrayList<>();
+    Function<String, PhylogenyTaxonomy> matchLabel =
+        label -> {
+          matchedLabels.add(label);
+          return label.equals("Felidae")
+              ? new PhylogenyTaxonomy("Felidae", "9703", null)
+              : NO_MATCH;
+        };
+
+    List<TaxonomicTree> result =
+        PhylogeneticTreeBuilder.build(
+            Arrays.asList(
+                node("cats.nex", "tree1", "Felidae", NodeType.INTERNAL),
+                tip("cats.nex", "tree1", "Puma"),
+                tip("cats.nex", "tree1", "clade_x"),
+                node("cats.nex", "tree2", "Felidae", NodeType.INTERNAL)),
+            occurrencesOf(
+                Collections.singletonList(occurrence("1", "cats.nex", null, "Puma", "10"))),
+            matchLabel);
+
+    TaxonomicTree tree = tree(result, "cats.nex", "tree1");
+    Assert.assertEquals(
+        Arrays.asList(
+            new NodeRow(
+                "Felidae", NodeType.INTERNAL, new PhylogenyTaxonomy("Felidae", "9703", null)),
+            new NodeRow("Puma", NodeType.TIP, new PhylogenyTaxonomy("name", "10", null)),
+            // no match: the label is still the id of the row
+            new NodeRow("clade_x", NodeType.TIP, NO_MATCH)),
+        tree.getRows());
+    Assert.assertEquals(1, tree.getMatchedByFile());
+    Assert.assertEquals(1, tree.getMatchedByTaxonomy());
+    Assert.assertEquals(1, tree.getUnmatched());
+    // referenced labels aren't matched, and a label in two trees is matched once
+    Assert.assertEquals(Arrays.asList("Felidae", "clade_x"), matchedLabels);
+  }
+
+  /** Matches with a label matcher that never finds a taxon */
+  private static List<TaxonomicTree> build(
+      List<TreeNode> treeNodes, List<OccurrencePhylogenetic> occurrences) {
+    return PhylogeneticTreeBuilder.build(treeNodes, occurrencesOf(occurrences), label -> NO_MATCH);
+  }
+
+  /** Like the Spark join: the occurrences referencing the given labels */
+  private static Function<Set<String>, List<OccurrencePhylogenetic>> occurrencesOf(
+      List<OccurrencePhylogenetic> occurrences) {
+    return labels -> occurrences.stream().filter(c -> labels.contains(c.getTipId())).toList();
+  }
+
+  private static TreeNode tip(String fileName, String treeName, String label) {
+    return node(fileName, treeName, label, NodeType.TIP);
+  }
+
+  private static TreeNode node(String fileName, String treeName, String label, NodeType type) {
+    return TreeNode.builder().fileName(fileName).treeName(treeName).label(label).type(type).build();
+  }
+
+  private static OccurrencePhylogenetic occurrence(
+      String gbifId, String fileName, String treeName, String tipId, String taxonKey) {
+    return OccurrencePhylogenetic.builder()
+        .gbifId(gbifId)
+        .fileName(fileName)
+        .treeName(treeName)
+        .tipId(tipId)
+        .taxonomy(new PhylogenyTaxonomy("name", taxonKey, null))
+        .build();
+  }
+
+  private static TaxonomicTree tree(List<TaxonomicTree> trees, String fileName, String treeName) {
+    return trees.stream()
+        .filter(t -> t.getFileName().equals(fileName) && t.getTreeName().equals(treeName))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static NodeRow row(TaxonomicTree tree, String label) {
+    return tree.getRows().stream().filter(r -> r.label().equals(label)).findFirst().orElseThrow();
+  }
+}

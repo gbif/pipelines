@@ -20,12 +20,13 @@ import org.forester.io.parsers.nhx.NHXParser;
 import org.forester.phylogeny.Phylogeny;
 import org.forester.phylogeny.PhylogenyNode;
 import org.forester.phylogeny.iterators.PhylogenyNodeIterator;
+import org.gbif.pipelines.core.phylogeny.TreeParseResult.NodeType;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.Status;
-import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeTip;
+import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 
 /**
- * Reads the tips of the trees in a tree file, using BioJava's build of forester. The supported
- * formats are the ones in {@link #createParser}.
+ * Reads the labelled nodes, tips and internal nodes, of the trees in a tree file, using BioJava's
+ * build of forester. The supported formats are the ones in {@link #createParser}.
  *
  * <p>If the file can't be parsed, it is {@link #repair repaired} and parsed again. Files that still
  * fail, or whose format isn't supported, are returned as {@link Status#INVALID} with their errors;
@@ -43,6 +44,10 @@ public final class PhylogeneticTreeReader {
   // a branch length whose exponent sign was replaced by '_', e.g. ":1.884795486e_05"
   private static final Pattern EXPONENT_UNDERSCORE_PATTERN =
       Pattern.compile("(:\\s*-?\\d+(?:\\.\\d+)?)[eE]_(\\d+)");
+
+  // one or more numbers separated by '/' or '|', e.g. "0.95", "95", "1e-3", "0.95/88"
+  private static final Pattern SUPPORT_VALUE_PATTERN =
+      Pattern.compile("\\d*\\.?\\d+(?:[eE][-+]?\\d+)?(?:[/|]\\d*\\.?\\d+(?:[eE][-+]?\\d+)?)*");
 
   /**
    * @param fileName name of the file, as listed by the registry
@@ -115,7 +120,7 @@ public final class PhylogeneticTreeReader {
    * A new parser for the format, named as the registry reports it, or null if the format isn't
    * supported. To support a new format, add a case. Parsers must keep tip labels as they are (no
    * underscore replacement, no taxonomy extraction), since labels are matched against the
-   * extension's phylogeneticTreeTipID.
+   * extension's phylogeneticTreeTipLabel.
    */
   private static PhylogenyParser createParser(String format) {
     switch (format) {
@@ -146,45 +151,61 @@ public final class PhylogeneticTreeReader {
 
   private static void fillTrees(TreeParseResult result, Phylogeny[] trees) {
     List<String> treeNames = new ArrayList<>();
-    List<TreeTip> tips = new ArrayList<>();
+    List<TreeNode> nodes = new ArrayList<>();
     List<String> warnings = new ArrayList<>();
     Set<String> usedNames = new HashSet<>();
 
     for (int i = 0; i < trees.length; i++) {
       String treeName = uniqueTreeName(trees[i].getName(), i + 1, usedNames);
       treeNames.add(treeName);
-
-      // tips are matched by label only, so a label repeated within a tree is kept once (tips with
-      // the same label can't be told apart) and reported, as it's usually a mistake in the tree
-      Map<String, Integer> tipIdCounts = new LinkedHashMap<>();
-      for (PhylogenyNodeIterator it = trees[i].iteratorExternalForward(); it.hasNext(); ) {
-        PhylogenyNode node = it.next();
-        String name = node.getName();
-        // a tip without a label can't be linked to an occurrence
-        if (name != null && !name.trim().isEmpty()) {
-          tipIdCounts.merge(name.trim(), 1, Integer::sum);
-        }
+      // in tree order, so the warnings are too
+      Map<String, Integer> labelCounts = new LinkedHashMap<>();
+      for (TreeNode node : labelledNodes(trees[i], labelCounts)) {
+        node.setFileName(result.getFileName());
+        node.setTreeName(treeName);
+        nodes.add(node);
       }
-
-      tipIdCounts.forEach(
-          (tipId, count) -> {
-            tips.add(
-                TreeTip.builder()
-                    .fileName(result.getFileName())
-                    .treeName(treeName)
-                    .tipId(tipId)
-                    .build());
+      labelCounts.forEach(
+          (label, count) -> {
             if (count > 1) {
               warnings.add(
                   String.format(
-                      "Tip label '%s' appears %d times in tree '%s'", tipId, count, treeName));
+                      "Node label '%s' appears %d times in tree '%s'", label, count, treeName));
             }
           });
     }
 
     result.setTreeNames(treeNames);
-    result.setTips(tips);
+    result.setNodes(nodes);
     result.setWarnings(warnings);
+  }
+
+  /**
+   * The labelled nodes of a tree in preorder, without file and tree names. Nodes are matched by
+   * label only, so a repeated label is kept once, with the type of its first node (nodes with the
+   * same label can't be told apart). {@code labelCounts} gets how many times each label appears.
+   */
+  private static List<TreeNode> labelledNodes(Phylogeny tree, Map<String, Integer> labelCounts) {
+    List<TreeNode> nodes = new ArrayList<>();
+    for (PhylogenyNodeIterator it = tree.iteratorPreorder(); it.hasNext(); ) {
+      PhylogenyNode node = it.next();
+      String label = node.getName() == null ? "" : node.getName().trim();
+      NodeType type = node.isExternal() ? NodeType.TIP : NodeType.INTERNAL;
+      // a node without a label can't be linked, and a support value isn't a name
+      boolean skip = label.isEmpty() || (type == NodeType.INTERNAL && isSupportValue(label));
+      if (!skip && labelCounts.merge(label, 1, Integer::sum) == 1) {
+        nodes.add(TreeNode.builder().label(label).type(type).build());
+      }
+    }
+    return nodes;
+  }
+
+  /**
+   * Whether the label of an internal node is a support value (bootstrap or posterior probability)
+   * rather than a name, e.g. {@code 95}, {@code 0.95}, {@code 1e-3} or {@code 0.95/88}.
+   */
+  static boolean isSupportValue(String label) {
+    return SUPPORT_VALUE_PATTERN.matcher(label).matches();
   }
 
   /**
