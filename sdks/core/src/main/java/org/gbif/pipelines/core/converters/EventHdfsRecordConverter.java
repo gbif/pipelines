@@ -205,6 +205,7 @@ public class EventHdfsRecordConverter {
     eventHdfsRecord.setDistancefromcentroidinmeters(
         locationRecord.getDistanceFromCentroidInMeters());
     eventHdfsRecord.setMarineregion(locationRecord.getMarineRegion());
+    eventHdfsRecord.setKbasiteid(locationRecord.getKbaSiteId());
     eventHdfsRecord.setGbifregion(locationRecord.getGbifRegion());
     eventHdfsRecord.setPublishedbygbifregion(locationRecord.getPublishedByGbifRegion());
     eventHdfsRecord.setHighergeography(locationRecord.getHigherGeography());

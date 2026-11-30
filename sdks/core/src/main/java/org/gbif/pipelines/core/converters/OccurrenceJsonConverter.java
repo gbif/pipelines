@@ -290,6 +290,7 @@ public class OccurrenceJsonConverter {
         .setFootprintWKT(location.getFootprintWKT())
         .setDistanceFromCentroidInMeters(location.getDistanceFromCentroidInMeters())
         .setMarineRegion(location.getMarineRegion())
+        .setKbaSiteId(location.getKbaSiteId())
         .setHigherGeography(location.getHigherGeography())
         .setGeoreferencedBy(location.getGeoreferencedBy())
         .setGbifRegion(location.getGbifRegion())

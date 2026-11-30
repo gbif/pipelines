@@ -438,6 +438,7 @@
         "repatriated": {"type": "boolean"},
         "hasGeospatialIssue": {"type": "boolean"},
         "marineRegion": {"type": "keyword"},
+        "kbaSiteId": {"type": "keyword"},
         "footprintWKT":  {"type": "keyword", "index": false, "doc_values": false},
         "gadm": {
           "type": "object",
