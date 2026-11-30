@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeRow;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.NodeType;
@@ -145,7 +146,9 @@ public class PhylogeneticTreeBuilderTest {
 
     List<PhylogeneticTree> result =
         PhylogeneticTreeBuilder.build(
-            Collections.singletonList(file), occurrencesOf(List.of()), label -> NO_MATCH);
+            Collections.singletonList(file),
+            occurrencesOf(List.of()),
+            eachLabel(label -> NO_MATCH));
 
     // tree_b has no labelled nodes, it's still returned, in file order, with no rows
     Assert.assertEquals(2, result.size());
@@ -169,7 +172,7 @@ public class PhylogeneticTreeBuilderTest {
             labels -> {
               throw new AssertionError("Occurrences must not be read without labelled nodes");
             },
-            label -> NO_MATCH);
+            eachLabel(label -> NO_MATCH));
 
     Assert.assertTrue(result.isEmpty());
   }
@@ -212,13 +215,16 @@ public class PhylogeneticTreeBuilderTest {
 
   @Test
   public void notLinkedNodesGetTheTaxonomyOfTheirLabelTest() {
-    List<String> matchedLabels = new ArrayList<>();
-    Function<String, PhylogenyTaxonomy> matchLabel =
-        label -> {
-          matchedLabels.add(label);
-          return label.equals("Felidae")
-              ? new PhylogenyTaxonomy("Felidae", "9703", null)
-              : NO_MATCH;
+    List<Set<String>> calls = new ArrayList<>();
+    Function<Set<String>, Map<String, PhylogenyTaxonomy>> matchLabels =
+        labels -> {
+          calls.add(labels);
+          return eachLabel(
+                  label ->
+                      label.equals("Felidae")
+                          ? new PhylogenyTaxonomy("Felidae", "9703", null)
+                          : NO_MATCH)
+              .apply(labels);
         };
 
     List<PhylogeneticTree> result =
@@ -230,7 +236,7 @@ public class PhylogeneticTreeBuilderTest {
                 node("cats.nex", "tree2", "Felidae", NodeType.INTERNAL)),
             occurrencesOf(
                 Collections.singletonList(occurrence("1", "cats.nex", null, "Puma", "10"))),
-            matchLabel);
+            matchLabels);
 
     PhylogeneticTree tree = tree(result, "cats.nex", "tree1");
     Assert.assertEquals(
@@ -244,15 +250,21 @@ public class PhylogeneticTreeBuilderTest {
     Assert.assertEquals(1, tree.getMatchedByOccurrence());
     Assert.assertEquals(1, tree.getMatchedByTaxonomy());
     Assert.assertEquals(1, tree.getUnmatched());
-    // referenced labels aren't matched, and a label in two trees is matched once
-    Assert.assertEquals(Arrays.asList("Felidae", "clade_x"), matchedLabels);
+    // one call, without the referenced labels, and a label in two trees is matched once
+    Assert.assertEquals(List.of(Set.of("Felidae", "clade_x")), calls);
   }
 
   /** Matches with a label matcher that never finds a taxon */
   private static List<PhylogeneticTree> build(
       List<TreeNode> treeNodes, List<OccurrencePhylogenetic> occurrences) {
     return PhylogeneticTreeBuilder.build(
-        files(treeNodes), occurrencesOf(occurrences), label -> NO_MATCH);
+        files(treeNodes), occurrencesOf(occurrences), eachLabel(label -> NO_MATCH));
+  }
+
+  /** Matches each label on its own */
+  private static Function<Set<String>, Map<String, PhylogenyTaxonomy>> eachLabel(
+      Function<String, PhylogenyTaxonomy> matchLabel) {
+    return labels -> labels.stream().collect(Collectors.toMap(Function.identity(), matchLabel));
   }
 
   /** The parsed files of the nodes, with their tree names in the order of the nodes */

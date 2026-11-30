@@ -29,11 +29,11 @@ import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 import lombok.AccessLevel;
@@ -41,6 +41,7 @@ import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.spark.api.java.function.FlatMapFunction;
+import org.apache.spark.api.java.function.MapFunction;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoder;
 import org.apache.spark.sql.Encoders;
@@ -62,6 +63,7 @@ import org.gbif.pipelines.io.avro.MultiTaxonRecord;
 import org.gbif.pipelines.spark.pojo.Occurrence;
 import org.gbif.pipelines.spark.util.MapperUtil;
 import org.gbif.pipelines.transform.MultiTaxonomyTransform;
+import scala.Tuple2;
 
 /**
  * Builds the phylogenetic trees published with a dataset with the taxonomy of each labelled node,
@@ -139,6 +141,7 @@ public final class PhylogeneticTreePipeline {
   /**
    * @param occurrences only read if the dataset has trees: reading a path checks it exists, and a
    *     dataset without trees needs no occurrences
+   * @param matchLabel taxonomy of a node label, run on the executors, see {@link #matchLabels}
    * @return the counts of the step, see {@link #metrics}
    */
   static Map<String, Long> run(
@@ -148,7 +151,7 @@ public final class PhylogeneticTreePipeline {
       int attempt,
       Supplier<Dataset<Occurrence>> occurrences,
       MetadataServiceClient registry,
-      Function<String, PhylogenyTaxonomy> matchLabel)
+      MapFunction<String, PhylogenyTaxonomy> matchLabel)
       throws IOException {
 
     // 1. Tree side: the labeled nodes of every file published with the dataset
@@ -169,7 +172,7 @@ public final class PhylogeneticTreePipeline {
         PhylogeneticTreeBuilder.build(
             files,
             labels -> matchOccurrencesWithTreeLabels(spark, occurrences, labels),
-            matchLabel);
+            labels -> matchLabels(spark, matchLabel, labels));
     PhylogenyOutputWriter writer = new PhylogenyOutputWriter(outputPath, datasetKey, attempt);
     for (TreeParseResult file : files) {
       writer.write(file, selectFileTrees(file, trees));
@@ -224,11 +227,30 @@ public final class PhylogeneticTreePipeline {
   }
 
   /**
+   * The taxonomy of each label. A tree can have thousands of labels no occurrence references, each
+   * one a call to the matching service, so they are matched on the executors, not one by one on the
+   * driver.
+   */
+  private static Map<String, PhylogenyTaxonomy> matchLabels(
+      SparkSession spark, MapFunction<String, PhylogenyTaxonomy> matchLabel, Set<String> labels) {
+    Map<String, PhylogenyTaxonomy> taxonomies = new HashMap<>();
+    spark
+        .createDataset(new ArrayList<>(labels), Encoders.STRING())
+        .map(
+            (MapFunction<String, Tuple2<String, PhylogenyTaxonomy>>)
+                label -> new Tuple2<>(label, matchLabel.call(label)),
+            Encoders.tuple(Encoders.STRING(), Encoders.bean(PhylogenyTaxonomy.class)))
+        .collectAsList()
+        .forEach(match -> taxonomies.put(match._1(), match._2()));
+    return taxonomies;
+  }
+
+  /**
    * Taxonomy of a node label, matched as the scientific name of an occurrence with the same
    * transform as the interpretation. The label is sent as it is, e.g. {@code Puma_concolor}: the
    * matching service cleans it. With no match the issues say why, e.g. {@code TAXON_MATCH_NONE}.
    */
-  static Function<String, PhylogenyTaxonomy> labelMatcher(MultiTaxonomyTransform transform) {
+  static MapFunction<String, PhylogenyTaxonomy> labelMatcher(MultiTaxonomyTransform transform) {
     return label ->
         PhylogenyTaxonomy.of(
             transform.convert(
