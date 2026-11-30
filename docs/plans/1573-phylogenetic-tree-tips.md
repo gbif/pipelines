@@ -201,6 +201,9 @@ occurrence references it or not.
      `{datasetKey}/{attempt}/{fileName}/{treeName}.csv`, with a header and the columns
      `label,nodeType,scientificName,taxonKey,matchIssues`. Values with commas, quotes or newlines are
      quoted (scientific names with authorship contain commas).
+   - Every parsed tree gets a CSV and a summary, also a tree with only unlabelled nodes or support
+     values: its CSV has only the header, its summary has 0 nodes, and the reader adds the warning
+     `Tree 'x' has no labelled nodes, only unlabelled nodes or support values`.
    - File and tree names are made safe as path segments (characters other than
      `A-Za-z0-9._-` become `_`) and unique: `my tree.nex` and `my_tree.nex` would both be
      `my_tree.nex`, so the second one becomes `my_tree.nex_2` (same for the CSVs of a file). Files

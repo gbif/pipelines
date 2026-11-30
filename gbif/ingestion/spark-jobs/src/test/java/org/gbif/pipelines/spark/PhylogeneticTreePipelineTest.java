@@ -260,6 +260,37 @@ class PhylogeneticTreePipelineTest {
   }
 
   @Test
+  void treeWithoutLabelledNodesTest(@TempDir Path dir) throws Exception {
+    String nexus =
+        "#NEXUS\nBEGIN TREES;\n"
+            + "\tTREE tree_a = (A:0.1,B:0.2);\n"
+            + "\tTREE tree_b = (:0.1,:0.2)0.95;\n"
+            + "END;\n";
+
+    Map<String, Long> metrics =
+        PhylogeneticTreePipeline.run(
+            spark,
+            dir.toString(),
+            DATASET_KEY,
+            ATTEMPT,
+            occurrences(occurrence("1005", null, null, "1", "Animalia")),
+            registry(Map.of("cats.nex", nexus)),
+            PhylogeneticTreePipelineTest::matchLabel);
+
+    // the tree without labelled nodes is still listed, with a CSV with only the header
+    Path base = dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/cats.nex");
+    assertEquals(
+        List.of("label,nodeType,scientificName,taxonKey,matchIssues"),
+        Files.readAllLines(base.resolve("tree_b.csv")));
+    PhylogenyFileMetadata metadata = metadata(base);
+    assertEquals(
+        TreeSummary.builder().treeName("tree_b").csv("tree_b.csv").build(),
+        metadata.getTrees().get(1));
+    assertTrue(metadata.getWarnings().get(0).startsWith("Tree 'tree_b' has no labelled nodes"));
+    assertEquals(2L, metrics.get(PHYLOGENY_TREES_COUNT));
+  }
+
+  @Test
   void noTreesTest(@TempDir Path dir) throws Exception {
     Map<String, Long> metrics =
         PhylogeneticTreePipeline.run(

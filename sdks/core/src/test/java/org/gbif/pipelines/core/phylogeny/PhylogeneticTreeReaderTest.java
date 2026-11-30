@@ -78,6 +78,26 @@ public class PhylogeneticTreeReaderTest {
   }
 
   @Test
+  public void treeWithoutLabelledNodesTest() {
+    // a labelled tree and one with only unlabelled tips and a support value
+    String content =
+        "#NEXUS\nBEGIN TREES;\n"
+            + "\tTREE tree_a = (A:0.1,B:0.2);\n"
+            + "\tTREE tree_b = (:0.1,:0.2)0.95;\n"
+            + "END;\n";
+
+    TreeParseResult result = PhylogeneticTreeReader.read("cats.nex", "NEXUS", content);
+
+    Assert.assertEquals(Status.VALID, result.getStatus());
+    Assert.assertEquals(Arrays.asList("tree_a", "tree_b"), result.getTreeNames());
+    Assert.assertTrue(labels(result.getNodes(), "tree_b").isEmpty());
+    Assert.assertEquals(
+        Collections.singletonList(
+            "Tree 'tree_b' has no labelled nodes, only unlabelled nodes or support values"),
+        result.getWarnings());
+  }
+
+  @Test
   public void supportValueTest() {
     Assert.assertTrue(PhylogeneticTreeReader.isSupportValue("95"));
     Assert.assertTrue(PhylogeneticTreeReader.isSupportValue("0.95"));

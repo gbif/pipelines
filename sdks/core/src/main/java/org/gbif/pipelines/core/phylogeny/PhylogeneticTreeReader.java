@@ -165,6 +165,12 @@ public final class PhylogeneticTreeReader {
         node.setTreeName(treeName);
         nodes.add(node);
       }
+      if (labelCounts.isEmpty()) {
+        warnings.add(
+            String.format(
+                "Tree '%s' has no labelled nodes, only unlabelled nodes or support values",
+                treeName));
+      }
       labelCounts.forEach(
           (label, count) -> {
             if (count > 1) {

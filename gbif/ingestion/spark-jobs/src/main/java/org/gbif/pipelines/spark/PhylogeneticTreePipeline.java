@@ -30,6 +30,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -174,11 +175,14 @@ public final class PhylogeneticTreePipeline {
     Dataset<OccurrencePhylogenetic> occurrencesWithPhylogeneticExtension =
         linkOccurrenceWithPhylogeneticExtension(occurrences.get());
     List<TaxonomicTree> trees =
-        PhylogeneticTreeBuilder.build(
-            nodes,
-            labels ->
-                matchOccurrencesWithTreeLabels(spark, occurrencesWithPhylogeneticExtension, labels),
-            matchLabel);
+        withEmptyTrees(
+            files,
+            PhylogeneticTreeBuilder.build(
+                nodes,
+                labels ->
+                    matchOccurrencesWithTreeLabels(
+                        spark, occurrencesWithPhylogeneticExtension, labels),
+                matchLabel));
     PhylogenyOutputWriter writer = new PhylogenyOutputWriter(outputPath, datasetKey, attempt);
     for (TreeParseResult file : files) {
       writer.write(file, treesOf(file, trees));
@@ -308,6 +312,27 @@ public final class PhylogeneticTreePipeline {
       failed.getErrors().add("Download failed: " + e.getMessage());
       return failed;
     }
+  }
+
+  /**
+   * Every tree of the files, in the order of the files: the built trees, and an empty one for each
+   * tree without labelled nodes, which the builder doesn't see. So every parsed tree has a CSV and
+   * a summary in the metadata, with 0 nodes.
+   */
+  static List<TaxonomicTree> withEmptyTrees(
+      List<TreeParseResult> files, List<TaxonomicTree> built) {
+    Map<String, TaxonomicTree> byKey = new HashMap<>();
+    built.forEach(tree -> byKey.put(tree.getFileName() + "/" + tree.getTreeName(), tree));
+    return files.stream()
+        .flatMap(
+            file ->
+                file.getTreeNames().stream()
+                    .map(
+                        name ->
+                            byKey.getOrDefault(
+                                file.getFileName() + "/" + name,
+                                new TaxonomicTree(file.getFileName(), name))))
+        .toList();
   }
 
   private static List<TaxonomicTree> treesOf(TreeParseResult file, List<TaxonomicTree> trees) {
