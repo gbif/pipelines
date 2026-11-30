@@ -97,18 +97,20 @@ public final class PhylogeneticTreeBuilder {
     }
 
     private void add(TreeNode node, String gbifId, PhylogenyTaxonomy taxonomy) {
-      PhylogenyTaxonomy columns = taxonomy != null ? taxonomy : new PhylogenyTaxonomy();
-      rows.add(new NodeRow(node.getLabel(), node.getType(), gbifId, columns));
+      rows.add(new NodeRow(node.getLabel(), node.getType(), gbifId, taxonomy));
     }
   }
+
+  /** A tree of a file, the files can have trees with the same name */
+  private record TreeKey(String fileName, String treeName) {}
+
+  /** Occurrences listed in a conflict message, a node can be referenced by thousands */
+  static final int MAX_OCCURRENCES_LISTED = 10;
 
   /**
    * Lowest gbifID first. gbifIDs are compared as numbers (999 before 1001), the ones that aren't
    * numbers go last.
    */
-  /** Occurrences listed in a conflict message, a node can be referenced by thousands */
-  static final int MAX_OCCURRENCES_LISTED = 10;
-
   private static final Comparator<OccurrencePhylogenetic> LOWEST_GBIF_ID_FIRST =
       Comparator.comparing(PhylogeneticTreeBuilder::gbifIdAsNumber)
           .thenComparing(
@@ -129,15 +131,13 @@ public final class PhylogeneticTreeBuilder {
       Function<Set<String>, List<OccurrencePhylogenetic>> matchOccurrencesWithTreeLabels,
       Function<String, PhylogenyTaxonomy> matchLabel) {
 
-    // every tree, also the ones without labelled nodes. Key "fileName/treeName", in file order
-    Map<String, PhylogeneticTree> trees = new LinkedHashMap<>();
+    // every tree, also the ones without labelled nodes, in file order
+    Map<TreeKey, PhylogeneticTree> trees = new LinkedHashMap<>();
     for (TreeParseResult file : files) {
-      file.getTreeNames()
-          .forEach(
-              name ->
-                  trees.put(
-                      key(file.getFileName(), name),
-                      new PhylogeneticTree(file.getFileName(), name)));
+      for (String name : file.getTreeNames()) {
+        trees.put(
+            new TreeKey(file.getFileName(), name), new PhylogeneticTree(file.getFileName(), name));
+      }
     }
 
     List<TreeNode> nodes = files.stream().flatMap(file -> file.getNodes().stream()).toList();
@@ -158,7 +158,7 @@ public final class PhylogeneticTreeBuilder {
     Map<String, PhylogenyTaxonomy> labelTaxonomies = new HashMap<>();
 
     for (TreeNode node : nodes) {
-      PhylogeneticTree tree = trees.get(key(node.getFileName(), node.getTreeName()));
+      PhylogeneticTree tree = trees.get(new TreeKey(node.getFileName(), node.getTreeName()));
       List<OccurrencePhylogenetic> occurrencePhylogenetics =
           occurrencesByLabel.getOrDefault(node.getLabel(), List.of()).stream()
               .filter(occurrence -> matchesTree(occurrence, node))
@@ -171,10 +171,6 @@ public final class PhylogeneticTreeBuilder {
       }
     }
     return new ArrayList<>(trees.values());
-  }
-
-  private static String key(String fileName, String treeName) {
-    return fileName + "/" + treeName;
   }
 
   /**
@@ -210,7 +206,7 @@ public final class PhylogeneticTreeBuilder {
   }
 
   private static String taxonKey(OccurrencePhylogenetic occurrence) {
-    return occurrence.getTaxonomy() == null ? null : occurrence.getTaxonomy().getTaxonKey();
+    return occurrence.getTaxonomy().getTaxonKey();
   }
 
   private static long gbifIdAsNumber(OccurrencePhylogenetic occurrence) {
