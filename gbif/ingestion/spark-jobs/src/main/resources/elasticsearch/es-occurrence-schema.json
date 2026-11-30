@@ -545,6 +545,7 @@
     "decimalLatitude": {"type": "double"},
     "decimalLongitude": {"type": "double"},
     "distanceFromCentroidInMeters": {"type": "double"},
+    "marineRegion": {"type": "keyword"},
     "higherGeography": {"type":"keyword"},
     "island": {"type":"keyword"},
     "islandGroup": {"type":"keyword"},
