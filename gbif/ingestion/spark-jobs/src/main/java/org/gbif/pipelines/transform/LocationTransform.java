@@ -74,6 +74,7 @@ public class LocationTransform implements Serializable {
     LocationInterpreter.interpretContinent(geocodeKvStore).accept(source, record);
     LocationInterpreter.interpretGadm(geocodeKvStore).accept(source, record);
     LocationInterpreter.interpretMarineRegion(geocodeKvStore).accept(source, record);
+    LocationInterpreter.interpretKbaSiteId(geocodeKvStore).accept(source, record);
     LocationInterpreter.interpretWaterBody(source, record);
     LocationInterpreter.interpretStateProvince(source, record);
     LocationInterpreter.interpretMinimumElevationInMeters(source, record);

@@ -151,6 +151,23 @@ public class LocationInterpreter {
   }
 
   /**
+   * Uses the interpreted {@link DwcTerm#decimalLatitude} and {@link DwcTerm#decimalLongitude} terms
+   * to populate {@link GbifTerm#kbaSiteId} with the identifiers of the Key Biodiversity Area sites
+   * containing the coordinates.
+   */
+  public static BiConsumer<ExtendedRecord, LocationRecord> interpretKbaSiteId(
+      KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore) {
+    return (er, lr) -> {
+      if (geocodeKvStore != null && Boolean.TRUE.equals(lr.getHasCoordinate())) {
+        List<String> kbaSiteIds = KbaSiteParser.parseKbaSites(lr, geocodeKvStore);
+        if (!kbaSiteIds.isEmpty()) {
+          lr.setKbaSiteId(kbaSiteIds);
+        }
+      }
+    };
+  }
+
+  /**
    * Uses the interpreted {@link DwcTerm#footprintSRS} and {@link DwcTerm#footprintWKT} terms to
    * populate the footprintWKT in WGS84 projection.
    */
