@@ -17,8 +17,7 @@ import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_CON
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_FILES_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_INVALID_FILES_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_COUNT;
-import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_LINKED_BY_FILE_COUNT;
-import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_LINKED_BY_LABEL_ONLY_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_MATCHED_BY_OCCURRENCE_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_UNMATCHED_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_REPAIRED_FILES_COUNT;
@@ -198,10 +197,9 @@ public final class PhylogeneticTreePipeline {
     metrics.put(PHYLOGENY_INVALID_FILES_COUNT, count(files, TreeParseResult.Status.INVALID));
     metrics.put(PHYLOGENY_TREES_COUNT, (long) trees.size());
     metrics.put(PHYLOGENY_NODES_COUNT, sum(trees, tree -> tree.getRows().size()));
-    metrics.put(PHYLOGENY_NODES_LINKED_BY_FILE_COUNT, sum(trees, TaxonomicTree::getMatchedByFile));
     metrics.put(
-        PHYLOGENY_NODES_LINKED_BY_LABEL_ONLY_COUNT,
-        sum(trees, TaxonomicTree::getMatchedByLabelOnly));
+        PHYLOGENY_NODES_MATCHED_BY_OCCURRENCE_COUNT,
+        sum(trees, TaxonomicTree::getMatchedByOccurrence));
     metrics.put(
         PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT, sum(trees, TaxonomicTree::getMatchedByTaxonomy));
     metrics.put(PHYLOGENY_NODES_UNMATCHED_COUNT, sum(trees, TaxonomicTree::getUnmatched));

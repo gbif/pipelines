@@ -187,9 +187,10 @@ public final class PhylogeneticTreeReader {
   }
 
   /**
-   * The labelled nodes of a tree in preorder, without file and tree names. Nodes are matched by
-   * label only, so a repeated label is kept once, with the type of its first node (nodes with the
-   * same label can't be told apart). {@code labelCounts} gets how many times each label appears.
+   * The labelled nodes of a tree in preorder, without file and tree names. Within a tree, nodes are
+   * identified by their label, so a repeated label is kept once, with the type of its first node
+   * (nodes with the same label can't be told apart). {@code labelCounts} gets how many times each
+   * label appears.
    */
   private static List<TreeNode> labelledNodes(Phylogeny tree, Map<String, Integer> labelCounts) {
     List<TreeNode> nodes = new ArrayList<>();

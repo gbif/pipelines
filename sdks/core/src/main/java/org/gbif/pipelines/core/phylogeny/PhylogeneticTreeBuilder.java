@@ -28,27 +28,21 @@ import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
  *       file, tree and tip id may not exist in the trees.
  * </ul>
  *
- * <p>For every node, the occurrences with the node's label as tip id are split in two groups:
- *
- * <ol>
- *   <li><b>same file</b>: the occurrence names the node's file, and either names the node's tree or
- *       no tree at all (no tree name means every tree of the file);
- *   <li><b>label only</b>: any other occurrence with the label as tip id, whatever file or tree it
- *       names.
- * </ol>
- *
- * The first group wins when it isn't empty. Within the winning group the occurrence with the lowest
- * gbifID is used, so reruns give the same result. If the group's occurrences have different
- * taxonKeys, it's reported as a conflict.
+ * <p>An occurrence references a node when its extension row names the node's file, the node's label
+ * as tip id, and either the node's tree or no tree at all (no tree name means every tree of the
+ * file). If several occurrences reference the node, the one with the lowest gbifID is used, so
+ * reruns give the same result. If they have different taxonKeys, it's reported as a conflict: a
+ * node should be referenced by one occurrence, or by occurrences of the same taxon.
  *
  * <p>Example, tip {@code Puma_concolor} of tree {@code tree1} in {@code cats.nex}:
  *
  * <pre>
- * occurrences:
- * gbifID  fileName      treeName  taxonKey
- * 30      cats.nex      tree1     2435099   same file
- * 20      cats.nex      -         2435099   same file
- * 10      old_cats.nex  -         9999999   label only, ignored: there are same file ones
+ * occurrences with tip id Puma_concolor:
+ * gbifID  fileName  treeName  taxonKey
+ * 30      cats.nex  tree1     2435099   references the node
+ * 20      cats.nex  -         2435099   references the node
+ * 10      dogs.nex  -         9999999   another file, ignored
+ * 40      cats.nex  tree2     9999999   another tree, ignored
  * </pre>
  *
  * The node is linked to gbifID 20. There is no conflict: 20 and 30 have the same taxonKey.
@@ -76,8 +70,8 @@ public final class PhylogeneticTreeBuilder {
 
     private final List<String> conflicts = new ArrayList<>();
 
-    private long matchedByFile;
-    private long matchedByLabelOnly;
+    /** Nodes referenced by an occurrence, with the taxonomy of the occurrence */
+    private long matchedByOccurrence;
 
     /** Nodes not referenced by any occurrence, whose label matched a taxon */
     private long matchedByTaxonomy;
@@ -85,13 +79,9 @@ public final class PhylogeneticTreeBuilder {
     /** Nodes not referenced by any occurrence, whose label doesn't match any taxon */
     private long unmatched;
 
-    private void addLinked(TreeNode node, PhylogenyTaxonomy taxonomy, boolean sameFile) {
+    private void addLinked(TreeNode node, PhylogenyTaxonomy taxonomy) {
       add(node, taxonomy);
-      if (sameFile) {
-        matchedByFile++;
-      } else {
-        matchedByLabelOnly++;
-      }
+      matchedByOccurrence++;
     }
 
     private void addNotLinked(TreeNode node, PhylogenyTaxonomy taxonomy) {
@@ -120,8 +110,9 @@ public final class PhylogeneticTreeBuilder {
 
   /**
    * @param nodes tree side: the labelled nodes of all the trees published with the dataset
-   * @param matchOccurrencesWithTreeLabels occurrence side: the occurrences referencing any of the
-   *     given labels. Called once, with the distinct labels of the nodes.
+   * @param matchOccurrencesWithTreeLabels occurrence side: the occurrences with any of the given
+   *     labels as tip id, whatever file or tree they name. Called once, with the distinct labels of
+   *     the nodes.
    * @param matchLabel taxonomy of a label, for the nodes no occurrence references. Called once per
    *     distinct label.
    * @return one per tree, in the order of the nodes
@@ -149,39 +140,41 @@ public final class PhylogeneticTreeBuilder {
           trees.computeIfAbsent(
               node.getFileName() + "/" + node.getTreeName(),
               key -> new TaxonomicTree(node.getFileName(), node.getTreeName()));
-      List<OccurrencePhylogenetic> occurrencePhylogenetic = occurrencesByLabel.get(node.getLabel());
-      if (occurrencePhylogenetic == null) {
+      List<OccurrencePhylogenetic> occurrencePhylogenetics =
+          occurrencesByLabel.getOrDefault(node.getLabel(), List.of()).stream()
+              .filter(occurrence -> matchesTree(occurrence, node))
+              .sorted(LOWEST_GBIF_ID_FIRST)
+              .toList();
+      if (occurrencePhylogenetics.isEmpty()) {
         tree.addNotLinked(node, labelTaxonomies.computeIfAbsent(node.getLabel(), matchLabel));
       } else {
-        link(tree, node, occurrencePhylogenetic);
+        link(tree, node, occurrencePhylogenetics);
       }
     }
     return new ArrayList<>(trees.values());
   }
 
-  /** Links the node to the best of the occurrences referencing its label. */
+  /**
+   * Links the node to the first of the occurrences referencing it.
+   *
+   * @param occurrencePhylogenetics sorted, not empty
+   */
   private static void link(
-      TaxonomicTree tree, TreeNode node, List<OccurrencePhylogenetic> referencing) {
-    List<OccurrencePhylogenetic> sameFile =
-        referencing.stream().filter(c -> pointsToTreeOf(c, node)).toList();
-    boolean bySameFile = !sameFile.isEmpty();
-    List<OccurrencePhylogenetic> candidates =
-        (bySameFile ? sameFile : referencing).stream().sorted(LOWEST_GBIF_ID_FIRST).toList();
-
-    OccurrencePhylogenetic chosen = candidates.get(0);
-    tree.addLinked(node, chosen.getTaxonomy(), bySameFile);
-    if (haveDifferentTaxonKeys(candidates)) {
-      tree.getConflicts().add(conflictMessage(node, candidates));
+      TaxonomicTree tree, TreeNode node, List<OccurrencePhylogenetic> occurrencePhylogenetics) {
+    tree.addLinked(node, occurrencePhylogenetics.get(0).getTaxonomy());
+    if (haveDifferentTaxonKeys(occurrencePhylogenetics)) {
+      tree.getConflicts().add(conflictMessage(node, occurrencePhylogenetics));
     }
   }
 
   /**
-   * Whether the occurrence points to the node's tree: same file and same tree, or no tree name.
+   * Whether the occurrence's extension row points to the node's tree: same file and same tree, or
+   * no tree name. The tip id is already the node's label.
    *
    * <p>E.g. for a node of {@code tree1} in {@code cats.nex}: {@code cats.nex/tree1} and {@code
    * cats.nex/-} do, {@code cats.nex/tree2} and {@code dogs.nex/tree1} don't.
    */
-  private static boolean pointsToTreeOf(OccurrencePhylogenetic occurrence, TreeNode node) {
+  private static boolean matchesTree(OccurrencePhylogenetic occurrence, TreeNode node) {
     return Objects.equals(occurrence.getFileName(), node.getFileName())
         && (occurrence.getTreeName() == null
             || occurrence.getTreeName().equals(node.getTreeName()));

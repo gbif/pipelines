@@ -4,8 +4,7 @@ import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_CON
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_FILES_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_INVALID_FILES_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_COUNT;
-import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_LINKED_BY_FILE_COUNT;
-import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_LINKED_BY_LABEL_ONLY_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_MATCHED_BY_OCCURRENCE_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_UNMATCHED_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_REPAIRED_FILES_COUNT;
@@ -97,7 +96,7 @@ class PhylogeneticTreePipelineTest {
     Supplier<Dataset<Occurrence>> occurrences =
         occurrences(
             occurrence("1001", "Puma_concolor", NEXUS_FILE, "2435099", "Puma concolor (L., 1771)"),
-            // wrong file name, linked by label only
+            // wrong file name, not linked: the label is matched instead
             occurrence("1002", "Felis_catus", "renamed.nex", "2435035", "Felis catus L."),
             // the label isn't in any tree
             occurrence("1003", "Lynx_lynx", NEXUS_FILE, "2435240", "Lynx lynx"),
@@ -130,7 +129,7 @@ class PhylogeneticTreePipelineTest {
         List.of(
             "label,nodeType,scientificName,taxonKey,matchIssues",
             "Puma_concolor,TIP,\"Puma concolor (L., 1771)\",2435099,",
-            "Felis_catus,TIP,Felis catus L.,2435035,",
+            "Felis_catus,TIP,,,TAXON_MATCH_NONE",
             "Canis_lupus,TIP,Canis lupus,5219173,"),
         Files.readAllLines(base.resolve(NEXUS_FILE + "/UNTITLED.csv")));
 
@@ -148,30 +147,29 @@ class PhylogeneticTreePipelineTest {
                 .csv("UNTITLED.csv")
                 .tips(3)
                 .internalNodes(0)
-                .matchedByFile(2)
-                .matchedByLabelOnly(1)
+                .matchedByOccurrence(2)
                 .matchedByTaxonomy(0)
-                .unmatched(0)
+                .unmatched(1)
                 .conflicts(0)
                 .build()),
         nexus.getTrees());
 
-    // the Newick file isn't referenced, but Canis_lupus is linked by label. The other nodes get the
-    // taxonomy of their label: Canidae (the root, an internal node) matches, Vulpes_vulpes doesn't
+    // no occurrence references the Newick file (1004 names the Nexus one), so every node gets the
+    // taxonomy of its label: Canidae (the root, an internal node) matches, the tips don't
     assertEquals(
         List.of(
             "label,nodeType,scientificName,taxonKey,matchIssues",
             "Canidae,INTERNAL,Canidae,9701,",
-            "Canis_lupus,TIP,Canis lupus,5219173,",
+            "Canis_lupus,TIP,,,TAXON_MATCH_NONE",
             "Vulpes_vulpes,TIP,,,TAXON_MATCH_NONE"),
         Files.readAllLines(base.resolve(NEWICK_FILE + "/tree1.csv")));
     PhylogenyFileMetadata newick = metadata(base.resolve(NEWICK_FILE));
     assertEquals(Status.VALID, newick.getStatus());
     assertEquals(2, newick.getTrees().get(0).getTips());
     assertEquals(1, newick.getTrees().get(0).getInternalNodes());
-    assertEquals(1, newick.getTrees().get(0).getMatchedByLabelOnly());
+    assertEquals(0, newick.getTrees().get(0).getMatchedByOccurrence());
     assertEquals(1, newick.getTrees().get(0).getMatchedByTaxonomy());
-    assertEquals(1, newick.getTrees().get(0).getUnmatched());
+    assertEquals(2, newick.getTrees().get(0).getUnmatched());
 
     // the counts of phylogeny.yml
     Map<String, Long> expected = new LinkedHashMap<>();
@@ -180,10 +178,9 @@ class PhylogeneticTreePipelineTest {
     expected.put(PHYLOGENY_INVALID_FILES_COUNT, 0L);
     expected.put(PHYLOGENY_TREES_COUNT, 2L);
     expected.put(PHYLOGENY_NODES_COUNT, 6L);
-    expected.put(PHYLOGENY_NODES_LINKED_BY_FILE_COUNT, 2L);
-    expected.put(PHYLOGENY_NODES_LINKED_BY_LABEL_ONLY_COUNT, 2L);
+    expected.put(PHYLOGENY_NODES_MATCHED_BY_OCCURRENCE_COUNT, 2L);
     expected.put(PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT, 1L);
-    expected.put(PHYLOGENY_NODES_UNMATCHED_COUNT, 1L);
+    expected.put(PHYLOGENY_NODES_UNMATCHED_COUNT, 3L);
     expected.put(PHYLOGENY_CONFLICTS_COUNT, 0L);
     assertEquals(expected, metrics);
   }

@@ -159,10 +159,8 @@ public class PipelinesVariables {
     public static final String PHYLOGENY_INVALID_FILES_COUNT = "phylogenyInvalidFilesCount";
     public static final String PHYLOGENY_TREES_COUNT = "phylogenyTreesCount";
     public static final String PHYLOGENY_NODES_COUNT = "phylogenyNodesCount";
-    public static final String PHYLOGENY_NODES_LINKED_BY_FILE_COUNT =
-        "phylogenyNodesLinkedByFileCount";
-    public static final String PHYLOGENY_NODES_LINKED_BY_LABEL_ONLY_COUNT =
-        "phylogenyNodesLinkedByLabelOnlyCount";
+    public static final String PHYLOGENY_NODES_MATCHED_BY_OCCURRENCE_COUNT =
+        "phylogenyNodesMatchedByOccurrenceCount";
     public static final String PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT =
         "phylogenyNodesMatchedByTaxonomyCount";
     public static final String PHYLOGENY_NODES_UNMATCHED_COUNT = "phylogenyNodesUnmatchedCount";

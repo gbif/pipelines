@@ -59,8 +59,8 @@ public class PhylogenyFileMetadata {
     /** Labelled internal nodes of the tree, support values aren't counted */
     private long internalNodes;
 
-    private long matchedByFile;
-    private long matchedByLabelOnly;
+    /** Nodes referenced by an occurrence, with the taxonomy of the occurrence */
+    private long matchedByOccurrence;
 
     /** Nodes not linked to any occurrence, whose label matched a taxon */
     private long matchedByTaxonomy;

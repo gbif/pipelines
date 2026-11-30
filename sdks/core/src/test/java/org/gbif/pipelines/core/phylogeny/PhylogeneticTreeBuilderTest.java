@@ -27,13 +27,13 @@ public class PhylogeneticTreeBuilderTest {
 
     TaxonomicTree treeA = tree(result, "cats.nex", "tree_a");
     Assert.assertEquals("10", row(treeA, "Puma").taxonomy().getTaxonKey());
-    Assert.assertEquals(1, treeA.getMatchedByFile());
+    Assert.assertEquals(1, treeA.getMatchedByOccurrence());
 
-    // the occurrence names tree_a, so in tree_b it only links by tip id
+    // the occurrence names tree_a, so in tree_b the label is matched instead
     TaxonomicTree treeB = tree(result, "cats.nex", "tree_b");
-    Assert.assertEquals("10", row(treeB, "Puma").taxonomy().getTaxonKey());
-    Assert.assertEquals(0, treeB.getMatchedByFile());
-    Assert.assertEquals(1, treeB.getMatchedByLabelOnly());
+    Assert.assertEquals(NO_MATCH, row(treeB, "Puma").taxonomy());
+    Assert.assertEquals(0, treeB.getMatchedByOccurrence());
+    Assert.assertEquals(1, treeB.getUnmatched());
   }
 
   @Test
@@ -43,38 +43,38 @@ public class PhylogeneticTreeBuilderTest {
             Arrays.asList(tip("cats.nex", "tree_a", "Puma"), tip("cats.nex", "tree_b", "Puma")),
             Collections.singletonList(occurrence("1", "cats.nex", null, "Puma", "10")));
 
-    Assert.assertEquals(1, tree(result, "cats.nex", "tree_a").getMatchedByFile());
-    Assert.assertEquals(1, tree(result, "cats.nex", "tree_b").getMatchedByFile());
+    Assert.assertEquals(1, tree(result, "cats.nex", "tree_a").getMatchedByOccurrence());
+    Assert.assertEquals(1, tree(result, "cats.nex", "tree_b").getMatchedByOccurrence());
   }
 
   @Test
-  public void wrongFileNameLinksByLabelOnlyTest() {
+  public void otherFileIsNotLinkedTest() {
     List<TaxonomicTree> result =
         build(
             Collections.singletonList(tip("cats.nex", "tree1", "Puma")),
             Arrays.asList(
-                occurrence("1", "renamed.nex", null, "Puma", "10"),
-                occurrence("2", null, null, "Felis", "20")));
+                occurrence("1", "dogs.nex", null, "Puma", "10"),
+                occurrence("2", null, null, "Puma", "20")));
 
     TaxonomicTree tree = tree(result, "cats.nex", "tree1");
-    Assert.assertEquals("10", row(tree, "Puma").taxonomy().getTaxonKey());
-    Assert.assertEquals(0, tree.getMatchedByFile());
-    Assert.assertEquals(1, tree.getMatchedByLabelOnly());
+    Assert.assertEquals(NO_MATCH, row(tree, "Puma").taxonomy());
+    Assert.assertEquals(0, tree.getMatchedByOccurrence());
+    Assert.assertEquals(1, tree.getUnmatched());
   }
 
   @Test
-  public void fileMatchBeatsLabelOnlyTest() {
+  public void otherFileIsIgnoredTest() {
     List<TaxonomicTree> result =
         build(
             Collections.singletonList(tip("cats.nex", "tree1", "Puma")),
             Arrays.asList(
-                // lower gbifID, but only a tip id match
-                occurrence("1", "other.nex", null, "Puma", "10"),
+                // lower gbifID, but another file
+                occurrence("1", "dogs.nex", null, "Puma", "10"),
                 occurrence("2", "cats.nex", null, "Puma", "20")));
 
     TaxonomicTree tree = tree(result, "cats.nex", "tree1");
     Assert.assertEquals("20", row(tree, "Puma").taxonomy().getTaxonKey());
-    Assert.assertEquals(1, tree.getMatchedByFile());
+    Assert.assertEquals(1, tree.getMatchedByOccurrence());
     Assert.assertTrue(tree.getConflicts().isEmpty());
   }
 
@@ -126,7 +126,7 @@ public class PhylogeneticTreeBuilderTest {
             new NodeRow("Puma", NodeType.TIP, new PhylogenyTaxonomy("name", "10", null)),
             new NodeRow("Felis", NodeType.TIP, NO_MATCH)),
         tree.getRows());
-    Assert.assertEquals(1, tree.getMatchedByFile());
+    Assert.assertEquals(1, tree.getMatchedByOccurrence());
     Assert.assertEquals(1, tree.getUnmatched());
   }
 
@@ -178,7 +178,7 @@ public class PhylogeneticTreeBuilderTest {
             // no match: the label is still the id of the row
             new NodeRow("clade_x", NodeType.TIP, NO_MATCH)),
         tree.getRows());
-    Assert.assertEquals(1, tree.getMatchedByFile());
+    Assert.assertEquals(1, tree.getMatchedByOccurrence());
     Assert.assertEquals(1, tree.getMatchedByTaxonomy());
     Assert.assertEquals(1, tree.getUnmatched());
     // referenced labels aren't matched, and a label in two trees is matched once

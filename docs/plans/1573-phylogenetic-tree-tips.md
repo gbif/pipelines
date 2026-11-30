@@ -46,25 +46,24 @@ Occurrence records are **not** modified. This step only produces the tree enrich
 
 ## Tip matching rules
 
-The goal is to link whenever possible. For each tip `T` of tree `N` in file `F`, the candidate
-occurrences are those whose extension row has `phylogeneticTreeTipLabel == T`, ranked:
+An extension row links an occurrence to one node, so there is no ranking. For each labelled node
+`T` of tree `N` in file `F`, the occurrences referencing it are those whose extension row has:
 
-1. **File match.** `phylogeneticTreeFileName == F`, and `phylogeneticTreeName` is either `N` or
-   empty. An empty tree name links to tip `T` in every tree of `F`.
-2. **Tip ID only.** No row matches at rank 1, so we take a row with the same tip ID whatever its
-   file name or tree name. This covers wrong or missing file names, renamed files, and conflicting
-   tree names.
+- `phylogeneticTreeTipLabel == T`;
+- `phylogeneticTreeFileName == F` (the term is required);
+- `phylogeneticTreeName` either `N` or empty. An empty tree name links to `T` in every tree of `F`.
 
-- If several occurrences share the best rank for a tip, take the one with the lowest gbifID
-  (`IdentifierRecord.internalId`, compared as a number). This is only a tie-breaker, so reruns produce
-  the same CSV. It can happen when several specimens reference the same tip, with duplicate records, or
-  with tip-ID-only matches across files.
-  - Tied occurrences with the **same** `taxonKey`: not a conflict, because the CSV row is the same
+A row naming another file or tree, or a file that doesn't exist, doesn't link: the node gets the
+taxonomy of its label instead.
+
+- If several occurrences reference the same node, take the one with the lowest gbifID
+  (`IdentifierRecord.internalId`, compared as a number), so reruns produce the same CSV. A node
+  should be referenced by one occurrence, or by occurrences of the same taxon, so:
+  - occurrences with the **same** `taxonKey`: not a conflict, because the CSV row is the same
     whichever we pick. Nothing is recorded.
-  - Tied occurrences with **different** `taxonKey`s: a conflict. Count it in the metadata and add a
-    warning with the tip, the candidate gbifIDs and their taxonKeys.
-- The rank isn't a CSV column, which keeps the agreed 3 taxonomy columns. The metadata file counts
-  tips matched at each rank.
+  - occurrences with **different** `taxonKey`s (a missing one counts as different): a conflict,
+    most likely a publisher mistake. Count it in the metadata and the metrics, and add a warning
+    with the node, the gbifIDs and their taxonKeys.
 - Tree names: Newick files have no tree names, and Nexus trees can be unnamed. Use the parsed name
   when there is one (e.g. `UNTITLED` in the sample file), otherwise `tree{n}` by position in the
   file. The same name is used for matching and for the CSV file name.
@@ -182,7 +181,7 @@ occurrence references it or not.
 3. **Build the trees (driver)** with `PhylogeneticTreeBuilder.build(nodes,
    matchOccurrencesWithTreeLabels, matchLabel)`, following the tip matching rules. It returns a
    `TaxonomicTree` per tree: its rows (`NodeRow`: label, node type, taxonomy), the counts (by
-   file, by label only, by taxonomy, unmatched) and the conflicts.
+   occurrence, by taxonomy, unmatched) and the conflicts.
    - `matchOccurrencesWithTreeLabels` is the Spark join of step 2, called once with the distinct
      labels of the nodes. It's a function so `sdks/core` doesn't depend on Spark.
    - `matchLabel` gives the taxonomy of the nodes no occurrence references: the interpretation's
@@ -234,8 +233,7 @@ occurrence references it or not.
            "csv": "UNTITLED.csv",
            "tips": 9524,
            "internalNodes": 0,
-           "matchedByFile": 9050,
-           "matchedByLabelOnly": 50,
+           "matchedByOccurrence": 9100,
            "matchedByTaxonomy": 400,
            "unmatched": 24,
            "conflicts": 2
@@ -254,7 +252,7 @@ occurrence references it or not.
    - `warnings` collects every warning logged for that file (the same messages as `log.warn`), so
      the log and the metadata stay consistent. It includes `TreeParseResult.warnings` from the
      reader, e.g. `Node label 'Puma_concolor' appears 2 times in tree 'tree_a'` (repeated labels
-     are kept once, because tips are matched by label only).
+     are kept once, because within a tree a node is identified by its label).
 
 Configuration, following the `DnaConfig` pattern:
 
@@ -293,8 +291,7 @@ phylogenyRepairedFilesCount: 1
 phylogenyInvalidFilesCount: 0
 phylogenyTreesCount: 2
 phylogenyNodesCount: 9530
-phylogenyNodesLinkedByFileCount: 9050
-phylogenyNodesLinkedByLabelOnlyCount: 50
+phylogenyNodesMatchedByOccurrenceCount: 9100
 phylogenyNodesMatchedByTaxonomyCount: 406
 phylogenyNodesUnmatchedCount: 24
 phylogenyConflictsCount: 2
@@ -316,17 +313,17 @@ The names are constants in `PipelinesVariables.Metrics`.
 - `PhylogeneticTreeBuilderTest`, the matching rules:
   - file + tree match;
   - file match with an empty tree name (linked in every tree of the file);
-  - wrong or missing file name, linked by tip ID only;
-  - a rank-1 row beats a rank-2 row for the same tip;
-  - two occurrences at the same rank with the same taxonKey: no conflict;
-  - two occurrences at the same rank with different taxonKeys: lowest gbifID wins, conflict
+  - another tree of the same file, another file or no file name: not linked, the label is matched;
+  - an occurrence naming another file is ignored next to one naming the node's file;
+  - two occurrences referencing the node with the same taxonKey: no conflict;
+  - two occurrences referencing the node with different taxonKeys: lowest gbifID wins, conflict
     counted and warning added;
   - internal nodes;
   - nodes no occurrence references get the taxonomy of their label, matched once per distinct label.
 - `PhylogeneticTreePipelineTest`, with a local Spark session, the registry mocked and a fake
   `matchLabel`:
   - exactly one `{treeName}.csv` per tree and a `metadata.json` per published file under
-    `{datasetKey}/{attempt}/{fileName}/`, and their content (linked by file, by label only, by
+    `{datasetKey}/{attempt}/{fileName}/`, and their content (matched by occurrence, by
     taxonomy, unmatched);
   - an `INVALID` file has a `metadata.json` and no CSV;
   - a tree no occurrence references is still written;
