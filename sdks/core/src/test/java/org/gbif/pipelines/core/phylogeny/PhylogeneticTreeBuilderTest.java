@@ -113,6 +113,26 @@ public class PhylogeneticTreeBuilderTest {
   }
 
   @Test
+  public void conflictListsTheFirstOccurrencesTest() {
+    List<OccurrencePhylogenetic> occurrences = new ArrayList<>();
+    for (int i = 1; i <= 25; i++) {
+      occurrences.add(
+          occurrence(String.valueOf(i), "cats.nex", null, "Puma", i == 1 ? "20" : "10"));
+    }
+
+    String conflict =
+        tree(
+                build(Collections.singletonList(tip("cats.nex", "tree1", "Puma")), occurrences),
+                "cats.nex",
+                "tree1")
+            .getConflicts()
+            .get(0);
+    Assert.assertTrue(conflict.contains("1 (taxonKey 20), 2 (taxonKey 10)"));
+    Assert.assertTrue(conflict.contains("10 (taxonKey 10) and 15 more; using 1"));
+    Assert.assertFalse(conflict.contains("11 (taxonKey"));
+  }
+
+  @Test
   public void unmatchedNodeTest() {
     List<TaxonomicTree> result =
         build(

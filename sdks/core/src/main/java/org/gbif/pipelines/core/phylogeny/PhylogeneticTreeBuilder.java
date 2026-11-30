@@ -106,6 +106,9 @@ public final class PhylogeneticTreeBuilder {
    * Lowest gbifID first. gbifIDs are compared as numbers (999 before 1001), the ones that aren't
    * numbers go last.
    */
+  /** Occurrences listed in a conflict message, a node can be referenced by thousands */
+  static final int MAX_OCCURRENCES_LISTED = 10;
+
   private static final Comparator<OccurrencePhylogenetic> LOWEST_GBIF_ID_FIRST =
       Comparator.comparing(PhylogeneticTreeBuilder::gbifIdAsNumber)
           .thenComparing(
@@ -210,8 +213,12 @@ public final class PhylogeneticTreeBuilder {
   private static String conflictMessage(TreeNode node, List<OccurrencePhylogenetic> candidates) {
     String occurrences =
         candidates.stream()
+            .limit(MAX_OCCURRENCES_LISTED)
             .map(c -> c.getGbifId() + " (taxonKey " + taxonKey(c) + ")")
             .collect(Collectors.joining(", "));
+    if (candidates.size() > MAX_OCCURRENCES_LISTED) {
+      occurrences += " and " + (candidates.size() - MAX_OCCURRENCES_LISTED) + " more";
+    }
     return String.format(
         "Node '%s' in tree '%s' is referenced by occurrences with different taxonKeys: %s; using %s",
         node.getLabel(), node.getTreeName(), occurrences, candidates.get(0).getGbifId());
