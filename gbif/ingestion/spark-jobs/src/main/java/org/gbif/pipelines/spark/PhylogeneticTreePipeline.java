@@ -27,7 +27,6 @@ import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -258,31 +257,26 @@ public final class PhylogeneticTreePipeline {
   }
 
   /**
-   * Each occurrence with a Phylogenetic Material Citation row, see {@link
+   * One per Phylogenetic Material Citation row of each occurrence, see {@link
    * OccurrencePhylogenetic#from}. Occurrences without one are dropped.
    */
   static Dataset<OccurrencePhylogenetic> linkOccurrenceWithPhylogeneticExtension(
       Dataset<Occurrence> occurrences) {
     return occurrences
         .filter((FilterFunction<Occurrence>) o -> o.getVerbatim() != null)
-        // flatMap to drop the occurrences without the extension: each returns zero or one
+        // one per extension row, none for the occurrences without the extension
         .flatMap(
             (FlatMapFunction<Occurrence, OccurrencePhylogenetic>)
-                o -> {
-                  OccurrencePhylogenetic occurrence = toOccurrencePhylogenetic(o);
-                  return occurrence != null
-                      ? Collections.singletonList(occurrence).iterator()
-                      : Collections.emptyIterator();
-                },
+                o -> toOccurrencePhylogenetics(o).iterator(),
             PHYLOGENETIC_MATCH);
   }
 
-  /** Null if the occurrence doesn't reference a node. */
-  private static OccurrencePhylogenetic toOccurrencePhylogenetic(Occurrence occurrence)
+  /** Empty if the occurrence doesn't reference any node. */
+  private static List<OccurrencePhylogenetic> toOccurrencePhylogenetics(Occurrence occurrence)
       throws IOException {
     ExtendedRecord verbatim = read(occurrence.getVerbatim(), ExtendedRecord.class);
     if (!ModelUtils.hasExtension(verbatim, Extension.PHYLOGENETIC_MATERIAL_CITATION)) {
-      return null;
+      return List.of();
     }
     return OccurrencePhylogenetic.from(
         verbatim,

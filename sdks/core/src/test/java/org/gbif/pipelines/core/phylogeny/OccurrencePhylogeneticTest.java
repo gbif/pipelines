@@ -5,7 +5,6 @@ import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerm
 import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_TIP_LABEL;
 
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,17 +24,18 @@ public class OccurrencePhylogeneticTest {
   @Test
   public void withTaxonomyTest() {
     OccurrencePhylogenetic occurrence =
-        OccurrencePhylogenetic.from(
-            verbatim(row(" Puma_concolor ", "cats.nex", "tree_a")),
-            identifier("1001"),
-            taxon(
-                taxonRecord(
-                    OccurrenceJsonConverter.DEFAULT_TAXONOMY_KEY,
-                    "2435099",
-                    "Puma concolor (Linnaeus, 1771)",
-                    "TAXON_MATCH_FUZZY",
-                    "TAXON_MATCH_HIGHERRANK"),
-                taxonRecord("other-checklist", "999", "Other name")));
+        only(
+            OccurrencePhylogenetic.from(
+                verbatim(row(" Puma_concolor ", "cats.nex", "tree_a")),
+                identifier("1001"),
+                taxon(
+                    taxonRecord(
+                        OccurrenceJsonConverter.DEFAULT_TAXONOMY_KEY,
+                        "2435099",
+                        "Puma concolor (Linnaeus, 1771)",
+                        "TAXON_MATCH_FUZZY",
+                        "TAXON_MATCH_HIGHERRANK"),
+                    taxonRecord("other-checklist", "999", "Other name"))));
 
     Assert.assertEquals("1001", occurrence.getGbifId());
     Assert.assertEquals("Puma_concolor", occurrence.getTipId());
@@ -52,8 +52,9 @@ public class OccurrencePhylogeneticTest {
   @Test
   public void withoutTaxonomyTest() {
     OccurrencePhylogenetic occurrence =
-        OccurrencePhylogenetic.from(
-            verbatim(row("Puma_concolor", null, " ")), identifier("1001"), null);
+        only(
+            OccurrencePhylogenetic.from(
+                verbatim(row("Puma_concolor", null, " ")), identifier("1001"), null));
 
     Assert.assertEquals("Puma_concolor", occurrence.getTipId());
     Assert.assertNull(occurrence.getFileName());
@@ -64,14 +65,41 @@ public class OccurrencePhylogeneticTest {
   }
 
   @Test
+  public void severalRowsTest() {
+    List<OccurrencePhylogenetic> occurrences =
+        OccurrencePhylogenetic.from(
+            verbatim(
+                row("Puma_concolor", "cats.nex", null),
+                // no tip id, skipped
+                row(" ", "cats.nex", null),
+                row("P_concolor", "felids.nwk", null)),
+            identifier("1001"),
+            null);
+
+    Assert.assertEquals(2, occurrences.size());
+    Assert.assertEquals("cats.nex", occurrences.get(0).getFileName());
+    Assert.assertEquals("Puma_concolor", occurrences.get(0).getTipId());
+    Assert.assertEquals("felids.nwk", occurrences.get(1).getFileName());
+    Assert.assertEquals("P_concolor", occurrences.get(1).getTipId());
+    Assert.assertTrue(occurrences.stream().allMatch(o -> o.getGbifId().equals("1001")));
+  }
+
+  @Test
   public void noExtensionTest() {
     // no extension
-    Assert.assertNull(
+    Assert.assertTrue(
         OccurrencePhylogenetic.from(
-            ExtendedRecord.newBuilder().setId("1").build(), identifier("1001"), null));
+                ExtendedRecord.newBuilder().setId("1").build(), identifier("1001"), null)
+            .isEmpty());
     // no tip id
-    Assert.assertNull(
-        OccurrencePhylogenetic.from(verbatim(row(" ", "cats.nex", null)), identifier("1"), null));
+    Assert.assertTrue(
+        OccurrencePhylogenetic.from(verbatim(row(" ", "cats.nex", null)), identifier("1"), null)
+            .isEmpty());
+  }
+
+  private static OccurrencePhylogenetic only(List<OccurrencePhylogenetic> occurrences) {
+    Assert.assertEquals(1, occurrences.size());
+    return occurrences.get(0);
   }
 
   private static Map<String, String> row(String tipId, String fileName, String treeName) {
@@ -86,10 +114,10 @@ public class OccurrencePhylogeneticTest {
     return row;
   }
 
-  private static ExtendedRecord verbatim(Map<String, String> row) {
+  @SafeVarargs
+  private static ExtendedRecord verbatim(Map<String, String>... rows) {
     Map<String, List<Map<String, String>>> extensions = new HashMap<>();
-    extensions.put(
-        Extension.PHYLOGENETIC_MATERIAL_CITATION.getRowType(), Collections.singletonList(row));
+    extensions.put(Extension.PHYLOGENETIC_MATERIAL_CITATION.getRowType(), Arrays.asList(rows));
     return ExtendedRecord.newBuilder().setId("1").setExtensions(extensions).build();
   }
 

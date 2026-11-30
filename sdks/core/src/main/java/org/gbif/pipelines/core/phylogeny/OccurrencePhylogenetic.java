@@ -48,33 +48,35 @@ public class OccurrencePhylogenetic implements Serializable {
   private PhylogenyTaxonomy taxonomy;
 
   /**
-   * The tree node an occurrence references, with the occurrence's gbifID and taxonomy, or null if
-   * it has no Phylogenetic Material Citation row with a tip id. Only one row per occurrence is
-   * expected, the first one is used.
+   * The tree nodes an occurrence references, one per Phylogenetic Material Citation row with a tip
+   * id, each with the occurrence's gbifID and taxonomy. E.g. a specimen in two tree files has two
+   * rows. Empty if it has none.
    */
-  public static OccurrencePhylogenetic from(
+  public static List<OccurrencePhylogenetic> from(
       ExtendedRecord verbatim, IdentifierRecord identifier, MultiTaxonRecord taxon) {
-    Map<String, String> row = firstRow(verbatim);
-    String tipId = row == null ? null : trimToNull(row.get(PHYLOGENETIC_TREE_TIP_LABEL));
-    if (tipId == null) {
-      return null;
-    }
-    return OccurrencePhylogenetic.builder()
-        .gbifId(identifier != null ? identifier.getInternalId() : null)
-        .fileName(trimToNull(row.get(PHYLOGENETIC_TREE_FILE_NAME)))
-        .treeName(trimToNull(row.get(PHYLOGENETIC_TREE_NAME)))
-        .tipId(tipId)
-        .taxonomy(PhylogenyTaxonomy.of(taxon))
-        .build();
+    String gbifId = identifier != null ? identifier.getInternalId() : null;
+    PhylogenyTaxonomy taxonomy = PhylogenyTaxonomy.of(taxon);
+    return rows(verbatim).stream()
+        .filter(row -> trimToNull(row.get(PHYLOGENETIC_TREE_TIP_LABEL)) != null)
+        .map(
+            row ->
+                OccurrencePhylogenetic.builder()
+                    .gbifId(gbifId)
+                    .fileName(trimToNull(row.get(PHYLOGENETIC_TREE_FILE_NAME)))
+                    .treeName(trimToNull(row.get(PHYLOGENETIC_TREE_NAME)))
+                    .tipId(trimToNull(row.get(PHYLOGENETIC_TREE_TIP_LABEL)))
+                    .taxonomy(taxonomy)
+                    .build())
+        .toList();
   }
 
-  private static Map<String, String> firstRow(ExtendedRecord verbatim) {
+  private static List<Map<String, String>> rows(ExtendedRecord verbatim) {
     if (verbatim == null || verbatim.getExtensions() == null) {
-      return null;
+      return List.of();
     }
     List<Map<String, String>> rows =
         verbatim.getExtensions().get(Extension.PHYLOGENETIC_MATERIAL_CITATION.getRowType());
-    return rows == null || rows.isEmpty() ? null : rows.get(0);
+    return rows == null ? List.of() : rows;
   }
 
   private static String trimToNull(String s) {
