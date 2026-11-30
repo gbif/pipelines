@@ -53,8 +53,9 @@ An extension row links an occurrence to one node, so there is no ranking. For ea
 - `phylogeneticTreeFileName == F` (the term is required);
 - `phylogeneticTreeName` either `N` or empty. An empty tree name links to `T` in every tree of `F`.
 
-A row naming another file or tree, or a file that doesn't exist, doesn't link: the node gets the
-taxonomy of its label instead.
+File and tree names must match exactly, as published (no case folding, no path stripping:
+`trees/cats.nex` or `Cats.NEX` don't match `cats.nex`). A row naming another file or tree, or a
+file that doesn't exist, doesn't link: the node gets the taxonomy of its label instead.
 
 - If several occurrences reference the same node, take the one with the lowest gbifID
   (`IdentifierRecord.internalId`, compared as a number), so reruns produce the same CSV. A node

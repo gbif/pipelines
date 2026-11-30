@@ -172,7 +172,9 @@ public final class PhylogeneticTreeBuilder {
    * no tree name. The tip id is already the node's label.
    *
    * <p>E.g. for a node of {@code tree1} in {@code cats.nex}: {@code cats.nex/tree1} and {@code
-   * cats.nex/-} do, {@code cats.nex/tree2} and {@code dogs.nex/tree1} don't.
+   * cats.nex/-} do, {@code cats.nex/tree2} and {@code dogs.nex/tree1} don't. File and tree names
+   * are compared exactly, as published: {@code trees/cats.nex} or {@code Cats.NEX} don't match
+   * {@code cats.nex}.
    */
   private static boolean matchesTree(OccurrencePhylogenetic occurrence, TreeNode node) {
     return Objects.equals(occurrence.getFileName(), node.getFileName())
