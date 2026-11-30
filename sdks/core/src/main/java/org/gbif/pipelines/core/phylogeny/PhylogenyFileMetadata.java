@@ -29,6 +29,13 @@ public class PhylogenyFileMetadata {
   private String datasetKey;
   private int attempt;
   private String fileName;
+
+  /**
+   * Name of the folder with this metadata and the CSVs: the file name made safe as a path segment,
+   * with a number added if another file got the same name, e.g. {@code my_tree.nex_2}
+   */
+  private String directory;
+
   private String format;
   private Status status;
   @Builder.Default private List<String> repairsApplied = new ArrayList<>();

@@ -49,6 +49,11 @@ import org.gbif.pipelines.spark.util.MapperUtil;
  *     metadata.json     status of the file, warnings and counts, see PhylogenyFileMetadata
  * </pre>
  *
+ * <p>Folder and CSV names are file and tree names made safe as path segments, and unique: {@code my
+ * tree.nex} and {@code my_tree.nex} would both be {@code my_tree.nex}, so the second one written
+ * becomes {@code my_tree.nex_2}. The metadata has the actual names ({@code directory} and {@code
+ * csv}).
+ *
  * <p>CSV example, one row per labelled node in tree order. When the node label doesn't match any
  * taxon, the scientific name and taxonKey are empty and the issues say why:
  *
@@ -72,6 +77,9 @@ class PhylogenyOutputWriter {
   private final String datasetKey;
   private final int attempt;
 
+  /** Folder names used by the files written so far */
+  private final Set<String> directories = new HashSet<>();
+
   /**
    * Replaces the output of the attempt, so a rerun doesn't leave behind the CSVs of trees that are
    * gone.
@@ -85,12 +93,14 @@ class PhylogenyOutputWriter {
 
   /** Writes a CSV per tree of a published file, then the file's metadata. */
   void write(TreeParseResult file, List<TaxonomicTree> trees) throws IOException {
-    Path dir = Files.createDirectories(attemptDir.resolve(safeName(file.getFileName())));
+    String directory = uniqueName(file.getFileName(), directories);
+    Path dir = Files.createDirectories(attemptDir.resolve(directory));
     PhylogenyFileMetadata metadata =
         PhylogenyFileMetadata.builder()
             .datasetKey(datasetKey)
             .attempt(attempt)
             .fileName(file.getFileName())
+            .directory(directory)
             .format(file.getFormat())
             // same names: VALID, REPAIRED, INVALID
             .status(Status.valueOf(file.getStatus().name()))
@@ -102,7 +112,7 @@ class PhylogenyOutputWriter {
     Set<String> csvNames = new HashSet<>();
     List<String> conflicts = new ArrayList<>();
     for (TaxonomicTree tree : trees) {
-      String csv = uniqueCsvName(tree.getTreeName(), csvNames);
+      String csv = uniqueName(tree.getTreeName(), csvNames) + ".csv";
       writeCsv(dir.resolve(csv), tree.getRows());
       metadata.getTrees().add(summary(tree, csv));
       conflicts.addAll(tree.getConflicts());
@@ -222,15 +232,16 @@ class PhylogenyOutputWriter {
   }
 
   /**
-   * CSV name of a tree, unique within its file: trees {@code a b} and {@code a_b} would both be
-   * {@code a_b}, so the second one becomes {@code a_b_2.csv}.
+   * {@link #safeName} of a name, made unique among the used ones by adding a number: {@code a b}
+   * and {@code a_b} would both be {@code a_b}, so the second one becomes {@code a_b_2}. Adds the
+   * result to the used names.
    */
-  private static String uniqueCsvName(String treeName, Set<String> usedNames) {
-    String name = safeName(treeName);
-    String unique = name;
+  static String uniqueName(String name, Set<String> usedNames) {
+    String safe = safeName(name);
+    String unique = safe;
     for (int i = 2; !usedNames.add(unique); i++) {
-      unique = name + "_" + i;
+      unique = safe + "_" + i;
     }
-    return unique + ".csv";
+    return unique;
   }
 }

@@ -201,6 +201,36 @@ class PhylogeneticTreePipelineTest {
   }
 
   @Test
+  void sameSafeFileNameTest(@TempDir Path dir) throws Exception {
+    PhylogeneticTreePipeline.run(
+        spark,
+        dir.toString(),
+        DATASET_KEY,
+        ATTEMPT,
+        occurrences(occurrence("1005", null, null, "1", "Animalia")),
+        // both are my_tree.nwk as a path segment
+        registry(Map.of("my tree.nwk", "(A,B);", "my_tree.nwk", "(C,D);")),
+        PhylogeneticTreePipelineTest::matchLabel);
+
+    // written in name order, so "my tree.nwk" gets the folder name first
+    Path base = dir.resolve(DATASET_KEY + "/" + ATTEMPT);
+    assertEquals(
+        List.of(
+            "my_tree.nwk/metadata.json",
+            "my_tree.nwk/tree1.csv",
+            "my_tree.nwk_2/metadata.json",
+            "my_tree.nwk_2/tree1.csv"),
+        files(base));
+    PhylogenyFileMetadata first = metadata(base.resolve("my_tree.nwk"));
+    assertEquals("my tree.nwk", first.getFileName());
+    assertEquals("my_tree.nwk", first.getDirectory());
+    PhylogenyFileMetadata second = metadata(base.resolve("my_tree.nwk_2"));
+    assertEquals("my_tree.nwk", second.getFileName());
+    assertEquals("my_tree.nwk_2", second.getDirectory());
+    assertTrue(Files.readAllLines(base.resolve("my_tree.nwk_2/tree1.csv")).get(1).startsWith("C,"));
+  }
+
+  @Test
   void noTreesTest(@TempDir Path dir) throws Exception {
     PhylogeneticTreePipeline.run(
         spark,

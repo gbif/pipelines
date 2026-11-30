@@ -18,6 +18,7 @@ import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -114,6 +115,8 @@ public final class PhylogeneticTreePipeline {
     // 1. Tree side: the labeled nodes of every file published with the dataset
     List<TreeParseResult> files =
         registry.getPhylogenyFiles(datasetKey).stream()
+            // by name, so the folder names are the same on every run, see PhylogenyOutputWriter
+            .sorted(Comparator.comparing(PhylogenyFile::getFileName))
             .map(file -> download(registry, datasetKey, file))
             .toList();
     if (files.isEmpty()) {

@@ -202,7 +202,10 @@ occurrence references it or not.
      `label,nodeType,scientificName,taxonKey,matchIssues`. Values with commas, quotes or newlines are
      quoted (scientific names with authorship contain commas).
    - File and tree names are made safe as path segments (characters other than
-     `A-Za-z0-9._-` become `_`); the `csv` field of the metadata has the actual name.
+     `A-Za-z0-9._-` become `_`) and unique: `my tree.nex` and `my_tree.nex` would both be
+     `my_tree.nex`, so the second one becomes `my_tree.nex_2` (same for the CSVs of a file). Files
+     are written in name order, so the names are the same on every run. The `directory` and `csv`
+     fields of the metadata have the actual names.
 5. **Write the metadata file.** One `metadata.json` per tree file, in the same directory as its
    CSVs: `{phylogenyConfig.outputPath}/{datasetKey}/{attempt}/{fileName}/metadata.json`.
    - Written for every published file, so problems are visible without reading the logs. It is
@@ -215,6 +218,7 @@ occurrence references it or not.
        "datasetKey": "3a1ca64a-e5bd-49a1-abe1-9af509c1143d",
        "attempt": 12,
        "fileName": "global_tree_renamed.nex",
+       "directory": "global_tree_renamed.nex",
        "format": "NEXUS",
        "status": "REPAIRED",
        "repairsApplied": ["EXPONENT_UNDERSCORE"],
