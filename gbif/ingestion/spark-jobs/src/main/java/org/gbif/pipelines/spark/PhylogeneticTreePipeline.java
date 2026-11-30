@@ -13,20 +13,34 @@
  */
 package org.gbif.pipelines.spark;
 
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_CONFLICTS_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_FILES_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_INVALID_FILES_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_LINKED_BY_FILE_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_LINKED_BY_LABEL_ONLY_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_UNMATCHED_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_REPAIRED_FILES_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_TREES_COUNT;
+import static org.gbif.pipelines.core.utils.MetricsUtil.writeMetricsYaml;
 import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.ToLongFunction;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.hadoop.fs.FileSystem;
 import org.apache.spark.api.java.function.FilterFunction;
 import org.apache.spark.api.java.function.FlatMapFunction;
 import org.apache.spark.sql.Dataset;
@@ -78,36 +92,61 @@ import org.gbif.pipelines.transform.MultiTaxonomyTransform;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class PhylogeneticTreePipeline {
 
+  /** Counts of the step, in the attempt directory like the metrics of the other steps */
+  public static final String METRICS_FILENAME = "phylogeny.yml";
+
   private static final Encoder<OccurrencePhylogenetic> PHYLOGENETIC_MATCH =
       Encoders.bean(OccurrencePhylogenetic.class);
 
-  /** Links the tree nodes to the interpreted occurrences of the attempt, read from disk. */
-  public static void run(SparkSession spark, PipelinesConfig config, String datasetKey, int attempt)
+  /**
+   * Checks the configuration on the driver, so a missing setting fails before the interpretation
+   * runs, with a clear message.
+   */
+  public static void validateConfig(PipelinesConfig config) {
+    String outputPath = config.getPhylogenyConfig().getOutputPath();
+    if (outputPath == null || outputPath.isBlank()) {
+      throw new IllegalStateException(
+          "The phylogenetic trees need an output directory: set phylogenyConfig.outputPath in the"
+              + " pipelines config");
+    }
+  }
+
+  /**
+   * Builds the trees of the dataset with the interpreted occurrences of the attempt, read from
+   * disk, and writes the counts to {@value #METRICS_FILENAME}.
+   */
+  public static void run(
+      SparkSession spark, FileSystem fs, PipelinesConfig config, String datasetKey, int attempt)
       throws IOException {
     if (config.isBypassRegistry()) {
       log.info("Registry bypassed, skip phylogenetic trees for {}", datasetKey);
       return;
     }
-    String outputPath = config.getPhylogenyConfig().getOutputPath();
-    if (outputPath == null || outputPath.isBlank()) {
-      throw new IllegalArgumentException("phylogenyConfig.outputPath is required");
-    }
+    validateConfig(config);
 
-    run(
-        spark,
-        outputPath,
-        datasetKey,
-        attempt,
-        () -> readOccurrences(spark, config, datasetKey, attempt),
-        MetadataServiceClient.create(config.getGbifApi()),
-        labelMatcher(MultiTaxonomyTransform.create(config)));
+    Map<String, Long> metrics =
+        run(
+            spark,
+            config.getPhylogenyConfig().getOutputPath(),
+            datasetKey,
+            attempt,
+            () -> readOccurrences(spark, config, datasetKey, attempt),
+            MetadataServiceClient.create(config.getGbifApi()),
+            labelMatcher(MultiTaxonomyTransform.create(config)));
+
+    writeMetricsYaml(
+        fs,
+        metrics,
+        String.format(
+            "%s/%s/%d/%s", config.getOutputPath(), datasetKey, attempt, METRICS_FILENAME));
   }
 
   /**
    * @param occurrences only read if the dataset has trees: reading a path checks it exists, and a
    *     dataset without trees needs no occurrences
+   * @return the counts of the step, see {@link #metrics}
    */
-  static void run(
+  static Map<String, Long> run(
       SparkSession spark,
       String outputPath,
       String datasetKey,
@@ -126,7 +165,7 @@ public final class PhylogeneticTreePipeline {
             .toList();
     if (files.isEmpty()) {
       log.info("No phylogenetic trees published with {}", datasetKey);
-      return;
+      return metrics(files, List.of());
     }
     List<TreeNode> nodes = files.stream().flatMap(file -> file.getNodes().stream()).toList();
 
@@ -144,6 +183,34 @@ public final class PhylogeneticTreePipeline {
     for (TreeParseResult file : files) {
       writer.write(file, treesOf(file, trees));
     }
+    return metrics(files, trees);
+  }
+
+  /** Counts of the files and the nodes of their trees, all 0 for a dataset without trees. */
+  static Map<String, Long> metrics(List<TreeParseResult> files, List<TaxonomicTree> trees) {
+    Map<String, Long> metrics = new LinkedHashMap<>();
+    metrics.put(PHYLOGENY_FILES_COUNT, (long) files.size());
+    metrics.put(PHYLOGENY_REPAIRED_FILES_COUNT, count(files, TreeParseResult.Status.REPAIRED));
+    metrics.put(PHYLOGENY_INVALID_FILES_COUNT, count(files, TreeParseResult.Status.INVALID));
+    metrics.put(PHYLOGENY_TREES_COUNT, (long) trees.size());
+    metrics.put(PHYLOGENY_NODES_COUNT, sum(trees, tree -> tree.getRows().size()));
+    metrics.put(PHYLOGENY_NODES_LINKED_BY_FILE_COUNT, sum(trees, TaxonomicTree::getMatchedByFile));
+    metrics.put(
+        PHYLOGENY_NODES_LINKED_BY_LABEL_ONLY_COUNT,
+        sum(trees, TaxonomicTree::getMatchedByLabelOnly));
+    metrics.put(
+        PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT, sum(trees, TaxonomicTree::getMatchedByTaxonomy));
+    metrics.put(PHYLOGENY_NODES_UNMATCHED_COUNT, sum(trees, TaxonomicTree::getUnmatched));
+    metrics.put(PHYLOGENY_CONFLICTS_COUNT, sum(trees, tree -> tree.getConflicts().size()));
+    return metrics;
+  }
+
+  private static long count(List<TreeParseResult> files, TreeParseResult.Status status) {
+    return files.stream().filter(file -> file.getStatus() == status).count();
+  }
+
+  private static long sum(List<TaxonomicTree> trees, ToLongFunction<TaxonomicTree> count) {
+    return trees.stream().mapToLong(count).sum();
   }
 
   /**

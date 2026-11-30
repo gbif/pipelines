@@ -1,11 +1,22 @@
 package org.gbif.pipelines.spark;
 
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_CONFLICTS_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_FILES_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_INVALID_FILES_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_LINKED_BY_FILE_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_LINKED_BY_LABEL_ONLY_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_UNMATCHED_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_REPAIRED_FILES_COUNT;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_TREES_COUNT;
 import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_FILE_NAME;
 import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_TIP_LABEL;
 import static org.gbif.pipelines.spark.util.MapperUtil.MAPPER;
 import static org.gbif.pipelines.spark.util.MapperUtil.MAPPER_NON_EMPTY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -14,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -24,6 +36,7 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.SparkSession;
 import org.gbif.api.vocabulary.Extension;
+import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.converters.OccurrenceJsonConverter;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.Status;
@@ -92,14 +105,15 @@ class PhylogeneticTreePipelineTest {
             // no extension
             occurrence("1005", null, null, "1", "Animalia"));
 
-    PhylogeneticTreePipeline.run(
-        spark,
-        dir.toString(),
-        DATASET_KEY,
-        ATTEMPT,
-        occurrences,
-        registry(Map.of(NEXUS_FILE, NEXUS, NEWICK_FILE, NEWICK)),
-        PhylogeneticTreePipelineTest::matchLabel);
+    Map<String, Long> metrics =
+        PhylogeneticTreePipeline.run(
+            spark,
+            dir.toString(),
+            DATASET_KEY,
+            ATTEMPT,
+            occurrences,
+            registry(Map.of(NEXUS_FILE, NEXUS, NEWICK_FILE, NEWICK)),
+            PhylogeneticTreePipelineTest::matchLabel);
 
     Path base = dir.resolve(DATASET_KEY + "/" + ATTEMPT);
     // exactly one CSV per tree and a metadata.json per published file
@@ -158,6 +172,20 @@ class PhylogeneticTreePipelineTest {
     assertEquals(1, newick.getTrees().get(0).getMatchedByLabelOnly());
     assertEquals(1, newick.getTrees().get(0).getMatchedByTaxonomy());
     assertEquals(1, newick.getTrees().get(0).getUnmatched());
+
+    // the counts of phylogeny.yml
+    Map<String, Long> expected = new LinkedHashMap<>();
+    expected.put(PHYLOGENY_FILES_COUNT, 2L);
+    expected.put(PHYLOGENY_REPAIRED_FILES_COUNT, 1L);
+    expected.put(PHYLOGENY_INVALID_FILES_COUNT, 0L);
+    expected.put(PHYLOGENY_TREES_COUNT, 2L);
+    expected.put(PHYLOGENY_NODES_COUNT, 6L);
+    expected.put(PHYLOGENY_NODES_LINKED_BY_FILE_COUNT, 2L);
+    expected.put(PHYLOGENY_NODES_LINKED_BY_LABEL_ONLY_COUNT, 2L);
+    expected.put(PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT, 1L);
+    expected.put(PHYLOGENY_NODES_UNMATCHED_COUNT, 1L);
+    expected.put(PHYLOGENY_CONFLICTS_COUNT, 0L);
+    assertEquals(expected, metrics);
   }
 
   @Test
@@ -233,18 +261,30 @@ class PhylogeneticTreePipelineTest {
 
   @Test
   void noTreesTest(@TempDir Path dir) throws Exception {
-    PhylogeneticTreePipeline.run(
-        spark,
-        dir.toString(),
-        DATASET_KEY,
-        ATTEMPT,
-        () -> {
-          throw new AssertionError("Occurrences must not be read without trees");
-        },
-        registry(Map.of()),
-        PhylogeneticTreePipelineTest::matchLabel);
+    Map<String, Long> metrics =
+        PhylogeneticTreePipeline.run(
+            spark,
+            dir.toString(),
+            DATASET_KEY,
+            ATTEMPT,
+            () -> {
+              throw new AssertionError("Occurrences must not be read without trees");
+            },
+            registry(Map.of()),
+            PhylogeneticTreePipelineTest::matchLabel);
 
     assertFalse(Files.exists(dir.resolve(DATASET_KEY)));
+    assertEquals(0L, metrics.get(PHYLOGENY_FILES_COUNT));
+    assertTrue(metrics.values().stream().allMatch(count -> count == 0));
+  }
+
+  @Test
+  void validateConfigTest() {
+    PipelinesConfig config = new PipelinesConfig();
+    assertThrows(
+        IllegalStateException.class, () -> PhylogeneticTreePipeline.validateConfig(config));
+    config.getPhylogenyConfig().setOutputPath("/mnt/phylogeny");
+    PhylogeneticTreePipeline.validateConfig(config);
   }
 
   @Test

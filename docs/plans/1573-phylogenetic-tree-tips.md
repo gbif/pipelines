@@ -262,13 +262,42 @@ Configuration, following the `DnaConfig` pattern:
 - `PipelinesConfig`: `private PhylogenyConfig phylogenyConfig = new PhylogenyConfig();`.
 - No section in the YAML files of this repo: `dnaConfig` isn't there either, the deployed config
   lives elsewhere. It has to be added there to enable the step.
-- If `outputPath` is empty, the step fails with a clear error.
+- If `outputPath` is empty, `PhylogeneticTreePipeline.validateConfig` fails with a clear error. When
+  the step is enabled, `runInterpretation` calls it before interpreting anything (like
+  `validateDnaConfig` for the DNA taxonomy), so a missing setting doesn't waste a run.
 - Skipped when `bypassRegistry` is set (validator).
 
 Wiring in `runInterpretation`: called right after `runTransforms`, guarded by
 `config.getPhylogenyConfig().isEnabled()`. `runTransforms` has written `SIMPLE_OCCURRENCE` by
-then, and the step only reads it, so its order relative to the outputs doesn't matter. A failure listing the registry's files fails the step, as
-the dataset metadata call does; a file that can't be downloaded or parsed doesn't.
+then, and the step only reads it, so its order relative to the outputs doesn't matter.
+
+Errors are handled like in the DNA taxonomy step:
+
+- a problem with one item doesn't fail the step: a file that can't be downloaded or parsed is
+  written as `INVALID`, like an occurrence the DNA classifier fails on is kept without it;
+- a step-level failure (listing the registry's files after the retries, writing the output) fails
+  the interpretation. The registry returns `[]` for a dataset without trees, not 404, so datasets
+  without trees don't fail.
+
+Metrics: like the other steps (`taxonomy.yml`, `clustering.yml`, `dna-taxonomy.yml`), the step
+writes `phylogeny.yml` with `MetricsUtil.writeMetricsYaml` in the attempt directory
+(`{outputPath}/{datasetKey}/{attempt}`, not `phylogenyConfig.outputPath`). It has the counts of
+the files and nodes, all 0 for a dataset without trees:
+
+```yaml
+phylogenyFilesCount: 2
+phylogenyRepairedFilesCount: 1
+phylogenyInvalidFilesCount: 0
+phylogenyTreesCount: 2
+phylogenyNodesCount: 9530
+phylogenyNodesLinkedByFileCount: 9050
+phylogenyNodesLinkedByLabelOnlyCount: 50
+phylogenyNodesMatchedByTaxonomyCount: 406
+phylogenyNodesUnmatchedCount: 24
+phylogenyConflictsCount: 2
+```
+
+The names are constants in `PipelinesVariables.Metrics`.
 
 - New `OccurrenceInterpretType.PHYLOGENY` plus a case in both interpret-type switches to rerun it alone. It runs regardless of `enabled`, as it's asked for explicitly.
 

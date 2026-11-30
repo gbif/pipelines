@@ -166,8 +166,8 @@ public class OccurrenceInterpretationPipeline {
             regenHdfsOutput(spark, config, datasetId, attempt, args.numberOfShards);
             break;
           case PHYLOGENY:
-            log.info("Running only phylogenetic tree linking");
-            PhylogeneticTreePipeline.run(spark, config, datasetId, attempt);
+            log.info("Running only the phylogenetic trees");
+            PhylogeneticTreePipeline.run(spark, fileSystem, config, datasetId, attempt);
             break;
           default:
             throw new IllegalArgumentException("Unsupported interpretation type: " + it);
@@ -340,12 +340,17 @@ public class OccurrenceInterpretationPipeline {
           regenJsonOutput(spark, config, datasetId, attempt, numberOfShards);
           return;
         case PHYLOGENY:
-          log.info("Running only phylogenetic tree linking");
-          PhylogeneticTreePipeline.run(spark, config, datasetId, attempt);
+          log.info("Running only the phylogenetic trees");
+          PhylogeneticTreePipeline.run(spark, fs, config, datasetId, attempt);
           return;
         default:
           // no-op
       }
+    }
+
+    // fail before interpreting anything if the phylogenetic trees are enabled without their config
+    if (config.getPhylogenyConfig().isEnabled()) {
+      PhylogeneticTreePipeline.validateConfig(config);
     }
 
     long start = System.currentTimeMillis();
@@ -393,10 +398,10 @@ public class OccurrenceInterpretationPipeline {
     Dataset<Occurrence> interpreted =
         runTransforms(spark, config, simpleRecords, metadata, outputPath);
 
-    // link the tips of the dataset's phylogenetic trees to the occurrences citing them
+    // build the dataset's phylogenetic trees with the taxonomy of their nodes
     if (config.getPhylogenyConfig().isEnabled()) {
-      sparkLog(spark, "phylogeny", "Linking phylogenetic tree tips");
-      PhylogeneticTreePipeline.run(spark, config, datasetId, attempt);
+      sparkLog(spark, "phylogeny", "Building phylogenetic trees");
+      PhylogeneticTreePipeline.run(spark, fs, config, datasetId, attempt);
     }
 
     // FIXME move to configuration
