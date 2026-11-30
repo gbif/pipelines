@@ -406,6 +406,7 @@ class PhylogeneticTreePipelineTest {
 
     return Occurrence.builder()
         .id("occ-" + gbifId)
+        .internalId(gbifId)
         .verbatim(MAPPER_NON_EMPTY.writeValueAsString(verbatim))
         .identifier(MAPPER_NON_EMPTY.writeValueAsString(identifier))
         .taxon(MAPPER_NON_EMPTY.writeValueAsString(taxon))

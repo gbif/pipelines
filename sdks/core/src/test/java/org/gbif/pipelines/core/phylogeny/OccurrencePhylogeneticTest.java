@@ -11,7 +11,6 @@ import java.util.Map;
 import org.gbif.api.vocabulary.Extension;
 import org.gbif.pipelines.core.converters.OccurrenceJsonConverter;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
-import org.gbif.pipelines.io.avro.IdentifierRecord;
 import org.gbif.pipelines.io.avro.IssueRecord;
 import org.gbif.pipelines.io.avro.MultiTaxonRecord;
 import org.gbif.pipelines.io.avro.RankedNameWithAuthorship;
@@ -27,7 +26,7 @@ public class OccurrencePhylogeneticTest {
         only(
             OccurrencePhylogenetic.from(
                 verbatim(row(" Puma_concolor ", "cats.nex", "tree_a")),
-                identifier("1001"),
+                "1001",
                 taxon(
                     taxonRecord(
                         OccurrenceJsonConverter.DEFAULT_TAXONOMY_KEY,
@@ -52,9 +51,7 @@ public class OccurrencePhylogeneticTest {
   @Test
   public void withoutTaxonomyTest() {
     OccurrencePhylogenetic occurrence =
-        only(
-            OccurrencePhylogenetic.from(
-                verbatim(row("Puma_concolor", null, " ")), identifier("1001"), null));
+        only(OccurrencePhylogenetic.from(verbatim(row("Puma_concolor", null, " ")), "1001", null));
 
     Assert.assertEquals("Puma_concolor", occurrence.getTipId());
     Assert.assertNull(occurrence.getFileName());
@@ -73,7 +70,7 @@ public class OccurrencePhylogeneticTest {
                 // no tip id, skipped
                 row(" ", "cats.nex", null),
                 row("P_concolor", "felids.nwk", null)),
-            identifier("1001"),
+            "1001",
             null);
 
     Assert.assertEquals(2, occurrences.size());
@@ -88,13 +85,11 @@ public class OccurrencePhylogeneticTest {
   public void noExtensionTest() {
     // no extension
     Assert.assertTrue(
-        OccurrencePhylogenetic.from(
-                ExtendedRecord.newBuilder().setId("1").build(), identifier("1001"), null)
+        OccurrencePhylogenetic.from(ExtendedRecord.newBuilder().setId("1").build(), "1001", null)
             .isEmpty());
     // no tip id
     Assert.assertTrue(
-        OccurrencePhylogenetic.from(verbatim(row(" ", "cats.nex", null)), identifier("1"), null)
-            .isEmpty());
+        OccurrencePhylogenetic.from(verbatim(row(" ", "cats.nex", null)), "1", null).isEmpty());
   }
 
   private static OccurrencePhylogenetic only(List<OccurrencePhylogenetic> occurrences) {
@@ -119,10 +114,6 @@ public class OccurrencePhylogeneticTest {
     Map<String, List<Map<String, String>>> extensions = new HashMap<>();
     extensions.put(Extension.PHYLOGENETIC_MATERIAL_CITATION.getRowType(), Arrays.asList(rows));
     return ExtendedRecord.newBuilder().setId("1").setExtensions(extensions).build();
-  }
-
-  private static IdentifierRecord identifier(String gbifId) {
-    return IdentifierRecord.newBuilder().setId("1").setInternalId(gbifId).build();
   }
 
   private static MultiTaxonRecord taxon(TaxonRecord... records) {

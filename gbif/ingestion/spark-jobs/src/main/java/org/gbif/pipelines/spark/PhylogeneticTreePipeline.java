@@ -13,6 +13,7 @@
  */
 package org.gbif.pipelines.spark;
 
+import static org.apache.spark.sql.functions.col;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_CONFLICTS_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_FILES_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_INVALID_FILES_COUNT;
@@ -39,7 +40,6 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.hadoop.fs.FileSystem;
-import org.apache.spark.api.java.function.FilterFunction;
 import org.apache.spark.api.java.function.FlatMapFunction;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoder;
@@ -55,11 +55,9 @@ import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTre
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeReader;
 import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult;
-import org.gbif.pipelines.core.utils.ModelUtils;
 import org.gbif.pipelines.core.ws.metadata.MetadataServiceClient;
 import org.gbif.pipelines.core.ws.metadata.response.PhylogenyFile;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
-import org.gbif.pipelines.io.avro.IdentifierRecord;
 import org.gbif.pipelines.io.avro.MultiTaxonRecord;
 import org.gbif.pipelines.spark.pojo.Occurrence;
 import org.gbif.pipelines.spark.util.MapperUtil;
@@ -251,29 +249,25 @@ public final class PhylogeneticTreePipeline {
   /**
    * One per Phylogenetic Material Citation row of each occurrence, see {@link
    * OccurrencePhylogenetic#from}. Occurrences without one are dropped.
+   *
+   * <p>Only the 3 columns needed are read, and an occurrence's raw record is only parsed when its
+   * text has the extension's row type, so most occurrences of a dataset are skipped cheaply.
    */
   static Dataset<OccurrencePhylogenetic> linkOccurrenceWithPhylogeneticExtension(
       Dataset<Occurrence> occurrences) {
     return occurrences
-        .filter((FilterFunction<Occurrence>) o -> o.getVerbatim() != null)
-        // one per extension row, none for the occurrences without the extension
+        .select(col("internalId"), col("verbatim"), col("taxon"))
+        .where(col("verbatim").contains(Extension.PHYLOGENETIC_MATERIAL_CITATION.getRowType()))
+        // one per extension row
         .flatMap(
-            (FlatMapFunction<Occurrence, OccurrencePhylogenetic>)
-                o -> toOccurrencePhylogenetics(o).iterator(),
+            (FlatMapFunction<Row, OccurrencePhylogenetic>)
+                row ->
+                    OccurrencePhylogenetic.from(
+                            read(row.getString(1), ExtendedRecord.class),
+                            row.getString(0),
+                            read(row.getString(2), MultiTaxonRecord.class))
+                        .iterator(),
             PHYLOGENETIC_MATCH);
-  }
-
-  /** Empty if the occurrence doesn't reference any node. */
-  private static List<OccurrencePhylogenetic> toOccurrencePhylogenetics(Occurrence occurrence)
-      throws IOException {
-    ExtendedRecord verbatim = read(occurrence.getVerbatim(), ExtendedRecord.class);
-    if (!ModelUtils.hasExtension(verbatim, Extension.PHYLOGENETIC_MATERIAL_CITATION)) {
-      return List.of();
-    }
-    return OccurrencePhylogenetic.from(
-        verbatim,
-        read(occurrence.getIdentifier(), IdentifierRecord.class),
-        read(occurrence.getTaxon(), MultiTaxonRecord.class));
   }
 
   /** Null for a null JSON. */

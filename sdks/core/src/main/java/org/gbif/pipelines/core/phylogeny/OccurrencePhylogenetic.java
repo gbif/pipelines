@@ -14,7 +14,6 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.gbif.api.vocabulary.Extension;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
-import org.gbif.pipelines.io.avro.IdentifierRecord;
 import org.gbif.pipelines.io.avro.MultiTaxonRecord;
 
 /**
@@ -53,8 +52,7 @@ public class OccurrencePhylogenetic implements Serializable {
    * rows. Empty if it has none.
    */
   public static List<OccurrencePhylogenetic> from(
-      ExtendedRecord verbatim, IdentifierRecord identifier, MultiTaxonRecord taxon) {
-    String gbifId = identifier != null ? identifier.getInternalId() : null;
+      ExtendedRecord verbatim, String gbifId, MultiTaxonRecord taxon) {
     PhylogenyTaxonomy taxonomy = PhylogenyTaxonomy.of(taxon);
     return rows(verbatim).stream()
         .filter(row -> trimToNull(row.get(PHYLOGENETIC_TREE_TIP_LABEL)) != null)
