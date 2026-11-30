@@ -123,8 +123,8 @@ public class PhylogeneticTreeBuilderTest {
     // tips keep the order of the tree
     Assert.assertEquals(
         Arrays.asList(
-            new NodeRow("Puma", NodeType.TIP, new PhylogenyTaxonomy("name", "10", null)),
-            new NodeRow("Felis", NodeType.TIP, NO_MATCH)),
+            new NodeRow("Puma", NodeType.TIP, "1", new PhylogenyTaxonomy("name", "10", null)),
+            new NodeRow("Felis", NodeType.TIP, null, NO_MATCH)),
         tree.getRows());
     Assert.assertEquals(1, tree.getMatchedByOccurrence());
     Assert.assertEquals(1, tree.getUnmatched());
@@ -142,8 +142,9 @@ public class PhylogeneticTreeBuilderTest {
     TaxonomicTree tree = tree(result, "cats.nex", "tree1");
     Assert.assertEquals(
         Arrays.asList(
-            new NodeRow("Felidae", NodeType.INTERNAL, new PhylogenyTaxonomy("name", "9703", null)),
-            new NodeRow("Puma", NodeType.TIP, NO_MATCH)),
+            new NodeRow(
+                "Felidae", NodeType.INTERNAL, "1", new PhylogenyTaxonomy("name", "9703", null)),
+            new NodeRow("Puma", NodeType.TIP, null, NO_MATCH)),
         tree.getRows());
   }
 
@@ -173,10 +174,10 @@ public class PhylogeneticTreeBuilderTest {
     Assert.assertEquals(
         Arrays.asList(
             new NodeRow(
-                "Felidae", NodeType.INTERNAL, new PhylogenyTaxonomy("Felidae", "9703", null)),
-            new NodeRow("Puma", NodeType.TIP, new PhylogenyTaxonomy("name", "10", null)),
+                "Felidae", NodeType.INTERNAL, null, new PhylogenyTaxonomy("Felidae", "9703", null)),
+            new NodeRow("Puma", NodeType.TIP, "1", new PhylogenyTaxonomy("name", "10", null)),
             // no match: the label is still the id of the row
-            new NodeRow("clade_x", NodeType.TIP, NO_MATCH)),
+            new NodeRow("clade_x", NodeType.TIP, null, NO_MATCH)),
         tree.getRows());
     Assert.assertEquals(1, tree.getMatchedByOccurrence());
     Assert.assertEquals(1, tree.getMatchedByTaxonomy());

@@ -24,7 +24,7 @@ After `runTransforms` in `OccurrenceInterpretationPipeline`:
    - `scientificName`
    - `taxonKey` (the most specific usage key, no higher classification)
    - `matchIssues`
-4. write one CSV per tree (node label + node type + those 3 columns) and a `metadata.json` per tree
+4. write one CSV per tree (node label + node type + the gbifId it was linked to + those 3 columns) and a `metadata.json` per tree
    file, as plain files (local disk or NFS), so a web service can serve them.
 
 Occurrence records are **not** modified. This step only produces the tree enrichment output.
@@ -199,7 +199,8 @@ occurrence references it or not.
      reads a half-written attempt.
    - Exactly one CSV per tree, written directly (no Spark `coalesce(1)` and rename), at
      `{datasetKey}/{attempt}/{fileName}/{treeName}.csv`, with a header and the columns
-     `label,nodeType,scientificName,taxonKey,matchIssues`. Values with commas, quotes or newlines are
+     `label,nodeType,gbifId,scientificName,taxonKey,matchIssues`. `gbifId` is the occurrence the
+     taxonomy comes from, empty when it comes from the node label. Values with commas, quotes or newlines are
      quoted (scientific names with authorship contain commas).
    - Every parsed tree gets a CSV and a summary, also a tree with only unlabelled nodes or support
      values: its CSV has only the header, its summary has 0 nodes, and the reader adds the warning

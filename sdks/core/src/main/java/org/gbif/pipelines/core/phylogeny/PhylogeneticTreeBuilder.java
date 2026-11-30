@@ -54,10 +54,13 @@ import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 public final class PhylogeneticTreeBuilder {
 
   /**
-   * One line of a tree's CSV, e.g. {@code Puma_concolor, TIP, Puma concolor, 2435099, null} or,
-   * when the label doesn't match any taxon, {@code clade_x, TIP, null, null, TAXON_MATCH_NONE}.
+   * One line of a tree's CSV, e.g. {@code Puma_concolor, TIP, 1001, Puma concolor, 2435099, null}
+   * when linked to occurrence 1001 or, when not linked and the label doesn't match any taxon,
+   * {@code clade_x, TIP, null, null, null, TAXON_MATCH_NONE}.
+   *
+   * @param gbifId the occurrence the taxonomy comes from, null when it comes from the label
    */
-  public record NodeRow(String label, NodeType type, PhylogenyTaxonomy taxonomy) {}
+  public record NodeRow(String label, NodeType type, String gbifId, PhylogenyTaxonomy taxonomy) {}
 
   /** The labelled nodes of one tree, with how each was linked. */
   @Data
@@ -79,13 +82,13 @@ public final class PhylogeneticTreeBuilder {
     /** Nodes not referenced by any occurrence, whose label doesn't match any taxon */
     private long unmatched;
 
-    private void addLinked(TreeNode node, PhylogenyTaxonomy taxonomy) {
-      add(node, taxonomy);
+    private void addLinked(TreeNode node, OccurrencePhylogenetic occurrence) {
+      add(node, occurrence.getGbifId(), occurrence.getTaxonomy());
       matchedByOccurrence++;
     }
 
     private void addNotLinked(TreeNode node, PhylogenyTaxonomy taxonomy) {
-      add(node, taxonomy);
+      add(node, null, taxonomy);
       if (taxonomy.getTaxonKey() != null) {
         matchedByTaxonomy++;
       } else {
@@ -93,9 +96,9 @@ public final class PhylogeneticTreeBuilder {
       }
     }
 
-    private void add(TreeNode node, PhylogenyTaxonomy taxonomy) {
+    private void add(TreeNode node, String gbifId, PhylogenyTaxonomy taxonomy) {
       PhylogenyTaxonomy columns = taxonomy != null ? taxonomy : new PhylogenyTaxonomy();
-      rows.add(new NodeRow(node.getLabel(), node.getType(), columns));
+      rows.add(new NodeRow(node.getLabel(), node.getType(), gbifId, columns));
     }
   }
 
@@ -161,7 +164,7 @@ public final class PhylogeneticTreeBuilder {
    */
   private static void link(
       TaxonomicTree tree, TreeNode node, List<OccurrencePhylogenetic> occurrencePhylogenetics) {
-    tree.addLinked(node, occurrencePhylogenetics.get(0).getTaxonomy());
+    tree.addLinked(node, occurrencePhylogenetics.get(0));
     if (haveDifferentTaxonKeys(occurrencePhylogenetics)) {
       tree.getConflicts().add(conflictMessage(node, occurrencePhylogenetics));
     }
