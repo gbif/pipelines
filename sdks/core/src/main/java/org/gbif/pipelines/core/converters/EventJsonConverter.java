@@ -115,8 +115,8 @@ public class EventJsonConverter {
         .setLocality(location.getLocality())
         .setFootprintWKT(location.getFootprintWKT())
         .setDistanceFromCentroidInMeters(location.getDistanceFromCentroidInMeters())
-        .setMarineRegion(location.getMarineRegion())
-        .setKbaSiteId(location.getKbaSiteId());
+        .setMarineRegionID(location.getMarineRegionID())
+        .setKbaSiteID(location.getKbaSiteID());
 
     // Coordinates
     Double decimalLongitude = location.getDecimalLongitude();

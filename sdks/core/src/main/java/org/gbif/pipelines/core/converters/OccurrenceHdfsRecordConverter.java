@@ -207,8 +207,8 @@ public class OccurrenceHdfsRecordConverter {
             });
     occurrenceHdfsRecord.setDistancefromcentroidinmeters(
         locationRecord.getDistanceFromCentroidInMeters());
-    occurrenceHdfsRecord.setMarineregion(locationRecord.getMarineRegion());
-    occurrenceHdfsRecord.setKbasiteid(locationRecord.getKbaSiteId());
+    occurrenceHdfsRecord.setMarineregionid(locationRecord.getMarineRegionID());
+    occurrenceHdfsRecord.setKbasiteid(locationRecord.getKbaSiteID());
     occurrenceHdfsRecord.setGbifregion(locationRecord.getGbifRegion());
     occurrenceHdfsRecord.setPublishedbygbifregion(locationRecord.getPublishedByGbifRegion());
     occurrenceHdfsRecord.setHighergeography(locationRecord.getHigherGeography());
