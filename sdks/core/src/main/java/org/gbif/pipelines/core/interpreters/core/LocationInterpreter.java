@@ -135,16 +135,16 @@ public class LocationInterpreter {
 
   /**
    * Uses the interpreted {@link DwcTerm#decimalLatitude} and {@link DwcTerm#decimalLongitude} terms
-   * to populate {@link GbifTerm#marineRegion} with the identifiers of the Marine Regions (EEZ, IHO
-   * and LME layers) containing the coordinates.
+   * to populate {@link GbifTerm#marineRegionID} with the identifiers of the Marine Regions (EEZ,
+   * IHO and LME layers) containing the coordinates.
    */
-  public static BiConsumer<ExtendedRecord, LocationRecord> interpretMarineRegion(
+  public static BiConsumer<ExtendedRecord, LocationRecord> interpretMarineRegionId(
       KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore) {
     return (er, lr) -> {
       if (geocodeKvStore != null && Boolean.TRUE.equals(lr.getHasCoordinate())) {
         List<String> marineRegions = MarineRegionParser.parseMarineRegions(lr, geocodeKvStore);
         if (!marineRegions.isEmpty()) {
-          lr.setMarineRegion(marineRegions);
+          lr.setMarineRegionID(marineRegions);
         }
       }
     };
@@ -152,7 +152,7 @@ public class LocationInterpreter {
 
   /**
    * Uses the interpreted {@link DwcTerm#decimalLatitude} and {@link DwcTerm#decimalLongitude} terms
-   * to populate {@link GbifTerm#kbaSiteId} with the identifiers of the Key Biodiversity Area sites
+   * to populate {@link GbifTerm#kbaSiteID} with the identifiers of the Key Biodiversity Area sites
    * containing the coordinates.
    */
   public static BiConsumer<ExtendedRecord, LocationRecord> interpretKbaSiteId(
@@ -161,7 +161,7 @@ public class LocationInterpreter {
       if (geocodeKvStore != null && Boolean.TRUE.equals(lr.getHasCoordinate())) {
         List<String> kbaSiteIds = KbaSiteParser.parseKbaSites(lr, geocodeKvStore);
         if (!kbaSiteIds.isEmpty()) {
-          lr.setKbaSiteId(kbaSiteIds);
+          lr.setKbaSiteID(kbaSiteIds);
         }
       }
     };

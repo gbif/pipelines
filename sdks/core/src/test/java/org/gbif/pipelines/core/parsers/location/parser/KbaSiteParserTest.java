@@ -74,10 +74,10 @@ public class KbaSiteParserTest {
 
     LocationRecord inKba = lr(-0.5d, 36.5d);
     LocationInterpreter.interpretKbaSiteId(KEY_VALUE_STORE).accept(er, inKba);
-    assertEquals(Arrays.asList("6385", "6390"), inKba.getKbaSiteId());
+    assertEquals(Arrays.asList("6385", "6390"), inKba.getKbaSiteID());
 
     LocationRecord outside = lr(10d, 10d);
     LocationInterpreter.interpretKbaSiteId(KEY_VALUE_STORE).accept(er, outside);
-    assertTrue(outside.getKbaSiteId().isEmpty());
+    assertTrue(outside.getKbaSiteID().isEmpty());
   }
 }

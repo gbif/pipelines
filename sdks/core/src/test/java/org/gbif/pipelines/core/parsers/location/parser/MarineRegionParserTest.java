@@ -75,11 +75,11 @@ public class MarineRegionParserTest {
     ExtendedRecord er = ExtendedRecord.newBuilder().setId("1").build();
 
     LocationRecord marine = lr(55.5d, 4.5d);
-    LocationInterpreter.interpretMarineRegion(KEY_VALUE_STORE).accept(er, marine);
-    assertEquals(Arrays.asList("1234", "5668", "2350", "22"), marine.getMarineRegion());
+    LocationInterpreter.interpretMarineRegionId(KEY_VALUE_STORE).accept(er, marine);
+    assertEquals(Arrays.asList("1234", "5668", "2350", "22"), marine.getMarineRegionID());
 
     LocationRecord land = lr(10d, 10d);
-    LocationInterpreter.interpretMarineRegion(KEY_VALUE_STORE).accept(er, land);
-    assertTrue(land.getMarineRegion().isEmpty());
+    LocationInterpreter.interpretMarineRegionId(KEY_VALUE_STORE).accept(er, land);
+    assertTrue(land.getMarineRegionID().isEmpty());
   }
 }

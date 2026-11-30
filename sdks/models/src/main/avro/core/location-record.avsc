@@ -61,8 +61,8 @@
         {"name": "distanceFromCentroidInMeters","type":["null","double"],"default":null, "doc":"http://rs.gbif.org/terms/1.0/distanceFromCentroidInMeters"},
         {"name": "higherGeography", "type": {"type" : "array", "items" : "string"}, "default" : [], "doc":"http://rs.tdwg.org/dwc/terms/higherGeography"},
         {"name": "georeferencedBy", "type": {"type" : "array", "items" : "string"}, "default" : [], "doc":"http://rs.tdwg.org/dwc/terms/georeferencedBy"},
-        {"name": "marineRegion", "type": {"type" : "array", "items" : "string"}, "default" : [], "doc":"http://rs.gbif.org/terms/1.0/marineRegion"},
-        {"name": "kbaSiteId", "type": {"type" : "array", "items" : "string"}, "default" : [], "doc":"http://rs.gbif.org/terms/1.0/kbaSiteId"},
+        {"name": "marineRegionID", "type": {"type" : "array", "items" : "string"}, "default" : [], "doc":"http://rs.gbif.org/terms/1.0/marineRegionID"},
+        {"name": "kbaSiteID", "type": {"type" : "array", "items" : "string"}, "default" : [], "doc":"http://rs.gbif.org/terms/1.0/kbaSiteID"},
         {"name": "issues", "type": "IssueRecord", "default":{}}
       ]
     }
