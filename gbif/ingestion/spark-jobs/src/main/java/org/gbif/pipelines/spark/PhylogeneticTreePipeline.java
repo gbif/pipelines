@@ -59,6 +59,7 @@ import org.gbif.pipelines.core.phylogeny.TreeParseResult;
 import org.gbif.pipelines.core.ws.metadata.MetadataServiceClient;
 import org.gbif.pipelines.core.ws.metadata.response.PhylogenyFile;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
+import org.gbif.pipelines.io.avro.IdentifierRecord;
 import org.gbif.pipelines.io.avro.MultiTaxonRecord;
 import org.gbif.pipelines.spark.pojo.Occurrence;
 import org.gbif.pipelines.spark.util.MapperUtil;
@@ -262,11 +263,16 @@ public final class PhylogeneticTreePipeline {
 
   private static Dataset<Occurrence> readOccurrences(
       SparkSession spark, PipelinesConfig config, String datasetKey, int attempt) {
-    String path =
+    return readOccurrences(
+        spark,
         String.format(
-            "%s/%s/%d/%s", config.getOutputPath(), datasetKey, attempt, SIMPLE_OCCURRENCE);
+            "%s/%s/%d/%s", config.getOutputPath(), datasetKey, attempt, SIMPLE_OCCURRENCE));
+  }
+
+  /** The interpreted occurrences in a {@code simple_occurrence} Parquet folder. */
+  static Dataset<Occurrence> readOccurrences(SparkSession spark, String path) {
     Encoder<Occurrence> encoder = Encoders.bean(Occurrence.class);
-    return spark.read().schema(Encoders.bean(Occurrence.class).schema()).parquet(path).as(encoder);
+    return spark.read().schema(encoder.schema()).parquet(path).as(encoder);
   }
 
   /**
@@ -279,7 +285,8 @@ public final class PhylogeneticTreePipeline {
   static Dataset<OccurrencePhylogenetic> mergeOccurrenceWithPhylogeneticExtension(
       Dataset<Occurrence> occurrences) {
     return occurrences
-        .select(col("internalId"), col("verbatim"), col("taxon"))
+        // internalId isn't set in simple_occurrence, the gbifID is in the identifier
+        .select(col("identifier"), col("verbatim"), col("taxon"))
         .where(col("verbatim").contains(Extension.PHYLOGENETIC_MATERIAL_CITATION.getRowType()))
         // one per extension row
         .flatMap(
@@ -287,10 +294,16 @@ public final class PhylogeneticTreePipeline {
                 row ->
                     OccurrencePhylogenetic.from(
                             read(row.getString(1), ExtendedRecord.class),
-                            row.getString(0),
+                            gbifId(row.getString(0)),
                             read(row.getString(2), MultiTaxonRecord.class))
                         .iterator(),
             PHYLOGENETIC_MATCH);
+  }
+
+  /** The gbifID in an identifier JSON, null if there is none. */
+  private static String gbifId(String identifierJson) throws IOException {
+    IdentifierRecord identifier = read(identifierJson, IdentifierRecord.class);
+    return identifier == null ? null : identifier.getInternalId();
   }
 
   /** Null for a null JSON. */

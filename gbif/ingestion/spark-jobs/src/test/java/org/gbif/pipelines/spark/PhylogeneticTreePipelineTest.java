@@ -61,6 +61,9 @@ class PhylogeneticTreePipelineTest {
   private static final String DATASET_KEY = "3a1ca64a-e5bd-49a1-abe1-9af509c1143d";
   private static final int ATTEMPT = 12;
 
+  /** The dataset in test/resources/phylogenetics */
+  private static final String REAL_DATASET_KEY = "93c64cf4-7ee1-4d7e-97cc-aab0c2d1bf64";
+
   private static final String NEXUS_FILE = "global_tree_renamed.nex";
   // the exponent of a branch length needs a repair
   private static final String NEXUS =
@@ -329,12 +332,56 @@ class PhylogeneticTreePipelineTest {
     assertEquals("_..", PhylogenyOutputWriter.safeName(".."));
   }
 
-  /** Only Canidae matches a taxon */
+  /**
+   * A real dataset of the test environment: its simple_occurrence Parquet, as the interpretation
+   * writes it, and its tree file.
+   */
+  @Test
+  void simpleOccurrenceTest(@TempDir Path dir) throws Exception {
+    Path dataset = Path.of(getClass().getResource("/phylogenetics/" + REAL_DATASET_KEY).toURI());
+    String file = "example_tree.nex";
+
+    Map<String, Long> metrics =
+        PhylogeneticTreePipeline.run(
+            spark,
+            dir.toString(),
+            REAL_DATASET_KEY,
+            ATTEMPT,
+            () ->
+                PhylogeneticTreePipeline.readOccurrences(
+                    spark, dataset.resolve("simple_occurrence").toString()),
+            registry(Map.of(file, Files.readString(dataset.resolve(file)))),
+            PhylogeneticTreePipelineTest::matchLabel);
+
+    Path base = dir.resolve(REAL_DATASET_KEY + "/" + ATTEMPT);
+    assertEquals(
+        List.of(
+            "label,nodeType,gbifId,scientificName,taxonKey,matchIssues",
+            // also referenced by 1199933003, same taxon
+            "Human,TIP,1199933001,\"Homo sapiens Linnaeus, 1758\",6MB3T,",
+            "Chimpanzee,TIP,1199933004,\"Pan troglodytes (Blumenbach, 1775)\",4C92G,",
+            "Gorilla,TIP,1199933005,\"Gorilla gorilla (Savage & Wyman, 1847)\",3H3C9,",
+            "Orangutan,TIP,1199933006,\"Pongo pygmaeus (Linnaeus, 1760)\",4LTT2,",
+            "Gibbon,TIP,1199933007,\"Hylobates lar (Linnaeus, 1771)\",3NFRS,",
+            "Mouse,TIP,1199933008,\"Mus (Mus) musculus Linnaeus, 1758\",44NK3,",
+            "Rat,TIP,1199933009,\"Rattus norvegicus (Berkenhout, 1769)\",4RM67,",
+            "Chicken,TIP,1199933010,\"Gallus gallus (Linnaeus, 1758)\",3F72J,",
+            // no occurrence references it
+            "Lizard,TIP,,,,TAXON_MATCH_NONE"),
+        Files.readAllLines(base.resolve(file + "/example_tree.csv")));
+
+    assertEquals(Status.VALID, metadata(base.resolve(file)).getStatus());
+    assertEquals(8L, metrics.get(PHYLOGENY_NODES_MATCHED_BY_OCCURRENCE_COUNT));
+    assertEquals(1L, metrics.get(PHYLOGENY_NODES_UNMATCHED_COUNT));
+    assertEquals(0L, metrics.get(PHYLOGENY_CONFLICTS_COUNT));
+  }
+
   /** Occurrences for a run that must not read them */
   private static Dataset<Occurrence> notRead() {
     throw new AssertionError("Occurrences must not be read without labelled nodes");
   }
 
+  /** Only Canidae matches a taxon */
   private static PhylogenyTaxonomy matchLabel(String label) {
     return label.equals("Canidae")
         ? new PhylogenyTaxonomy("Canidae", "9701", null)
@@ -404,9 +451,9 @@ class PhylogeneticTreePipelineTest {
                             .build())))
             .build();
 
+    // as in simple_occurrence: no internalId, the gbifID is in the identifier
     return Occurrence.builder()
         .id(gbifId)
-        .internalId(gbifId)
         .verbatim(MAPPER_NON_EMPTY.writeValueAsString(verbatim))
         .identifier(MAPPER_NON_EMPTY.writeValueAsString(identifier))
         .taxon(MAPPER_NON_EMPTY.writeValueAsString(taxon))
