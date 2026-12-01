@@ -1,5 +1,6 @@
 package org.gbif.pipelines.core.phylogeny;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.AllArgsConstructor;
@@ -17,15 +18,6 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class PhylogenyFileMetadata {
 
-  public enum Status {
-    /** Parsed on the first attempt */
-    VALID,
-    /** Invalid, but parsed after repairing it */
-    REPAIRED,
-    /** Couldn't be downloaded, parsed or repaired, so it was skipped */
-    INVALID
-  }
-
   private String datasetKey;
   private int attempt;
   private String fileName;
@@ -37,8 +29,14 @@ public class PhylogenyFileMetadata {
   private String directory;
 
   private String format;
-  private Status status;
-  @Builder.Default private List<String> repairsApplied = new ArrayList<>();
+
+  /**
+   * Whether the file could be downloaded and parsed, if not it was skipped and the warnings say
+   * why. Named as in the registry's phylogeny listing.
+   */
+  @JsonProperty("isValid")
+  private boolean valid;
+
   @Builder.Default private List<String> warnings = new ArrayList<>();
   @Builder.Default private List<TreeSummary> trees = new ArrayList<>();
 
@@ -50,7 +48,12 @@ public class PhylogenyFileMetadata {
   @NoArgsConstructor
   @AllArgsConstructor
   public static class TreeSummary {
+    /** Position of the tree in its file, 0-based, as the registry's index */
+    private int index;
+
     private String treeName;
+
+    /** Name of the tree's CSV, {@code {index}.csv} */
     private String csv;
 
     /** Leaves of the tree */

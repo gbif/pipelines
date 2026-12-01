@@ -66,6 +66,10 @@ public final class PhylogeneticTreeBuilder {
   @Data
   public static class PhylogeneticTree {
     private final String fileName;
+
+    /** Position of the tree in its file, 0-based, as the registry's index */
+    private final int index;
+
     private final String treeName;
 
     /** One per node, in the order of the tree */
@@ -138,9 +142,11 @@ public final class PhylogeneticTreeBuilder {
     // every tree, in file order
     Map<TreeKey, PhylogeneticTree> trees = new LinkedHashMap<>();
     for (TreeParseResult file : files) {
-      for (String name : file.getTreeNames()) {
+      List<String> names = file.getTreeNames();
+      for (int index = 0; index < names.size(); index++) {
         trees.put(
-            new TreeKey(file.getFileName(), name), new PhylogeneticTree(file.getFileName(), name));
+            new TreeKey(file.getFileName(), names.get(index)),
+            new PhylogeneticTree(file.getFileName(), index, names.get(index)));
       }
     }
 

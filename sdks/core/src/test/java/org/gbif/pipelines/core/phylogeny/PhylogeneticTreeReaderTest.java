@@ -1,6 +1,5 @@
 package org.gbif.pipelines.core.phylogeny;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -8,7 +7,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
-import org.gbif.pipelines.core.phylogeny.TreeParseResult.Status;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 import org.junit.Assert;
 import org.junit.Test;
@@ -16,7 +14,8 @@ import org.junit.Test;
 public class PhylogeneticTreeReaderTest {
 
   // same shape as the sample file in the test registry: written by the R package ape (TRANSLATE
-  // block, '*' default tree, NaN lengths), then '-' replaced by '_' in some exponents (e_05)
+  // block, '*' default tree, NaN lengths), then '-' replaced by '_' in some exponents (e_05), which
+  // makes it invalid
   private static final String SAMPLE_NEXUS =
       "#NEXUS\n"
           + "[R_package APE, Tue Feb 20 12:16:37 2024]\n"
@@ -43,11 +42,10 @@ public class PhylogeneticTreeReaderTest {
         PhylogeneticTreeReader.read(
             "tree.nwk", "NEWICK", "((Puma_concolor:0.1,Felis_catus:0.2):0.3,Canis_lupus:0.4);");
 
-    Assert.assertEquals(Status.VALID, result.getStatus());
+    Assert.assertTrue(result.isValid());
     Assert.assertEquals(Collections.singletonList("tree1"), result.getTreeNames());
     Assert.assertEquals(
         set("Puma_concolor", "Felis_catus", "Canis_lupus"), labels(result.getNodes(), "tree1"));
-    Assert.assertTrue(result.getRepairsApplied().isEmpty());
     Assert.assertTrue(result.getErrors().isEmpty());
     Assert.assertTrue(result.getWarnings().isEmpty());
     result.getNodes().forEach(t -> Assert.assertEquals("tree.nwk", t.getFileName()));
@@ -63,7 +61,7 @@ public class PhylogeneticTreeReaderTest {
             "(((Puma_concolor:0.1,Felis_catus:0.2)Felidae:0.3,:0.1)0.95:0.2,"
                 + "(Canis_lupus:0.4,Vulpes_vulpes:0.5)88/0.9:0.6)root;");
 
-    Assert.assertEquals(Status.VALID, result.getStatus());
+    Assert.assertTrue(result.isValid());
     // id, parentId, label, type, support, in preorder
     Assert.assertEquals(
         Arrays.asList(
@@ -100,7 +98,7 @@ public class PhylogeneticTreeReaderTest {
 
     TreeParseResult result = PhylogeneticTreeReader.read("cats.nex", "NEXUS", content);
 
-    Assert.assertEquals(Status.VALID, result.getStatus());
+    Assert.assertTrue(result.isValid());
     Assert.assertEquals(Arrays.asList("tree_a", "tree_b"), result.getTreeNames());
     Assert.assertTrue(labels(result.getNodes(), "tree_b").isEmpty());
     // its nodes are still there
@@ -140,7 +138,7 @@ public class PhylogeneticTreeReaderTest {
             "NEWICK",
             "(Homo_sapiens:0.1[&&NHX:S=Human:T=9606],Pan_troglodytes:0.2[&&NHX:S=Chimpanzee:T=9598]);");
 
-    Assert.assertEquals(Status.VALID, result.getStatus());
+    Assert.assertTrue(result.isValid());
     Assert.assertEquals(set("Homo_sapiens", "Pan_troglodytes"), labels(result.getNodes(), "tree1"));
   }
 
@@ -159,7 +157,7 @@ public class PhylogeneticTreeReaderTest {
 
     TreeParseResult result = PhylogeneticTreeReader.read("cats.nex", "NEXUS", content);
 
-    Assert.assertEquals(Status.VALID, result.getStatus());
+    Assert.assertTrue(result.isValid());
     Assert.assertEquals(Arrays.asList("tree_a", "tree_b"), result.getTreeNames());
     Set<String> expected = set("Puma_concolor", "Felis_catus", "Canis_lupus");
     Assert.assertEquals(expected, labels(result.getNodes(), "tree_a"));
@@ -167,17 +165,25 @@ public class PhylogeneticTreeReaderTest {
   }
 
   @Test
-  public void exponentUnderscoreIsRepairedTest() {
+  public void exponentUnderscoreIsInvalidTest() {
     TreeParseResult result =
         PhylogeneticTreeReader.read("global_tree_renamed.nex", "NEXUS", SAMPLE_NEXUS);
 
-    Assert.assertEquals(Status.REPAIRED, result.getStatus());
-    Assert.assertEquals(
-        Collections.singletonList(PhylogeneticTreeReader.EXPONENT_UNDERSCORE),
-        result.getRepairsApplied());
-    // the error of the first attempt is kept for the metadata
+    // not repaired, as the registry doesn't either
+    Assert.assertFalse(result.isValid());
     Assert.assertEquals(1, result.getErrors().size());
     Assert.assertTrue(result.getErrors().get(0).contains("1.884795486e_05"));
+    Assert.assertTrue(result.getTreeNames().isEmpty());
+    Assert.assertTrue(result.getNodes().isEmpty());
+  }
+
+  @Test
+  public void nexusWrittenByApeTest() {
+    TreeParseResult result =
+        PhylogeneticTreeReader.read(
+            "global_tree.nex", "NEXUS", SAMPLE_NEXUS.replace("e_05", "e-05"));
+
+    Assert.assertTrue(result.isValid());
     // '*' marks the default tree, it isn't part of the name
     Assert.assertEquals(Collections.singletonList("UNTITLED"), result.getTreeNames());
     Assert.assertEquals(
@@ -200,7 +206,7 @@ public class PhylogeneticTreeReaderTest {
 
     TreeParseResult result = PhylogeneticTreeReader.read("cats.nex", "NEXUS", content);
 
-    Assert.assertEquals(Status.VALID, result.getStatus());
+    Assert.assertTrue(result.isValid());
     // every node is kept
     Assert.assertEquals(
         Arrays.asList(
@@ -220,41 +226,11 @@ public class PhylogeneticTreeReaderTest {
   }
 
   @Test
-  public void repairExponentUnderscoreTest() {
-    List<String> applied = new ArrayList<>();
-
-    String repaired =
-        PhylogeneticTreeReader.repair("((A:1.884795486e_05,B:2E_3):0.1,C:-4.1e_02);", applied);
-
-    Assert.assertEquals("((A:1.884795486e-05,B:2e-3):0.1,C:-4.1e-02);", repaired);
-    Assert.assertEquals(Collections.singletonList("EXPONENT_UNDERSCORE"), applied);
-  }
-
-  @Test
-  public void repairDoesNotTouchLabelsTest() {
-    List<String> applied = new ArrayList<>();
-    // looks like an exponent, but it is a tip label, not a branch length
-    String content = "(Genus_1e_05:0.1,B:0.2);";
-
-    Assert.assertEquals(content, PhylogeneticTreeReader.repair(content, applied));
-    Assert.assertTrue(applied.isEmpty());
-  }
-
-  @Test
-  public void nothingToRepairTest() {
-    List<String> applied = new ArrayList<>();
-    String content = "((A:1.8e-05,B:NaN):0.1,C:0.4);";
-
-    Assert.assertEquals(content, PhylogeneticTreeReader.repair(content, applied));
-    Assert.assertTrue(applied.isEmpty());
-  }
-
-  @Test
   public void nanBranchLengthsAreValidTest() {
     TreeParseResult result =
         PhylogeneticTreeReader.read("tree.nwk", "NEWICK", "((A:NaN,B:NaN):0.1,C:NaN);");
 
-    Assert.assertEquals(Status.VALID, result.getStatus());
+    Assert.assertTrue(result.isValid());
     Assert.assertEquals(set("A", "B", "C"), labels(result.getNodes(), "tree1"));
   }
 
@@ -263,29 +239,17 @@ public class PhylogeneticTreeReaderTest {
     TreeParseResult result =
         PhylogeneticTreeReader.read("broken.nwk", "NEWICK", "((A:0.1,B:0.2):0.3,C:0.4;(((");
 
-    Assert.assertEquals(Status.INVALID, result.getStatus());
+    Assert.assertFalse(result.isValid());
     Assert.assertTrue(result.getNodes().isEmpty());
     Assert.assertTrue(result.getTreeNames().isEmpty());
-    Assert.assertTrue(result.getRepairsApplied().isEmpty());
     Assert.assertFalse(result.getErrors().isEmpty());
-  }
-
-  @Test
-  public void stillInvalidAfterRepairTest() {
-    TreeParseResult result =
-        PhylogeneticTreeReader.read("broken.nwk", "NEWICK", "((A:1e_05,B:0.2):0.3,C:0.4;(((");
-
-    Assert.assertEquals(Status.INVALID, result.getStatus());
-    Assert.assertTrue(result.getNodes().isEmpty());
-    // errors of both attempts
-    Assert.assertEquals(2, result.getErrors().size());
   }
 
   @Test
   public void emptyFileIsInvalidTest() {
     TreeParseResult result = PhylogeneticTreeReader.read("empty.nwk", "NEWICK", "  ");
 
-    Assert.assertEquals(Status.INVALID, result.getStatus());
+    Assert.assertFalse(result.isValid());
     Assert.assertEquals(Collections.singletonList("Empty file"), result.getErrors());
   }
 
@@ -302,7 +266,7 @@ public class PhylogeneticTreeReaderTest {
   public void missingFormatIsInvalidTest() {
     TreeParseResult result = PhylogeneticTreeReader.read("a.nwk", null, "(A:0.1,B:0.2);");
 
-    Assert.assertEquals(Status.INVALID, result.getStatus());
+    Assert.assertFalse(result.isValid());
     Assert.assertEquals(Collections.singletonList("Unsupported format: null"), result.getErrors());
   }
 
@@ -312,7 +276,7 @@ public class PhylogeneticTreeReaderTest {
         PhylogeneticTreeReader.read(
             "tree.xml", "PHYLOXML", "<?xml version=\"1.0\"?><phyloxml><phylogeny/></phyloxml>");
 
-    Assert.assertEquals(Status.INVALID, result.getStatus());
+    Assert.assertFalse(result.isValid());
     Assert.assertNull(result.getFormat());
     Assert.assertTrue(result.getNodes().isEmpty());
     Assert.assertEquals(

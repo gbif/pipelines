@@ -155,7 +155,6 @@ public class PipelinesVariables {
     public static final String HUMBOLDT_RECORDS_COUNT = "humboldtRecordsCount";
     // Phylogenetic trees
     public static final String PHYLOGENY_FILES_COUNT = "phylogenyFilesCount";
-    public static final String PHYLOGENY_REPAIRED_FILES_COUNT = "phylogenyRepairedFilesCount";
     public static final String PHYLOGENY_INVALID_FILES_COUNT = "phylogenyInvalidFilesCount";
     public static final String PHYLOGENY_TREES_COUNT = "phylogenyTreesCount";
     public static final String PHYLOGENY_NODES_COUNT = "phylogenyNodesCount";

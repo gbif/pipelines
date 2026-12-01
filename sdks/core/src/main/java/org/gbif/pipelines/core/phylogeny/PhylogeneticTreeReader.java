@@ -1,6 +1,5 @@
 package org.gbif.pipelines.core.phylogeny;
 
-import com.google.common.annotations.VisibleForTesting;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -22,16 +21,15 @@ import org.forester.phylogeny.Phylogeny;
 import org.forester.phylogeny.PhylogenyNode;
 import org.forester.phylogeny.iterators.PhylogenyNodeIterator;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.NodeType;
-import org.gbif.pipelines.core.phylogeny.TreeParseResult.Status;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 
 /**
  * Reads the nodes, tips and internal nodes, of the trees in a tree file, using BioJava's build of
  * forester. The supported formats are the ones in {@link #createParser}.
  *
- * <p>If the file can't be parsed, it is {@link #repair repaired} and parsed again. Files that still
- * fail, or whose format isn't supported, are returned as {@link Status#INVALID} with their errors;
- * this class never throws for malformed content.
+ * <p>Files that can't be parsed, or whose format isn't supported, are returned as not valid with
+ * their errors; this class never throws for malformed content. Files aren't repaired, so a file is
+ * valid here when the registry can parse it too.
  *
  * <p>Unnamed trees (Newick files, or Nexus trees without a name) are named {@code tree{n}} by their
  * 1-based position in the file.
@@ -39,12 +37,6 @@ import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 @Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class PhylogeneticTreeReader {
-
-  static final String EXPONENT_UNDERSCORE = "EXPONENT_UNDERSCORE";
-
-  // a branch length whose exponent sign was replaced by '_', e.g. ":1.884795486e_05"
-  private static final Pattern EXPONENT_UNDERSCORE_PATTERN =
-      Pattern.compile("(:\\s*-?\\d+(?:\\.\\d+)?)[eE]_(\\d+)");
 
   // a number, or NA, - or ? when the value is missing
   private static final String SUPPORT_VALUE = "(?:\\d*\\.?\\d+(?:[eE][-+]?\\d+)?|NA|-|\\?)";
@@ -64,13 +56,11 @@ public final class PhylogeneticTreeReader {
     String treeFormat = format == null ? "" : format.trim().toUpperCase(Locale.ROOT);
     PhylogenyParser parser = createParser(treeFormat);
     if (parser == null) {
-      result.setStatus(Status.INVALID);
       result.getErrors().add("Unsupported format: " + format);
       return result;
     }
 
     if (content == null || content.trim().isEmpty()) {
-      result.setStatus(Status.INVALID);
       result.getErrors().add("Empty file");
       return result;
     }
@@ -78,46 +68,11 @@ public final class PhylogeneticTreeReader {
 
     try {
       fillTrees(result, parse(content, parser));
-      result.setStatus(Status.VALID);
-      return result;
+      result.setValid(true);
     } catch (Exception e) {
       result.getErrors().add(errorMessage(e));
-    }
-
-    List<String> repairsApplied = new ArrayList<>();
-    String repaired = repair(content, repairsApplied);
-    if (repairsApplied.isEmpty()) {
-      result.setStatus(Status.INVALID);
-      return result;
-    }
-
-    try {
-      // a new parser, they keep state from the previous attempt
-      fillTrees(result, parse(repaired, createParser(treeFormat)));
-      result.setStatus(Status.REPAIRED);
-      result.setRepairsApplied(repairsApplied);
-      log.info("Phylogeny file {} repaired with {}", fileName, repairsApplied);
-    } catch (Exception e) {
-      result.getErrors().add(errorMessage(e));
-      result.setStatus(Status.INVALID);
     }
     return result;
-  }
-
-  /**
-   * Fixes known formatting problems in published tree files and adds to {@code applied} the names
-   * of the fixes that changed the content. Fixes only touch branch lengths (the numbers after
-   * {@code :}), never tip labels.
-   */
-  @VisibleForTesting
-  static String repair(String content, List<String> applied) {
-    // the exponent sign was replaced by '_', e.g. by a script renaming tip labels:
-    // 1.8e_05 -> 1.8e-05
-    String repaired = EXPONENT_UNDERSCORE_PATTERN.matcher(content).replaceAll("$1e-$2");
-    if (!repaired.equals(content)) {
-      applied.add(EXPONENT_UNDERSCORE);
-    }
-    return repaired;
   }
 
   /**

@@ -7,7 +7,6 @@ import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NOD
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_MATCHED_BY_OCCURRENCE_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_UNMATCHED_COUNT;
-import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_REPAIRED_FILES_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_TREES_COUNT;
 import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_FILE_NAME;
 import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_TIP_LABEL;
@@ -38,7 +37,6 @@ import org.gbif.api.vocabulary.Extension;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.converters.OccurrenceJsonConverter;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata;
-import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.Status;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.TreeSummary;
 import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
 import org.gbif.pipelines.core.ws.metadata.MetadataServiceClient;
@@ -62,7 +60,6 @@ class PhylogeneticTreePipelineTest {
   private static final int ATTEMPT = 12;
 
   private static final String NEXUS_FILE = "global_tree_renamed.nex";
-  // the exponent of a branch length needs a repair
   private static final String NEXUS =
       "#NEXUS\n"
           + "BEGIN TREES;\n"
@@ -71,7 +68,7 @@ class PhylogeneticTreePipelineTest {
           + "\t\t2\tFelis_catus,\n"
           + "\t\t3\tCanis_lupus\n"
           + "\t;\n"
-          + "\tTREE * UNTITLED = [&U] ((1:NaN,2:1.884795486e_05):0.9,3:NaN);\n"
+          + "\tTREE * UNTITLED = [&U] ((1:NaN,2:1.884795486e-05):0.9,3:NaN);\n"
           + "END;\n";
 
   private static final String NEWICK_FILE = "other.nwk";
@@ -118,10 +115,10 @@ class PhylogeneticTreePipelineTest {
     // exactly one CSV per tree and a metadata.json per published file
     assertEquals(
         List.of(
-            NEXUS_FILE + "/UNTITLED.csv",
+            NEXUS_FILE + "/0.csv",
             NEXUS_FILE + "/metadata.json",
-            NEWICK_FILE + "/metadata.json",
-            NEWICK_FILE + "/tree1.csv"),
+            NEWICK_FILE + "/0.csv",
+            NEWICK_FILE + "/metadata.json"),
         files(base));
 
     // the Nexus file, every node, also the unlabelled root and clade
@@ -133,20 +130,20 @@ class PhylogeneticTreePipelineTest {
             "2,1,Puma_concolor,TIP,,1001,\"Puma concolor (L., 1771)\",2435099,",
             "3,1,Felis_catus,TIP,,,,,TAXON_MATCH_NONE",
             "4,0,Canis_lupus,TIP,,1004,Canis lupus,5219173,"),
-        Files.readAllLines(base.resolve(NEXUS_FILE + "/UNTITLED.csv")));
+        Files.readAllLines(base.resolve(NEXUS_FILE + "/0.csv")));
 
     PhylogenyFileMetadata nexus = metadata(base.resolve(NEXUS_FILE));
     assertEquals(DATASET_KEY, nexus.getDatasetKey());
     assertEquals(ATTEMPT, nexus.getAttempt());
     assertEquals("NEXUS", nexus.getFormat());
-    assertEquals(Status.REPAIRED, nexus.getStatus());
-    assertEquals(List.of("EXPONENT_UNDERSCORE"), nexus.getRepairsApplied());
-    assertTrue(nexus.getWarnings().get(0).startsWith("File was invalid and had to be repaired"));
+    assertTrue(nexus.isValid());
+    assertTrue(nexus.getWarnings().isEmpty());
     assertEquals(
         List.of(
             TreeSummary.builder()
+                .index(0)
                 .treeName("UNTITLED")
-                .csv("UNTITLED.csv")
+                .csv("0.csv")
                 .tips(3)
                 .internalNodes(2)
                 .matchedByOccurrence(2)
@@ -164,9 +161,9 @@ class PhylogeneticTreePipelineTest {
             "0,,Canidae,INTERNAL,,,Canidae,9701,",
             "1,0,Canis_lupus,TIP,,,,,TAXON_MATCH_NONE",
             "2,0,Vulpes_vulpes,TIP,,,,,TAXON_MATCH_NONE"),
-        Files.readAllLines(base.resolve(NEWICK_FILE + "/tree1.csv")));
+        Files.readAllLines(base.resolve(NEWICK_FILE + "/0.csv")));
     PhylogenyFileMetadata newick = metadata(base.resolve(NEWICK_FILE));
-    assertEquals(Status.VALID, newick.getStatus());
+    assertTrue(newick.isValid());
     assertEquals(2, newick.getTrees().get(0).getTips());
     assertEquals(1, newick.getTrees().get(0).getInternalNodes());
     assertEquals(0, newick.getTrees().get(0).getMatchedByOccurrence());
@@ -176,7 +173,6 @@ class PhylogeneticTreePipelineTest {
     // the counts of phylogeny.yml
     Map<String, Long> expected = new LinkedHashMap<>();
     expected.put(PHYLOGENY_FILES_COUNT, 2L);
-    expected.put(PHYLOGENY_REPAIRED_FILES_COUNT, 1L);
     expected.put(PHYLOGENY_INVALID_FILES_COUNT, 0L);
     expected.put(PHYLOGENY_TREES_COUNT, 2L);
     // all nodes, labelled or not
@@ -204,7 +200,7 @@ class PhylogeneticTreePipelineTest {
     // no CSV, only the metadata
     assertEquals(List.of("broken.nwk/metadata.json"), files(base));
     PhylogenyFileMetadata broken = metadata(base.resolve("broken.nwk"));
-    assertEquals(Status.INVALID, broken.getStatus());
+    assertFalse(broken.isValid());
     assertTrue(broken.getWarnings().get(0).startsWith("File skipped: "));
   }
 
@@ -220,7 +216,7 @@ class PhylogeneticTreePipelineTest {
         PhylogeneticTreePipelineTest::matchLabel);
 
     // the tree is still written, every node gets the taxonomy of its label
-    Path csv = dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/" + NEWICK_FILE + "/tree1.csv");
+    Path csv = dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/" + NEWICK_FILE + "/0.csv");
     assertEquals(
         List.of(
             "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
@@ -246,10 +242,10 @@ class PhylogeneticTreePipelineTest {
     Path base = dir.resolve(DATASET_KEY + "/" + ATTEMPT);
     assertEquals(
         List.of(
+            "my_tree.nwk/0.csv",
             "my_tree.nwk/metadata.json",
-            "my_tree.nwk/tree1.csv",
-            "my_tree.nwk_2/metadata.json",
-            "my_tree.nwk_2/tree1.csv"),
+            "my_tree.nwk_2/0.csv",
+            "my_tree.nwk_2/metadata.json"),
         files(base));
     PhylogenyFileMetadata first = metadata(base.resolve("my_tree.nwk"));
     assertEquals("my tree.nwk", first.getFileName());
@@ -258,8 +254,7 @@ class PhylogeneticTreePipelineTest {
     assertEquals("my_tree.nwk", second.getFileName());
     assertEquals("my_tree.nwk_2", second.getDirectory());
     // the first tip, after the unlabelled root
-    assertTrue(
-        Files.readAllLines(base.resolve("my_tree.nwk_2/tree1.csv")).get(2).startsWith("1,0,C,"));
+    assertTrue(Files.readAllLines(base.resolve("my_tree.nwk_2/0.csv")).get(2).startsWith("1,0,C,"));
   }
 
   @Test
@@ -288,10 +283,16 @@ class PhylogeneticTreePipelineTest {
             "0,,,INTERNAL,0.95,,,,",
             "1,0,,TIP,,,,,",
             "2,0,,TIP,,,,,"),
-        Files.readAllLines(base.resolve("tree_b.csv")));
+        Files.readAllLines(base.resolve("1.csv")));
     PhylogenyFileMetadata metadata = metadata(base);
     assertEquals(
-        TreeSummary.builder().treeName("tree_b").csv("tree_b.csv").tips(2).internalNodes(1).build(),
+        TreeSummary.builder()
+            .index(1)
+            .treeName("tree_b")
+            .csv("1.csv")
+            .tips(2)
+            .internalNodes(1)
+            .build(),
         metadata.getTrees().get(1));
     assertTrue(metadata.getWarnings().get(0).startsWith("Tree 'tree_b' has no labelled nodes"));
     assertEquals(2L, metrics.get(PHYLOGENY_TREES_COUNT));

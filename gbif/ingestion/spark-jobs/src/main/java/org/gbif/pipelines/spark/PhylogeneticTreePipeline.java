@@ -21,7 +21,6 @@ import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NOD
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_MATCHED_BY_OCCURRENCE_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_UNMATCHED_COUNT;
-import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_REPAIRED_FILES_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_TREES_COUNT;
 import static org.gbif.pipelines.core.utils.MetricsUtil.writeMetricsYaml;
 import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
@@ -185,8 +184,7 @@ public final class PhylogeneticTreePipeline {
   static Map<String, Long> metrics(List<TreeParseResult> files, List<PhylogeneticTree> trees) {
     Map<String, Long> metrics = new LinkedHashMap<>();
     metrics.put(PHYLOGENY_FILES_COUNT, (long) files.size());
-    metrics.put(PHYLOGENY_REPAIRED_FILES_COUNT, count(files, TreeParseResult.Status.REPAIRED));
-    metrics.put(PHYLOGENY_INVALID_FILES_COUNT, count(files, TreeParseResult.Status.INVALID));
+    metrics.put(PHYLOGENY_INVALID_FILES_COUNT, countInvalid(files));
     metrics.put(PHYLOGENY_TREES_COUNT, (long) trees.size());
     metrics.put(PHYLOGENY_NODES_COUNT, sum(trees, tree -> tree.getRows().size()));
     metrics.put(
@@ -200,8 +198,8 @@ public final class PhylogeneticTreePipeline {
     return metrics;
   }
 
-  private static long count(List<TreeParseResult> files, TreeParseResult.Status status) {
-    return files.stream().filter(file -> file.getStatus() == status).count();
+  private static long countInvalid(List<TreeParseResult> files) {
+    return files.stream().filter(file -> !file.isValid()).count();
   }
 
   private static long sum(List<PhylogeneticTree> trees, ToLongFunction<PhylogeneticTree> count) {
@@ -314,10 +312,7 @@ public final class PhylogeneticTreePipeline {
       return PhylogeneticTreeReader.read(file.getFileName(), file.getFormat(), content);
     } catch (Exception e) {
       TreeParseResult failed =
-          TreeParseResult.builder()
-              .fileName(file.getFileName())
-              .status(TreeParseResult.Status.INVALID)
-              .build();
+          TreeParseResult.builder().fileName(file.getFileName()).valid(false).build();
       failed.getErrors().add("Download failed: " + e.getMessage());
       return failed;
     }

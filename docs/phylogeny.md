@@ -12,16 +12,20 @@ web service to serve. It can be rerun alone with the `PHYLOGENY` interpret type.
 ```
 {phylogenyConfig.outputPath}/{datasetKey}/{attempt}/
   global_tree.nex/      one folder per published tree file
-    tree_a.csv          one CSV per tree in the file
-    tree_b.csv
+    0.csv               one CSV per tree in the file, named by its position
+    1.csv
     metadata.json       status, warnings and counts of the file
 ```
 
-Folder and CSV names are the file and tree names with any character other than `A-Za-z0-9._-`
-replaced by `_`, made unique with `_2`, `_3`... (`my tree.nex` and `my_tree.nex` become
-`my_tree.nex` and `my_tree.nex_2`). Unnamed trees are `tree{n}` by position in the file. Use the
-`directory` and `csv` fields of `metadata.json` to find them. The attempt folder is replaced on
+A CSV is named by the tree's 0-based position in the file, the `index` of the registry's
+`/phylogeny` listing, so `…/phylogeny/global_tree.nex/0` and `global_tree.nex/0.csv` are the same
+tree. Folder names are the file names with any character other than `A-Za-z0-9._-` replaced by `_`,
+made unique with `_2`, `_3`... (`my tree.nex` and `my_tree.nex` become `my_tree.nex` and
+`my_tree.nex_2`); the `directory` field of `metadata.json` has it. The attempt folder is replaced on
 every run.
+
+Files are parsed as published, without repairs, so a file is valid here when the registry can parse
+it too. Unnamed trees are named `tree{n}` by their 1-based position.
 
 ## CSV
 
@@ -57,32 +61,32 @@ tree get the same taxonomy.
 
 ```json
 {
-  "datasetKey": "3a1ca64a-e5bd-49a1-abe1-9af509c1143d",
-  "attempt": 12,
-  "fileName": "global_tree_renamed.nex",
-  "directory": "global_tree_renamed.nex",
+  "datasetKey": "93c64cf4-7ee1-4d7e-97cc-aab0c2d1bf64",
+  "attempt": 1,
+  "fileName": "example_tree.nex",
+  "directory": "example_tree.nex",
   "format": "NEXUS",
-  "status": "REPAIRED",
-  "repairsApplied": ["EXPONENT_UNDERSCORE"],
-  "warnings": ["File was invalid and had to be repaired: ..."],
+  "isValid": true,
+  "warnings": [],
   "trees": [
     {
-      "treeName": "UNTITLED",
-      "csv": "UNTITLED.csv",
-      "tips": 9524,
-      "internalNodes": 9523,
-      "matchedByOccurrence": 9100,
-      "matchedByTaxonomy": 400,
-      "unmatched": 24,
-      "conflicts": 2
+      "index": 0,
+      "treeName": "example_tree",
+      "csv": "0.csv",
+      "tips": 9,
+      "internalNodes": 7,
+      "matchedByOccurrence": 8,
+      "matchedByTaxonomy": 0,
+      "unmatched": 1,
+      "conflicts": 0
     }
   ],
-  "created": "2026-11-12T10:00:00Z"
+  "created": "2026-12-01T12:00:00Z"
 }
 ```
 
-- `status`: `VALID`, `REPAIRED` (parsed after fixing known problems, listed in `repairsApplied`)
-  or `INVALID` (skipped: no CSVs, `trees` is empty, `warnings` has the errors).
+- `isValid`: as in the registry's listing; `false` when the file couldn't be downloaded or parsed
+  (skipped: no CSVs, `trees` is empty, `warnings` has the errors).
 - `tips` and `internalNodes` count every node; `matchedByOccurrence`, `matchedByTaxonomy` and
   `unmatched` only the labelled ones.
 - `warnings`: parse problems, repeated labels, trees without labelled nodes and conflicts (the
@@ -95,7 +99,6 @@ tree get the same taxonomy.
 
 ```yaml
 phylogenyFilesCount: 2
-phylogenyRepairedFilesCount: 1
 phylogenyInvalidFilesCount: 0
 phylogenyTreesCount: 2
 phylogenyNodesCount: 19053

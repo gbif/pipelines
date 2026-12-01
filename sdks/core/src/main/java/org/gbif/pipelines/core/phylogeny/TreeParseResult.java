@@ -23,34 +23,23 @@ public class TreeParseResult implements Serializable {
   /** Format the file was read as, upper case, e.g. NEXUS. Null if it isn't supported. */
   private String format;
 
-  private Status status;
+  /** Whether the file could be parsed, if not {@link #errors} says why */
+  private boolean valid;
 
-  /** Names of the trees in the file, in file order. Empty when {@link Status#INVALID}. */
+  /** Names of the trees in the file, in file order. Empty when not valid. */
   @Builder.Default private List<String> treeNames = new ArrayList<>();
 
   /**
    * All nodes, tips and internal nodes, of all trees in the file, in tree order (preorder). Empty
-   * when {@link Status#INVALID}.
+   * when not valid.
    */
   @Builder.Default private List<TreeNode> nodes = new ArrayList<>();
 
-  /** Names of the repairs that were applied, e.g. {@code EXPONENT_UNDERSCORE} */
-  @Builder.Default private List<String> repairsApplied = new ArrayList<>();
-
-  /** Parser errors, from the first attempt and, if any, from the retry after the repairs */
+  /** Parser errors */
   @Builder.Default private List<String> errors = new ArrayList<>();
 
   /** Problems found in trees that were parsed, e.g. node labels repeated within a tree */
   @Builder.Default private List<String> warnings = new ArrayList<>();
-
-  public enum Status {
-    /** Parsed on the first attempt */
-    VALID,
-    /** Invalid, but parsed after {@link PhylogeneticTreeReader#repair repairing} it */
-    REPAIRED,
-    /** Couldn't be parsed, even after the repairs */
-    INVALID
-  }
 
   public enum NodeType {
     /** A leaf of the tree, e.g. a sampled specimen */

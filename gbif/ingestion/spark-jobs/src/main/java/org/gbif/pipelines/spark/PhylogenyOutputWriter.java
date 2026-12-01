@@ -31,7 +31,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeRow;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata;
-import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.Status;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.TreeSummary;
 import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult;
@@ -46,15 +45,14 @@ import org.gbif.pipelines.spark.util.MapperUtil;
  * <pre>
  * {phylogenyConfig.outputPath}/{datasetKey}/{attempt}/
  *   global_tree.nex/
- *     tree_a.csv        one CSV per tree in the file
- *     tree_b.csv
+ *     0.csv             one CSV per tree in the file, named by its position, as the registry's index
+ *     1.csv
  *     metadata.json     status of the file, warnings and counts, see PhylogenyFileMetadata
  * </pre>
  *
- * <p>Folder and CSV names are file and tree names made safe as path segments, and unique: {@code my
- * tree.nex} and {@code my_tree.nex} would both be {@code my_tree.nex}, so the second one written
- * becomes {@code my_tree.nex_2}. The metadata has the actual names ({@code directory} and {@code
- * csv}).
+ * <p>Folder names are file names made safe as path segments, and unique: {@code my tree.nex} and
+ * {@code my_tree.nex} would both be {@code my_tree.nex}, so the second one written becomes {@code
+ * my_tree.nex_2}. The metadata has the actual name ({@code directory}).
  *
  * <p>CSV example, one row per node in tree order (preorder), so the tree can be drawn from it with
  * {@code nodeId} and {@code parentId}. A support value written as the label of an internal node is
@@ -116,17 +114,14 @@ class PhylogenyOutputWriter {
             .fileName(file.getFileName())
             .directory(directory)
             .format(file.getFormat())
-            // same names: VALID, REPAIRED, INVALID
-            .status(Status.valueOf(file.getStatus().name()))
-            .repairsApplied(new ArrayList<>(file.getRepairsApplied()))
+            .valid(file.isValid())
             .warnings(fileWarnings(file))
             .created(Instant.now().toString())
             .build();
 
-    Set<String> csvNames = new HashSet<>();
     List<String> conflicts = new ArrayList<>();
     for (PhylogeneticTree tree : trees) {
-      String csv = uniqueName(tree.getTreeName(), csvNames) + ".csv";
+      String csv = tree.getIndex() + ".csv";
       writeCsv(dir.resolve(csv), tree.getRows());
       metadata.getTrees().add(summary(tree, csv));
       conflicts.addAll(tree.getConflicts());
@@ -138,9 +133,7 @@ class PhylogenyOutputWriter {
 
   private static List<String> fileWarnings(TreeParseResult file) {
     List<String> warnings = new ArrayList<>();
-    if (file.getStatus() == TreeParseResult.Status.REPAIRED) {
-      warnings.add("File was invalid and had to be repaired: " + file.getErrors().get(0));
-    } else if (file.getStatus() == TreeParseResult.Status.INVALID) {
+    if (!file.isValid()) {
       file.getErrors().forEach(error -> warnings.add("File skipped: " + error));
     }
     warnings.addAll(file.getWarnings());
@@ -160,6 +153,7 @@ class PhylogenyOutputWriter {
 
   private static TreeSummary summary(PhylogeneticTree tree, String csv) {
     return TreeSummary.builder()
+        .index(tree.getIndex())
         .treeName(tree.getTreeName())
         .csv(csv)
         .tips(count(tree, NodeType.TIP))

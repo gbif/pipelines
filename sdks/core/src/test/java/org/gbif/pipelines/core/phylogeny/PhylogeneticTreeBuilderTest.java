@@ -155,16 +155,14 @@ public class PhylogeneticTreeBuilderTest {
     Assert.assertEquals("tree_a", result.get(0).getTreeName());
     Assert.assertEquals(1, result.get(0).getRows().size());
     Assert.assertEquals("tree_b", result.get(1).getTreeName());
+    // the position of the tree in the file
+    Assert.assertEquals(1, result.get(1).getIndex());
     Assert.assertTrue(result.get(1).getRows().isEmpty());
   }
 
   @Test
   public void noLabelledNodesDoesNotReadOccurrencesTest() {
-    TreeParseResult invalid =
-        TreeParseResult.builder()
-            .fileName("broken.nwk")
-            .status(TreeParseResult.Status.INVALID)
-            .build();
+    TreeParseResult invalid = TreeParseResult.builder().fileName("broken.nwk").build();
 
     List<PhylogeneticTree> result =
         PhylogeneticTreeBuilder.build(
