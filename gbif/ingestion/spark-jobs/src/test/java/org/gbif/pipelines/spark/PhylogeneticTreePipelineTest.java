@@ -380,20 +380,20 @@ class PhylogeneticTreePipelineTest {
     }
     ExtendedRecord verbatim =
         ExtendedRecord.newBuilder()
-            .setId("occ-" + gbifId)
-            .setCoreTerms(Map.of("http://rs.tdwg.org/dwc/terms/occurrenceID", "occ-" + gbifId))
+            .setId(gbifId)
+            .setCoreTerms(Map.of("http://rs.tdwg.org/dwc/terms/occurrenceID", gbifId))
             .setExtensions(extensions)
             .build();
     IdentifierRecord identifier =
-        IdentifierRecord.newBuilder().setId("occ-" + gbifId).setInternalId(gbifId).build();
+        IdentifierRecord.newBuilder().setId(gbifId).setInternalId(gbifId).build();
     MultiTaxonRecord taxon =
         MultiTaxonRecord.newBuilder()
-            .setId("occ-" + gbifId)
+            .setId(gbifId)
             .setTaxonRecords(
                 new ArrayList<>(
                     List.of(
                         TaxonRecord.newBuilder()
-                            .setId("occ-" + gbifId)
+                            .setId(gbifId)
                             .setDatasetKey(OccurrenceJsonConverter.DEFAULT_TAXONOMY_KEY)
                             .setUsage(
                                 RankedNameWithAuthorship.newBuilder()
@@ -405,7 +405,7 @@ class PhylogeneticTreePipelineTest {
             .build();
 
     return Occurrence.builder()
-        .id("occ-" + gbifId)
+        .id(gbifId)
         .internalId(gbifId)
         .verbatim(MAPPER_NON_EMPTY.writeValueAsString(verbatim))
         .identifier(MAPPER_NON_EMPTY.writeValueAsString(identifier))

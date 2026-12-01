@@ -214,7 +214,7 @@ public final class PhylogeneticTreePipeline {
   private static List<OccurrencePhylogenetic> matchOccurrencesWithTreeLabels(
       SparkSession spark, Supplier<Dataset<Occurrence>> occurrences, Set<String> labels) {
     Dataset<OccurrencePhylogenetic> occurrencesWithPhylogeneticExtension =
-        linkOccurrenceWithPhylogeneticExtension(occurrences.get());
+        mergeOccurrenceWithPhylogeneticExtension(occurrences.get());
     Dataset<Row> labelRows =
         spark.createDataset(new ArrayList<>(labels), Encoders.STRING()).toDF("label");
     return occurrencesWithPhylogeneticExtension
@@ -276,7 +276,7 @@ public final class PhylogeneticTreePipeline {
    * <p>Only the 3 columns needed are read, and an occurrence's raw record is only parsed when its
    * text has the extension's row type, so most occurrences of a dataset are skipped cheaply.
    */
-  static Dataset<OccurrencePhylogenetic> linkOccurrenceWithPhylogeneticExtension(
+  static Dataset<OccurrencePhylogenetic> mergeOccurrenceWithPhylogeneticExtension(
       Dataset<Occurrence> occurrences) {
     return occurrences
         .select(col("internalId"), col("verbatim"), col("taxon"))
