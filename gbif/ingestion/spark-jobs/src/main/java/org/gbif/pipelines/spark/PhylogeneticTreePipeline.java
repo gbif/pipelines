@@ -265,7 +265,8 @@ public final class PhylogeneticTreePipeline {
     String path =
         String.format(
             "%s/%s/%d/%s", config.getOutputPath(), datasetKey, attempt, SIMPLE_OCCURRENCE);
-    return spark.read().parquet(path).as(Encoders.bean(Occurrence.class));
+    Encoder<Occurrence> encoder = Encoders.bean(Occurrence.class);
+    return spark.read().schema(Encoders.bean(Occurrence.class).schema()).parquet(path).as(encoder);
   }
 
   /**
