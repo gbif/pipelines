@@ -5,6 +5,7 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -25,8 +26,8 @@ import org.gbif.pipelines.core.phylogeny.TreeParseResult.Status;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 
 /**
- * Reads the labelled nodes, tips and internal nodes, of the trees in a tree file, using BioJava's
- * build of forester. The supported formats are the ones in {@link #createParser}.
+ * Reads the nodes, tips and internal nodes, of the trees in a tree file, using BioJava's build of
+ * forester. The supported formats are the ones in {@link #createParser}.
  *
  * <p>If the file can't be parsed, it is {@link #repair repaired} and parsed again. Files that still
  * fail, or whose format isn't supported, are returned as {@link Status#INVALID} with their errors;
@@ -45,9 +46,12 @@ public final class PhylogeneticTreeReader {
   private static final Pattern EXPONENT_UNDERSCORE_PATTERN =
       Pattern.compile("(:\\s*-?\\d+(?:\\.\\d+)?)[eE]_(\\d+)");
 
-  // one or more numbers separated by '/' or '|', e.g. "0.95", "95", "1e-3", "0.95/88"
+  // a number, or NA, - or ? when the value is missing
+  private static final String SUPPORT_VALUE = "(?:\\d*\\.?\\d+(?:[eE][-+]?\\d+)?|NA|-|\\?)";
+
+  // one or more values separated by '/' or '|', e.g. "0.95", "95", "1e-3", "0.95/88", "NA/NA"
   private static final Pattern SUPPORT_VALUE_PATTERN =
-      Pattern.compile("\\d*\\.?\\d+(?:[eE][-+]?\\d+)?(?:[/|]\\d*\\.?\\d+(?:[eE][-+]?\\d+)?)*");
+      Pattern.compile(SUPPORT_VALUE + "(?:[/|]" + SUPPORT_VALUE + ")*");
 
   /**
    * @param fileName name of the file, as listed by the registry
@@ -160,7 +164,7 @@ public final class PhylogeneticTreeReader {
       treeNames.add(treeName);
       // in tree order, so the warnings are too
       Map<String, Integer> labelCounts = new LinkedHashMap<>();
-      for (TreeNode node : labelledNodes(trees[i], labelCounts)) {
+      for (TreeNode node : nodes(trees[i], labelCounts)) {
         node.setFileName(result.getFileName());
         node.setTreeName(treeName);
         nodes.add(node);
@@ -187,29 +191,47 @@ public final class PhylogeneticTreeReader {
   }
 
   /**
-   * The labelled nodes of a tree in preorder, without file and tree names. Within a tree, nodes are
-   * identified by their label, so a repeated label is kept once, with the type of its first node
-   * (nodes with the same label can't be told apart). {@code labelCounts} gets how many times each
-   * label appears.
+   * All nodes of a tree in preorder, with their parent, without file and tree names. The label of
+   * an internal node that is a support value goes to {@link TreeNode#getSupport()}. {@code
+   * labelCounts} gets how many times each label appears.
    */
-  private static List<TreeNode> labelledNodes(Phylogeny tree, Map<String, Integer> labelCounts) {
+  private static List<TreeNode> nodes(Phylogeny tree, Map<String, Integer> labelCounts) {
     List<TreeNode> nodes = new ArrayList<>();
+    Map<PhylogenyNode, Integer> ids = new IdentityHashMap<>();
     for (PhylogenyNodeIterator it = tree.iteratorPreorder(); it.hasNext(); ) {
       PhylogenyNode node = it.next();
-      String label = node.getName() == null ? "" : node.getName().trim();
-      NodeType type = node.isExternal() ? NodeType.TIP : NodeType.INTERNAL;
-      // a node without a label can't be linked, and a support value isn't a name
-      boolean skip = label.isEmpty() || (type == NodeType.INTERNAL && isSupportValue(label));
-      if (!skip && labelCounts.merge(label, 1, Integer::sum) == 1) {
-        nodes.add(TreeNode.builder().label(label).type(type).build());
+      ids.put(node, nodes.size());
+      TreeNode treeNode =
+          TreeNode.builder()
+              .id(nodes.size())
+              .parentId(node.getParent() == null ? null : ids.get(node.getParent()))
+              .type(node.isExternal() ? NodeType.TIP : NodeType.INTERNAL)
+              .build();
+      setLabel(treeNode, node.getName() == null ? "" : node.getName().trim());
+      if (treeNode.getLabel() != null) {
+        labelCounts.merge(treeNode.getLabel(), 1, Integer::sum);
       }
+      nodes.add(treeNode);
     }
     return nodes;
   }
 
+  /** Sets the label of a node, or its support value. A blank label is no label. */
+  private static void setLabel(TreeNode node, String label) {
+    if (label.isEmpty()) {
+      return;
+    }
+    if (node.getType() == NodeType.INTERNAL && isSupportValue(label)) {
+      node.setSupport(label);
+    } else {
+      node.setLabel(label);
+    }
+  }
+
   /**
    * Whether the label of an internal node is a support value (bootstrap or posterior probability)
-   * rather than a name, e.g. {@code 95}, {@code 0.95}, {@code 1e-3} or {@code 0.95/88}.
+   * rather than a name, e.g. {@code 95}, {@code 0.95}, {@code 1e-3}, {@code 0.95/88} or {@code
+   * NA/NA} (missing values).
    */
   static boolean isSupportValue(String label) {
     return SUPPORT_VALUE_PATTERN.matcher(label).matches();

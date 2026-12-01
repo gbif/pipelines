@@ -53,10 +53,10 @@ public class PhylogenyFileMetadata {
     private String treeName;
     private String csv;
 
-    /** Labelled leaves of the tree */
+    /** Leaves of the tree */
     private long tips;
 
-    /** Labelled internal nodes of the tree, support values aren't counted */
+    /** Internal nodes of the tree, labelled or not */
     private long internalNodes;
 
     /** Nodes referenced by an occurrence, with the taxonomy of the occurrence */

@@ -188,11 +188,70 @@ public class PhylogeneticTreeBuilderTest {
     // tips keep the order of the tree
     Assert.assertEquals(
         Arrays.asList(
-            new NodeRow("Puma", NodeType.TIP, "1", new PhylogenyTaxonomy("name", "10", null)),
-            new NodeRow("Felis", NodeType.TIP, null, NO_MATCH)),
+            new NodeRow(
+                tip("cats.nex", "tree1", "Puma"), "1", new PhylogenyTaxonomy("name", "10", null)),
+            new NodeRow(tip("cats.nex", "tree1", "Felis"), null, NO_MATCH)),
         tree.getRows());
     Assert.assertEquals(1, tree.getMatchedByOccurrence());
     Assert.assertEquals(1, tree.getUnmatched());
+  }
+
+  @Test
+  public void unlabelledNodesTest() {
+    TreeNode support = support("cats.nex", "tree1", "95");
+    TreeNode unlabelled = tip("cats.nex", "tree1", null);
+    List<Set<String>> calls = new ArrayList<>();
+
+    List<PhylogeneticTree> result =
+        PhylogeneticTreeBuilder.build(
+            files(support, tip("cats.nex", "tree1", "Puma"), unlabelled),
+            occurrencesOf(List.of()),
+            labels -> {
+              calls.add(labels);
+              return eachLabel(label -> NO_MATCH).apply(labels);
+            });
+
+    // every node is a row, the unlabelled ones without taxonomy
+    PhylogeneticTree tree = tree(result, "cats.nex", "tree1");
+    Assert.assertEquals(
+        Arrays.asList(
+            new NodeRow(support, null, null),
+            new NodeRow(tip("cats.nex", "tree1", "Puma"), null, NO_MATCH),
+            new NodeRow(unlabelled, null, null)),
+        tree.getRows());
+    // only labelled nodes are counted and matched
+    Assert.assertEquals(1, tree.getUnmatched());
+    Assert.assertEquals(List.of(Set.of("Puma")), calls);
+  }
+
+  @Test
+  public void onlyUnlabelledNodesDoesNotReadOccurrencesTest() {
+    List<PhylogeneticTree> result =
+        PhylogeneticTreeBuilder.build(
+            files(support("cats.nex", "tree1", "95"), tip("cats.nex", "tree1", null)),
+            labels -> {
+              throw new AssertionError("Occurrences must not be read without labelled nodes");
+            },
+            labels -> {
+              throw new AssertionError("No labels to match");
+            });
+
+    Assert.assertEquals(2, tree(result, "cats.nex", "tree1").getRows().size());
+  }
+
+  @Test
+  public void repeatedLabelConflictIsReportedOnceTest() {
+    List<PhylogeneticTree> result =
+        build(
+            Arrays.asList(tip("cats.nex", "tree1", "Puma"), tip("cats.nex", "tree1", "Puma")),
+            Arrays.asList(
+                occurrence("1", "cats.nex", null, "Puma", "10"),
+                occurrence("2", "cats.nex", null, "Puma", "20")));
+
+    PhylogeneticTree tree = tree(result, "cats.nex", "tree1");
+    // both nodes are linked to the same occurrence
+    Assert.assertEquals(2, tree.getMatchedByOccurrence());
+    Assert.assertEquals(1, tree.getConflicts().size());
   }
 
   @Test
@@ -208,8 +267,10 @@ public class PhylogeneticTreeBuilderTest {
     Assert.assertEquals(
         Arrays.asList(
             new NodeRow(
-                "Felidae", NodeType.INTERNAL, "1", new PhylogenyTaxonomy("name", "9703", null)),
-            new NodeRow("Puma", NodeType.TIP, null, NO_MATCH)),
+                node("cats.nex", "tree1", "Felidae", NodeType.INTERNAL),
+                "1",
+                new PhylogenyTaxonomy("name", "9703", null)),
+            new NodeRow(tip("cats.nex", "tree1", "Puma"), null, NO_MATCH)),
         tree.getRows());
   }
 
@@ -242,10 +303,12 @@ public class PhylogeneticTreeBuilderTest {
     Assert.assertEquals(
         Arrays.asList(
             new NodeRow(
-                "Felidae", NodeType.INTERNAL, null, new PhylogenyTaxonomy("Felidae", "9703", null)),
-            new NodeRow("Puma", NodeType.TIP, "1", new PhylogenyTaxonomy("name", "10", null)),
-            // no match: the label is still the id of the row
-            new NodeRow("clade_x", NodeType.TIP, null, NO_MATCH)),
+                node("cats.nex", "tree1", "Felidae", NodeType.INTERNAL),
+                null,
+                new PhylogenyTaxonomy("Felidae", "9703", null)),
+            new NodeRow(
+                tip("cats.nex", "tree1", "Puma"), "1", new PhylogenyTaxonomy("name", "10", null)),
+            new NodeRow(tip("cats.nex", "tree1", "clade_x"), null, NO_MATCH)),
         tree.getRows());
     Assert.assertEquals(1, tree.getMatchedByOccurrence());
     Assert.assertEquals(1, tree.getMatchedByTaxonomy());
@@ -300,6 +363,13 @@ public class PhylogeneticTreeBuilderTest {
     return TreeNode.builder().fileName(fileName).treeName(treeName).label(label).type(type).build();
   }
 
+  /** An internal node whose label is a support value */
+  private static TreeNode support(String fileName, String treeName, String value) {
+    TreeNode node = node(fileName, treeName, null, NodeType.INTERNAL);
+    node.setSupport(value);
+    return node;
+  }
+
   private static OccurrencePhylogenetic occurrence(
       String gbifId, String fileName, String treeName, String tipId, String taxonKey) {
     return OccurrencePhylogenetic.builder()
@@ -320,6 +390,9 @@ public class PhylogeneticTreeBuilderTest {
   }
 
   private static NodeRow row(PhylogeneticTree tree, String label) {
-    return tree.getRows().stream().filter(r -> r.label().equals(label)).findFirst().orElseThrow();
+    return tree.getRows().stream()
+        .filter(r -> label.equals(r.node().getLabel()))
+        .findFirst()
+        .orElseThrow();
   }
 }

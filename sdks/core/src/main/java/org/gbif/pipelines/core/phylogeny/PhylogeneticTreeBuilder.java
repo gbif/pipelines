@@ -13,13 +13,12 @@ import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import org.gbif.pipelines.core.phylogeny.TreeParseResult.NodeType;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 
 /**
- * Builds the trees with the taxonomy of each labelled node, tips and internal nodes: the taxonomy
- * of an occurrence referencing the node or, if none does, the one of its label. It joins two
- * sources:
+ * Builds the trees, every node, with the taxonomy of each labelled node, tips and internal nodes:
+ * the taxonomy of an occurrence referencing the node or, if none does, the one of its label. Nodes
+ * without a label, or whose label is a support value, have no taxonomy. It joins two sources:
  *
  * <ul>
  *   <li>{@link TreeNode}: a node as found in a tree file published in the registry, so its file,
@@ -54,21 +53,22 @@ import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 public final class PhylogeneticTreeBuilder {
 
   /**
-   * One line of a tree's CSV, e.g. {@code Puma_concolor, TIP, 1001, Puma concolor, 2435099, null}
-   * when linked to occurrence 1001 or, when not linked and the label doesn't match any taxon,
-   * {@code clade_x, TIP, null, null, null, TAXON_MATCH_NONE}.
+   * One line of a tree's CSV: the node, e.g. {@code Puma_concolor}, with {@code 1001, Puma
+   * concolor, 2435099, null} when linked to occurrence 1001 or, when not linked and the label
+   * doesn't match any taxon, {@code null, null, null, TAXON_MATCH_NONE}.
    *
    * @param gbifId the occurrence the taxonomy comes from, null when it comes from the label
+   * @param taxonomy null for a node without a label
    */
-  public record NodeRow(String label, NodeType type, String gbifId, PhylogenyTaxonomy taxonomy) {}
+  public record NodeRow(TreeNode node, String gbifId, PhylogenyTaxonomy taxonomy) {}
 
-  /** The labelled nodes of one tree, with how each was linked. */
+  /** The nodes of one tree, with how each labelled node was linked. */
   @Data
   public static class PhylogeneticTree {
     private final String fileName;
     private final String treeName;
 
-    /** One per labelled node, in the order of the tree */
+    /** One per node, in the order of the tree */
     private final List<NodeRow> rows = new ArrayList<>();
 
     private final List<String> conflicts = new ArrayList<>();
@@ -76,10 +76,10 @@ public final class PhylogeneticTreeBuilder {
     /** Nodes referenced by an occurrence, with the taxonomy of the occurrence */
     private long matchedByOccurrence;
 
-    /** Nodes not referenced by any occurrence, whose label matched a taxon */
+    /** Labelled nodes not referenced by any occurrence, whose label matched a taxon */
     private long matchedByTaxonomy;
 
-    /** Nodes not referenced by any occurrence, whose label doesn't match any taxon */
+    /** Labelled nodes not referenced by any occurrence, whose label doesn't match any taxon */
     private long unmatched;
 
     private void addLinked(TreeNode node, OccurrencePhylogenetic occurrence) {
@@ -96,8 +96,12 @@ public final class PhylogeneticTreeBuilder {
       }
     }
 
+    private void addUnlabelled(TreeNode node) {
+      add(node, null, null);
+    }
+
     private void add(TreeNode node, String gbifId, PhylogenyTaxonomy taxonomy) {
-      rows.add(new NodeRow(node.getLabel(), node.getType(), gbifId, taxonomy));
+      rows.add(new NodeRow(node, gbifId, taxonomy));
     }
   }
 
@@ -121,17 +125,17 @@ public final class PhylogeneticTreeBuilder {
    * @param matchOccurrencesWithTreeLabels occurrence side: the occurrences with any of the given
    *     labels as tip id, whatever file or tree they name. Called once, with the distinct labels of
    *     the nodes, and not called when there are no labelled nodes.
-   * @param matchLabels taxonomy of each given label, for the nodes no occurrence references. Called
-   *     once, with their distinct labels, and not called when every node is linked.
-   * @return one per parsed tree, in the order of the files, also the trees without labelled nodes
-   *     (with no rows), so every tree gets a CSV
+   * @param matchLabels taxonomy of each given label, for the labelled nodes no occurrence
+   *     references. Called once, with their distinct labels, and not called when every labelled
+   *     node is linked.
+   * @return one per parsed tree, in the order of the files, so every tree gets a CSV
    */
   public static List<PhylogeneticTree> build(
       List<TreeParseResult> files,
       Function<Set<String>, List<OccurrencePhylogenetic>> matchOccurrencesWithTreeLabels,
       Function<Set<String>, Map<String, PhylogenyTaxonomy>> matchLabels) {
 
-    // every tree, also the ones without labelled nodes, in file order
+    // every tree, in file order
     Map<TreeKey, PhylogeneticTree> trees = new LinkedHashMap<>();
     for (TreeParseResult file : files) {
       for (String name : file.getTreeNames()) {
@@ -141,18 +145,18 @@ public final class PhylogeneticTreeBuilder {
     }
 
     List<TreeNode> nodes = files.stream().flatMap(file -> file.getNodes().stream()).toList();
-    if (nodes.isEmpty()) {
-      // nothing to link, so the occurrences aren't read
-      return new ArrayList<>(trees.values());
-    }
 
     // get tree labels
-    Set<String> labels = nodes.stream().map(TreeNode::getLabel).collect(Collectors.toSet());
+    Set<String> labels =
+        nodes.stream().map(TreeNode::getLabel).filter(Objects::nonNull).collect(Collectors.toSet());
 
-    // get labels that have a corresponding occurrence
+    // get labels that have a corresponding occurrence, the occurrences aren't read if there are
+    // none
     Map<String, List<OccurrencePhylogenetic>> occurrencesByLabel =
-        matchOccurrencesWithTreeLabels.apply(labels).stream()
-            .collect(Collectors.groupingBy(OccurrencePhylogenetic::getTipId));
+        labels.isEmpty()
+            ? Map.of()
+            : matchOccurrencesWithTreeLabels.apply(labels).stream()
+                .collect(Collectors.groupingBy(OccurrencePhylogenetic::getTipId));
 
     // the occurrences referencing each node, sorted, in the order of the nodes
     List<List<OccurrencePhylogenetic>> referencing =
@@ -161,7 +165,7 @@ public final class PhylogeneticTreeBuilder {
     // match the labels of the nodes no occurrence references, all at once
     Set<String> notLinkedLabels = new HashSet<>();
     for (int i = 0; i < nodes.size(); i++) {
-      if (referencing.get(i).isEmpty()) {
+      if (nodes.get(i).getLabel() != null && referencing.get(i).isEmpty()) {
         notLinkedLabels.add(nodes.get(i).getLabel());
       }
     }
@@ -171,7 +175,9 @@ public final class PhylogeneticTreeBuilder {
     for (int i = 0; i < nodes.size(); i++) {
       TreeNode node = nodes.get(i);
       PhylogeneticTree tree = trees.get(new TreeKey(node.getFileName(), node.getTreeName()));
-      if (referencing.get(i).isEmpty()) {
+      if (node.getLabel() == null) {
+        tree.addUnlabelled(node);
+      } else if (referencing.get(i).isEmpty()) {
         tree.addNotLinked(node, labelTaxonomies.get(node.getLabel()));
       } else {
         link(tree, node, referencing.get(i));
@@ -180,9 +186,12 @@ public final class PhylogeneticTreeBuilder {
     return new ArrayList<>(trees.values());
   }
 
-  /** The occurrences referencing the node, lowest gbifID first. */
+  /** The occurrences referencing the node, lowest gbifID first. None for a node without label. */
   private static List<OccurrencePhylogenetic> referencing(
       TreeNode node, Map<String, List<OccurrencePhylogenetic>> occurrencesByLabel) {
+    if (node.getLabel() == null) {
+      return List.of();
+    }
     return occurrencesByLabel.getOrDefault(node.getLabel(), List.of()).stream()
         .filter(occurrence -> matchesTree(occurrence, node))
         .sorted(LOWEST_GBIF_ID_FIRST)
@@ -190,7 +199,8 @@ public final class PhylogeneticTreeBuilder {
   }
 
   /**
-   * Links the node to the first of the occurrences referencing it.
+   * Links the node to the first of the occurrences referencing it. A conflict is reported once for
+   * a label repeated in the tree.
    *
    * @param occurrencePhylogenetics sorted, not empty
    */
@@ -198,7 +208,10 @@ public final class PhylogeneticTreeBuilder {
       PhylogeneticTree tree, TreeNode node, List<OccurrencePhylogenetic> occurrencePhylogenetics) {
     tree.addLinked(node, occurrencePhylogenetics.get(0));
     if (haveDifferentTaxonKeys(occurrencePhylogenetics)) {
-      tree.getConflicts().add(conflictMessage(node, occurrencePhylogenetics));
+      String conflict = conflictMessage(node, occurrencePhylogenetics);
+      if (!tree.getConflicts().contains(conflict)) {
+        tree.getConflicts().add(conflict);
+      }
     }
   }
 

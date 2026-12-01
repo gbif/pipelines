@@ -36,6 +36,7 @@ import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.TreeSummary;
 import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.NodeType;
+import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 import org.gbif.pipelines.spark.util.MapperUtil;
 
 /**
@@ -55,22 +56,27 @@ import org.gbif.pipelines.spark.util.MapperUtil;
  * becomes {@code my_tree.nex_2}. The metadata has the actual names ({@code directory} and {@code
  * csv}).
  *
- * <p>CSV example, one row per labelled node in tree order. The gbifId is the occurrence the
- * taxonomy comes from, empty when it comes from the node label. When the label doesn't match any
- * taxon, the scientific name and taxonKey are empty and the issues say why:
+ * <p>CSV example, one row per node in tree order (preorder), so the tree can be drawn from it with
+ * {@code nodeId} and {@code parentId}. A support value written as the label of an internal node is
+ * in {@code support}, and the node has no taxonomy. The gbifId is the occurrence the taxonomy comes
+ * from, empty when it comes from the node label. When the label doesn't match any taxon, the
+ * scientific name and taxonKey are empty and the issues say why:
  *
  * <pre>
- * label,nodeType,gbifId,scientificName,taxonKey,matchIssues
- * Felidae,INTERNAL,,Felidae,9703,
- * Puma_concolor,TIP,1001,"Puma concolor (Linnaeus, 1771)",2435099,
- * clade_x,TIP,,,,TAXON_MATCH_NONE
+ * nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues
+ * 0,,Felidae,INTERNAL,,,Felidae,9703,
+ * 1,0,,INTERNAL,95,,,,
+ * 2,1,Puma_concolor,TIP,,1001,"Puma concolor (Linnaeus, 1771)",2435099,
+ * 3,1,clade_x,TIP,,,,,TAXON_MATCH_NONE
+ * 4,0,,TIP,,,,,
  * </pre>
  */
 @Slf4j
 class PhylogenyOutputWriter {
 
   static final String METADATA_FILENAME = "metadata.json";
-  static final String CSV_HEADER = "label,nodeType,gbifId,scientificName,taxonKey,matchIssues";
+  static final String CSV_HEADER =
+      "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues";
 
   /** Conflicts listed in the metadata of a file, the count in the tree summaries is always exact */
   static final int MAX_CONFLICTS_LISTED = 100;
@@ -166,7 +172,7 @@ class PhylogenyOutputWriter {
   }
 
   private static long count(PhylogeneticTree tree, NodeType type) {
-    return tree.getRows().stream().filter(row -> row.type() == type).count();
+    return tree.getRows().stream().filter(row -> row.node().getType() == type).count();
   }
 
   private void writeCsv(Path path, List<NodeRow> rows) throws IOException {
@@ -178,14 +184,18 @@ class PhylogenyOutputWriter {
     }
   }
 
-  /** E.g. {@code Puma_concolor,TIP,1001,"Puma concolor (Linnaeus, 1771)",2435099,} */
+  /** E.g. {@code 2,1,Puma_concolor,TIP,,1001,"Puma concolor (Linnaeus, 1771)",2435099,} */
   private static String csvLine(NodeRow row) {
-    PhylogenyTaxonomy taxonomy = row.taxonomy();
+    TreeNode node = row.node();
+    PhylogenyTaxonomy taxonomy = row.taxonomy() == null ? new PhylogenyTaxonomy() : row.taxonomy();
     return String.join(
         ",",
         Stream.of(
-                row.label(),
-                row.type().name(),
+                String.valueOf(node.getId()),
+                node.getParentId() == null ? null : String.valueOf(node.getParentId()),
+                node.getLabel(),
+                node.getType().name(),
+                node.getSupport(),
                 row.gbifId(),
                 taxonomy.getScientificName(),
                 taxonomy.getTaxonKey(),

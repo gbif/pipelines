@@ -2,7 +2,8 @@
 
 When `phylogenyConfig.enabled` is set, occurrence interpretation builds each phylogenetic tree
 published with the dataset (Newick or Nexus, from the registry's
-`/v1/experimental/dataset/{datasetKey}/phylogeny`) with the taxonomy of every labelled node, and
+`/v1/experimental/dataset/{datasetKey}/phylogeny`), every node, with the taxonomy of each labelled
+node, and
 writes it as plain files under `phylogenyConfig.outputPath` (a local or NFS path, not HDFS) for a
 web service to serve. It can be rerun alone with the `PHYLOGENY` interpret type.
 
@@ -24,24 +25,33 @@ every run.
 
 ## CSV
 
-One row per labelled node, in tree order (preorder). Support values aren't nodes.
+One row per node, labelled or not, in tree order (preorder), so the whole tree can be drawn from
+it.
 
 ```
-label,nodeType,gbifId,scientificName,taxonKey,matchIssues
-Felidae,INTERNAL,,Felidae,9703,
-Puma_concolor,TIP,1001,"Puma concolor (Linnaeus, 1771)",2435099,
-clade_x,TIP,,,,TAXON_MATCH_NONE
+nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues
+0,,Felidae,INTERNAL,,,Felidae,9703,
+1,0,,INTERNAL,95,,,,
+2,1,Puma_concolor,TIP,,1001,"Puma concolor (Linnaeus, 1771)",2435099,
+3,1,clade_x,TIP,,,,,TAXON_MATCH_NONE
+4,0,,TIP,,,,,
 ```
 
-- `nodeType`: `TIP` or `INTERNAL` (a labelled clade).
+- `nodeId`: position of the node in preorder, the root is `0`. `parentId`: empty for the root.
+- `label`: empty for an unlabelled node, or when the label is a support value.
+- `nodeType`: `TIP` or `INTERNAL`.
+- `support`: the label of an internal node when it is a support value rather than a name: numbers,
+  `NA`, `-` or `?`, alone or separated by `/` or `|` (`95`, `0.99/100`, `NA/NA`).
 - `gbifId`: the occurrence the taxonomy comes from; empty when it comes from the label.
-- `scientificName`, `taxonKey`, `matchIssues` (`|`-separated): from the default checklist.
+- `scientificName`, `taxonKey`, `matchIssues` (`|`-separated): from the default checklist. Empty
+  for nodes without a label.
 
 A node takes the taxonomy of the occurrence whose Phylogenetic Material Citation row has its label
 as `phylogeneticTreeTipLabel`, its file as `phylogeneticTreeFileName` and its tree (or no tree) as
 `phylogeneticTreeName`. Names are compared exactly. If several occurrences reference the node, the
 lowest gbifID is used, and different taxonKeys among them are reported as a conflict. A node no
-occurrence references gets its label matched as a scientific name.
+occurrence references gets its label matched as a scientific name. Nodes with the same label in a
+tree get the same taxonomy.
 
 ## metadata.json
 
@@ -60,7 +70,7 @@ occurrence references gets its label matched as a scientific name.
       "treeName": "UNTITLED",
       "csv": "UNTITLED.csv",
       "tips": 9524,
-      "internalNodes": 0,
+      "internalNodes": 9523,
       "matchedByOccurrence": 9100,
       "matchedByTaxonomy": 400,
       "unmatched": 24,
@@ -73,19 +83,22 @@ occurrence references gets its label matched as a scientific name.
 
 - `status`: `VALID`, `REPAIRED` (parsed after fixing known problems, listed in `repairsApplied`)
   or `INVALID` (skipped: no CSVs, `trees` is empty, `warnings` has the errors).
+- `tips` and `internalNodes` count every node; `matchedByOccurrence`, `matchedByTaxonomy` and
+  `unmatched` only the labelled ones.
 - `warnings`: parse problems, repeated labels, trees without labelled nodes and conflicts (the
   first 100; the `conflicts` counts are exact).
 
 ## Metrics
 
-`phylogeny.yml` in the interpretation's attempt directory, all 0 for a dataset without trees:
+`phylogeny.yml` in the interpretation's attempt directory, all 0 for a dataset without trees.
+`phylogenyNodesCount` counts every node, the match counts only labelled ones:
 
 ```yaml
 phylogenyFilesCount: 2
 phylogenyRepairedFilesCount: 1
 phylogenyInvalidFilesCount: 0
 phylogenyTreesCount: 2
-phylogenyNodesCount: 9530
+phylogenyNodesCount: 19053
 phylogenyNodesMatchedByOccurrenceCount: 9100
 phylogenyNodesMatchedByTaxonomyCount: 406
 phylogenyNodesUnmatchedCount: 24

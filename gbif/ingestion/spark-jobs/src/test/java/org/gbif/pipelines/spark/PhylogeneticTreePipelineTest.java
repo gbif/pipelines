@@ -124,13 +124,15 @@ class PhylogeneticTreePipelineTest {
             NEWICK_FILE + "/tree1.csv"),
         files(base));
 
-    // the Nexus file
+    // the Nexus file, every node, also the unlabelled root and clade
     assertEquals(
         List.of(
-            "label,nodeType,gbifId,scientificName,taxonKey,matchIssues",
-            "Puma_concolor,TIP,1001,\"Puma concolor (L., 1771)\",2435099,",
-            "Felis_catus,TIP,,,,TAXON_MATCH_NONE",
-            "Canis_lupus,TIP,1004,Canis lupus,5219173,"),
+            "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
+            "0,,,INTERNAL,,,,,",
+            "1,0,,INTERNAL,,,,,",
+            "2,1,Puma_concolor,TIP,,1001,\"Puma concolor (L., 1771)\",2435099,",
+            "3,1,Felis_catus,TIP,,,,,TAXON_MATCH_NONE",
+            "4,0,Canis_lupus,TIP,,1004,Canis lupus,5219173,"),
         Files.readAllLines(base.resolve(NEXUS_FILE + "/UNTITLED.csv")));
 
     PhylogenyFileMetadata nexus = metadata(base.resolve(NEXUS_FILE));
@@ -146,7 +148,7 @@ class PhylogeneticTreePipelineTest {
                 .treeName("UNTITLED")
                 .csv("UNTITLED.csv")
                 .tips(3)
-                .internalNodes(0)
+                .internalNodes(2)
                 .matchedByOccurrence(2)
                 .matchedByTaxonomy(0)
                 .unmatched(1)
@@ -158,10 +160,10 @@ class PhylogeneticTreePipelineTest {
     // taxonomy of its label: Canidae (the root, an internal node) matches, the tips don't
     assertEquals(
         List.of(
-            "label,nodeType,gbifId,scientificName,taxonKey,matchIssues",
-            "Canidae,INTERNAL,,Canidae,9701,",
-            "Canis_lupus,TIP,,,,TAXON_MATCH_NONE",
-            "Vulpes_vulpes,TIP,,,,TAXON_MATCH_NONE"),
+            "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
+            "0,,Canidae,INTERNAL,,,Canidae,9701,",
+            "1,0,Canis_lupus,TIP,,,,,TAXON_MATCH_NONE",
+            "2,0,Vulpes_vulpes,TIP,,,,,TAXON_MATCH_NONE"),
         Files.readAllLines(base.resolve(NEWICK_FILE + "/tree1.csv")));
     PhylogenyFileMetadata newick = metadata(base.resolve(NEWICK_FILE));
     assertEquals(Status.VALID, newick.getStatus());
@@ -177,7 +179,8 @@ class PhylogeneticTreePipelineTest {
     expected.put(PHYLOGENY_REPAIRED_FILES_COUNT, 1L);
     expected.put(PHYLOGENY_INVALID_FILES_COUNT, 0L);
     expected.put(PHYLOGENY_TREES_COUNT, 2L);
-    expected.put(PHYLOGENY_NODES_COUNT, 6L);
+    // all nodes, labelled or not
+    expected.put(PHYLOGENY_NODES_COUNT, 8L);
     expected.put(PHYLOGENY_NODES_MATCHED_BY_OCCURRENCE_COUNT, 2L);
     expected.put(PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT, 1L);
     expected.put(PHYLOGENY_NODES_UNMATCHED_COUNT, 3L);
@@ -220,10 +223,10 @@ class PhylogeneticTreePipelineTest {
     Path csv = dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/" + NEWICK_FILE + "/tree1.csv");
     assertEquals(
         List.of(
-            "label,nodeType,gbifId,scientificName,taxonKey,matchIssues",
-            "Canidae,INTERNAL,,Canidae,9701,",
-            "Canis_lupus,TIP,,,,TAXON_MATCH_NONE",
-            "Vulpes_vulpes,TIP,,,,TAXON_MATCH_NONE"),
+            "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
+            "0,,Canidae,INTERNAL,,,Canidae,9701,",
+            "1,0,Canis_lupus,TIP,,,,,TAXON_MATCH_NONE",
+            "2,0,Vulpes_vulpes,TIP,,,,,TAXON_MATCH_NONE"),
         Files.readAllLines(csv));
   }
 
@@ -254,7 +257,9 @@ class PhylogeneticTreePipelineTest {
     PhylogenyFileMetadata second = metadata(base.resolve("my_tree.nwk_2"));
     assertEquals("my_tree.nwk", second.getFileName());
     assertEquals("my_tree.nwk_2", second.getDirectory());
-    assertTrue(Files.readAllLines(base.resolve("my_tree.nwk_2/tree1.csv")).get(1).startsWith("C,"));
+    // the first tip, after the unlabelled root
+    assertTrue(
+        Files.readAllLines(base.resolve("my_tree.nwk_2/tree1.csv")).get(2).startsWith("1,0,C,"));
   }
 
   @Test
@@ -275,14 +280,18 @@ class PhylogeneticTreePipelineTest {
             registry(Map.of("cats.nex", nexus)),
             PhylogeneticTreePipelineTest::matchLabel);
 
-    // the tree without labelled nodes is still listed, with a CSV with only the header
+    // the tree without labelled nodes is still listed, with its nodes and no taxonomy
     Path base = dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/cats.nex");
     assertEquals(
-        List.of("label,nodeType,gbifId,scientificName,taxonKey,matchIssues"),
+        List.of(
+            "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
+            "0,,,INTERNAL,0.95,,,,",
+            "1,0,,TIP,,,,,",
+            "2,0,,TIP,,,,,"),
         Files.readAllLines(base.resolve("tree_b.csv")));
     PhylogenyFileMetadata metadata = metadata(base);
     assertEquals(
-        TreeSummary.builder().treeName("tree_b").csv("tree_b.csv").build(),
+        TreeSummary.builder().treeName("tree_b").csv("tree_b.csv").tips(2).internalNodes(1).build(),
         metadata.getTrees().get(1));
     assertTrue(metadata.getWarnings().get(0).startsWith("Tree 'tree_b' has no labelled nodes"));
     assertEquals(2L, metrics.get(PHYLOGENY_TREES_COUNT));

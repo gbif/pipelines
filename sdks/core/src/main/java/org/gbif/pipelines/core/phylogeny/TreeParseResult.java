@@ -29,8 +29,8 @@ public class TreeParseResult implements Serializable {
   @Builder.Default private List<String> treeNames = new ArrayList<>();
 
   /**
-   * Labelled nodes, tips and internal nodes, of all trees in the file, in tree order. Empty when
-   * {@link Status#INVALID}.
+   * All nodes, tips and internal nodes, of all trees in the file, in tree order (preorder). Empty
+   * when {@link Status#INVALID}.
    */
   @Builder.Default private List<TreeNode> nodes = new ArrayList<>();
 
@@ -60,8 +60,8 @@ public class TreeParseResult implements Serializable {
   }
 
   /**
-   * A labelled node of a phylogenetic tree. Unlabelled nodes and support values on internal nodes
-   * (e.g. 0.95) are not kept, see {@link PhylogeneticTreeReader}.
+   * A node of a phylogenetic tree. The label of an internal node can be a support value (e.g. 0.95)
+   * instead of a name, it's then in {@link #support}, see {@link PhylogeneticTreeReader}.
    */
   @Data
   @Builder
@@ -77,8 +77,20 @@ public class TreeParseResult implements Serializable {
     /** Name of the tree within the file, see {@link PhylogeneticTreeReader} for unnamed trees */
     private String treeName;
 
-    /** Label of the node, matched against the extension's phylogeneticTreeTipLabel */
+    /** Position of the node in the tree in preorder, the root is 0 */
+    private int id;
+
+    /** Id of the parent node, null for the root */
+    private Integer parentId;
+
+    /**
+     * Label of the node, matched against the extension's phylogeneticTreeTipLabel. Null if it has
+     * none or it's a support value.
+     */
     private String label;
+
+    /** Support value of an internal node written as its label, e.g. 0.95 or 95/88 */
+    private String support;
 
     private NodeType type;
   }

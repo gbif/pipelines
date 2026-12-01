@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.Status;
@@ -53,27 +54,38 @@ public class PhylogeneticTreeReaderTest {
   }
 
   @Test
-  public void internalNodesTest() {
-    // Felidae and root are names, 0.95 and 88/0.9 are support values
+  public void allNodesTest() {
+    // Felidae and root are names, 0.95 and 88/0.9 are support values, one tip has no label
     TreeParseResult result =
         PhylogeneticTreeReader.read(
             "tree.nwk",
             "NEWICK",
-            "(((Puma_concolor:0.1,Felis_catus:0.2)Felidae:0.3,Lynx_lynx:0.1)0.95:0.2,"
+            "(((Puma_concolor:0.1,Felis_catus:0.2)Felidae:0.3,:0.1)0.95:0.2,"
                 + "(Canis_lupus:0.4,Vulpes_vulpes:0.5)88/0.9:0.6)root;");
 
     Assert.assertEquals(Status.VALID, result.getStatus());
+    // id, parentId, label, type, support, in preorder
     Assert.assertEquals(
         Arrays.asList(
-            "root INTERNAL",
-            "Felidae INTERNAL",
-            "Puma_concolor TIP",
-            "Felis_catus TIP",
-            "Lynx_lynx TIP",
-            "Canis_lupus TIP",
-            "Vulpes_vulpes TIP"),
+            "0,null,root,INTERNAL,null",
+            "1,0,null,INTERNAL,0.95",
+            "2,1,Felidae,INTERNAL,null",
+            "3,2,Puma_concolor,TIP,null",
+            "4,2,Felis_catus,TIP,null",
+            "5,1,null,TIP,null",
+            "6,0,null,INTERNAL,88/0.9",
+            "7,6,Canis_lupus,TIP,null",
+            "8,6,Vulpes_vulpes,TIP,null"),
         result.getNodes().stream()
-            .map(n -> n.getLabel() + " " + n.getType())
+            .map(
+                n ->
+                    String.join(
+                        ",",
+                        String.valueOf(n.getId()),
+                        String.valueOf(n.getParentId()),
+                        n.getLabel(),
+                        n.getType().name(),
+                        n.getSupport()))
             .collect(Collectors.toList()));
   }
 
@@ -91,6 +103,9 @@ public class PhylogeneticTreeReaderTest {
     Assert.assertEquals(Status.VALID, result.getStatus());
     Assert.assertEquals(Arrays.asList("tree_a", "tree_b"), result.getTreeNames());
     Assert.assertTrue(labels(result.getNodes(), "tree_b").isEmpty());
+    // its nodes are still there
+    Assert.assertEquals(3, nodes(result.getNodes(), "tree_b").size());
+    Assert.assertEquals("0.95", nodes(result.getNodes(), "tree_b").get(0).getSupport());
     Assert.assertEquals(
         Collections.singletonList(
             "Tree 'tree_b' has no labelled nodes, only unlabelled nodes or support values"),
@@ -105,9 +120,16 @@ public class PhylogeneticTreeReaderTest {
     Assert.assertTrue(PhylogeneticTreeReader.isSupportValue("1e-3"));
     Assert.assertTrue(PhylogeneticTreeReader.isSupportValue("1/74"));
     Assert.assertTrue(PhylogeneticTreeReader.isSupportValue("0.95|88"));
+    // missing values
+    Assert.assertTrue(PhylogeneticTreeReader.isSupportValue("NA"));
+    Assert.assertTrue(PhylogeneticTreeReader.isSupportValue("NA/NA"));
+    Assert.assertTrue(PhylogeneticTreeReader.isSupportValue("0.99/-"));
+    Assert.assertTrue(PhylogeneticTreeReader.isSupportValue("?"));
     Assert.assertFalse(PhylogeneticTreeReader.isSupportValue("Felidae"));
     Assert.assertFalse(PhylogeneticTreeReader.isSupportValue("clade_1"));
     Assert.assertFalse(PhylogeneticTreeReader.isSupportValue("1a"));
+    Assert.assertFalse(PhylogeneticTreeReader.isSupportValue("NAN"));
+    Assert.assertFalse(PhylogeneticTreeReader.isSupportValue("Nauclea"));
   }
 
   @Test
@@ -167,7 +189,7 @@ public class PhylogeneticTreeReaderTest {
   }
 
   @Test
-  public void repeatedTipLabelsAreKeptOnceAndReportedTest() {
+  public void repeatedTipLabelsAreReportedTest() {
     String content =
         "#NEXUS\n"
             + "BEGIN TREES;\n"
@@ -179,11 +201,13 @@ public class PhylogeneticTreeReaderTest {
     TreeParseResult result = PhylogeneticTreeReader.read("cats.nex", "NEXUS", content);
 
     Assert.assertEquals(Status.VALID, result.getStatus());
+    // every node is kept
     Assert.assertEquals(
-        Arrays.asList("Puma_concolor", "Canis_lupus"),
-        result.getNodes().stream()
-            .filter(t -> "tree_a".equals(t.getTreeName()))
+        Arrays.asList(
+            "Puma_concolor", "Puma_concolor", "Canis_lupus", "Canis_lupus", "Canis_lupus"),
+        nodes(result.getNodes(), "tree_a").stream()
             .map(TreeNode::getLabel)
+            .filter(Objects::nonNull)
             .collect(Collectors.toList()));
     // the same label in different trees is fine
     Assert.assertEquals(
@@ -313,10 +337,15 @@ public class PhylogeneticTreeReaderTest {
     Assert.assertEquals("a_3_3", PhylogeneticTreeReader.uniqueTreeName("a", 3, used));
   }
 
+  private static List<TreeNode> nodes(List<TreeNode> nodes, String treeName) {
+    return nodes.stream().filter(t -> treeName.equals(t.getTreeName())).toList();
+  }
+
+  /** The labels of a tree's nodes, without the unlabelled ones */
   private static Set<String> labels(List<TreeNode> nodes, String treeName) {
-    return nodes.stream()
-        .filter(t -> treeName.equals(t.getTreeName()))
+    return nodes(nodes, treeName).stream()
         .map(TreeNode::getLabel)
+        .filter(Objects::nonNull)
         .collect(Collectors.toSet());
   }
 

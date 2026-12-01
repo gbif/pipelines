@@ -263,14 +263,9 @@ public final class PhylogeneticTreePipeline {
 
   private static Dataset<Occurrence> readOccurrences(
       SparkSession spark, PipelinesConfig config, String datasetKey, int attempt) {
-    return readOccurrences(
-        spark,
+    String path =
         String.format(
-            "%s/%s/%d/%s", config.getOutputPath(), datasetKey, attempt, SIMPLE_OCCURRENCE));
-  }
-
-  /** The interpreted occurrences in a {@code simple_occurrence} Parquet folder. */
-  static Dataset<Occurrence> readOccurrences(SparkSession spark, String path) {
+            "%s/%s/%d/%s", config.getOutputPath(), datasetKey, attempt, SIMPLE_OCCURRENCE);
     Encoder<Occurrence> encoder = Encoders.bean(Occurrence.class);
     return spark.read().schema(encoder.schema()).parquet(path).as(encoder);
   }
