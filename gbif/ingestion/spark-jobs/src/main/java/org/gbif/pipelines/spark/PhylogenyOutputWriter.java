@@ -25,6 +25,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeRow;
@@ -73,6 +74,12 @@ class PhylogenyOutputWriter {
 
   /** Conflicts listed in the metadata of a file, the count in the tree summaries is always exact */
   static final int MAX_CONFLICTS_LISTED = 100;
+
+  /** Characters that make a CSV value need quotes, see {@link #csvValue} */
+  private static final Pattern NEEDS_QUOTES = Pattern.compile("[,\"\r\n]");
+
+  /** Characters not allowed in a folder or CSV name, see {@link #safeName} */
+  private static final Pattern UNSAFE_CHARACTERS = Pattern.compile("[^A-Za-z0-9._-]");
 
   private final Path attemptDir;
   private final String datasetKey;
@@ -218,9 +225,7 @@ class PhylogenyOutputWriter {
     if (value == null) {
       return "";
     }
-    boolean quote =
-        value.contains(",") || value.contains("\"") || value.contains("\n") || value.contains("\r");
-    return quote ? "\"" + value.replace("\"", "\"\"") + "\"" : value;
+    return NEEDS_QUOTES.matcher(value).find() ? "\"" + value.replace("\"", "\"\"") + "\"" : value;
   }
 
   /**
@@ -228,7 +233,7 @@ class PhylogenyOutputWriter {
    * names {@code .} and {@code ..} are prefixed with {@code _}.
    */
   static String safeName(String name) {
-    String safe = name.replaceAll("[^A-Za-z0-9._-]", "_");
+    String safe = UNSAFE_CHARACTERS.matcher(name).replaceAll("_");
     return safe.isEmpty() || safe.equals(".") || safe.equals("..") ? "_" + safe : safe;
   }
 
