@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.gbif.pipelines.core.phylogeny.TreeParseResult.NodeType;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 import org.junit.Assert;
 import org.junit.Test;
@@ -162,6 +163,26 @@ public class PhylogeneticTreeReaderTest {
     Set<String> expected = set("Puma_concolor", "Felis_catus", "Canis_lupus");
     Assert.assertEquals(expected, labels(result.getNodes(), "tree_a"));
     Assert.assertEquals(expected, labels(result.getNodes(), "tree_b"));
+  }
+
+  @Test
+  public void nexusInternalLabelsTest() {
+    String content =
+        "#NEXUS\n"
+            + "BEGIN TREES;\n"
+            + "  TRANSLATE\n"
+            + "    1 Puma_concolor,\n"
+            + "    2 Felis_catus,\n"
+            + "    3 Canis_lupus;\n"
+            + "  TREE tree_a = ((1:0.1,2:0.2)Felidae:0.3,3:0.4)Carnivora;\n"
+            + "END;\n";
+
+    TreeParseResult result = PhylogeneticTreeReader.read("cats.nex", "NEXUS", content);
+
+    Assert.assertTrue(result.isValid());
+    Assert.assertEquals("Carnivora", result.getNodes().get(0).getLabel());
+    Assert.assertEquals("Felidae", result.getNodes().get(1).getLabel());
+    Assert.assertEquals(NodeType.INTERNAL, result.getNodes().get(1).getType());
   }
 
   @Test
