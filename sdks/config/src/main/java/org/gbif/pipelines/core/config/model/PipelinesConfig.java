@@ -131,8 +131,11 @@ public class PipelinesConfig implements Serializable {
 
   private TableBuildConfig tableBuildConfig = new TableBuildConfig();
 
-  /** Optional S3 bucket that interpreted outputs are copied to on successful completion */
-  private S3Config s3Config = new S3Config();
+  /**
+   * Optional S3 bucket that interpreted outputs are copied to on successful completion. When not
+   * set (the default), no copy is attempted.
+   */
+  private S3Config s3Config;
 
   /**
    * GitHub API token, used by the metrics report to read ingestion-management issues without the

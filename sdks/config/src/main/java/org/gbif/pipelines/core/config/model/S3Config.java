@@ -1,5 +1,6 @@
 package org.gbif.pipelines.core.config.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.io.Serializable;
 import lombok.Data;
@@ -8,7 +9,7 @@ import lombok.ToString;
 
 /**
  * Configuration for copying pipeline outputs to an S3 (or S3-compatible) bucket. Copying is only
- * performed when {@link #enabled} is true and a {@link #bucket} is set.
+ * performed when this configuration is present and a {@link #bucket} is set.
  */
 @Data
 @NoArgsConstructor
@@ -16,9 +17,6 @@ import lombok.ToString;
 public class S3Config implements Serializable {
 
   private static final long serialVersionUID = 4392180237465102931L;
-
-  /** Switch to turn the copy of outputs to S3 on or off */
-  private boolean enabled = false;
 
   /** Name of the target bucket */
   private String bucket;
@@ -46,7 +44,8 @@ public class S3Config implements Serializable {
    */
   private boolean failOnError = false;
 
+  @JsonIgnore
   public boolean isConfigured() {
-    return enabled && bucket != null && !bucket.isEmpty();
+    return bucket != null && !bucket.isBlank();
   }
 }
