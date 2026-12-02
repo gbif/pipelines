@@ -32,6 +32,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
@@ -155,14 +156,21 @@ public final class PhylogeneticTreePipeline {
       throws IOException {
 
     // 1. Tree side: the labeled nodes of every file published with the dataset
+    Optional<List<PhylogenyFile>> published = registry.getPhylogenyFiles(datasetKey);
+    if (published.isEmpty()) {
+      // e.g. the registry can't read the archive, the trees of earlier attempts may still be valid
+      log.warn("The registry has no archive of {}, its phylogenetic trees are kept", datasetKey);
+      return metrics(List.of(), List.of());
+    }
     List<TreeParseResult> files =
-        registry.getPhylogenyFiles(datasetKey).stream()
+        published.get().stream()
             // by name, so the folder names are the same on every run, see PhylogenyOutputWriter
             .sorted(Comparator.comparing(PhylogenyFile::getFileName))
             .map(file -> download(registry, datasetKey, file))
             .toList();
     if (files.isEmpty()) {
       log.info("No phylogenetic trees published with {}", datasetKey);
+      PhylogenyOutputWriter.deleteDataset(outputPath, datasetKey);
       return metrics(files, List.of());
     }
 
@@ -177,6 +185,7 @@ public final class PhylogeneticTreePipeline {
     for (TreeParseResult file : files) {
       writer.write(file, selectFileTrees(file, trees));
     }
+    writer.complete();
     PhylogenyOutputWriter.deleteOlderAttempts(outputPath, datasetKey, attempt);
     return metrics(files, trees);
   }

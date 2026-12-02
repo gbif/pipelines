@@ -25,6 +25,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -44,6 +45,7 @@ import org.gbif.pipelines.spark.util.MapperUtil;
  *
  * <pre>
  * {phylogenyConfig.outputPath}/{datasetKey}/{attempt}/
+ *   _SUCCESS            the attempt is complete and can be served
  *   global_tree.nex/
  *     0.csv             one CSV per tree in the file, named by its position, as the registry's index
  *     1.csv
@@ -53,6 +55,10 @@ import org.gbif.pipelines.spark.util.MapperUtil;
  * <p>Folder names are file names made safe as path segments, and unique: {@code my tree.nex} and
  * {@code my_tree.nex} would both be {@code my_tree.nex}, so the second one written becomes {@code
  * my_tree.nex_2}. The metadata has the actual name ({@code directory}).
+ *
+ * <p>The files are written to {@code {attempt}_tmp} and moved to {@code {attempt}} when they are
+ * all written, see {@link #complete}, so a rerun of an attempt doesn't remove the trees being
+ * served until the new ones are ready.
  *
  * <p>CSV example, one row per node in tree order (preorder), so the tree can be drawn from it with
  * {@code nodeId} and {@code parentId}. A support value written as the label of an internal node is
@@ -73,6 +79,10 @@ import org.gbif.pipelines.spark.util.MapperUtil;
 class PhylogenyOutputWriter {
 
   static final String METADATA_FILENAME = "metadata.json";
+
+  /** Marks an attempt whose files are all written */
+  static final String SUCCESS_FILENAME = "_SUCCESS";
+
   static final String CSV_HEADER =
       "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues";
 
@@ -85,31 +95,33 @@ class PhylogenyOutputWriter {
   /** Characters not allowed in a folder or CSV name, see {@link #safeName} */
   private static final Pattern UNSAFE_CHARACTERS = Pattern.compile("[^A-Za-z0-9._-]");
 
-  /** Name of an attempt folder */
-  private static final Pattern ATTEMPT = Pattern.compile("\\d{1,9}");
+  /** Suffix of the folder an attempt is written to before it's complete */
+  static final String TMP_SUFFIX = "_tmp";
+
+  /** Name of an attempt folder, or of its temporary folder */
+  private static final Pattern ATTEMPT = Pattern.compile("(\\d{1,9})(?:" + TMP_SUFFIX + ")?");
 
   private final Path attemptDir;
+  private final Path tmpDir;
   private final String datasetKey;
   private final int attempt;
 
   /** Folder names used by the files written so far */
   private final Set<String> directories = new HashSet<>();
 
-  /**
-   * Replaces the output of the attempt, so a rerun doesn't leave behind the CSVs of trees that are
-   * gone.
-   */
+  /** Starts the attempt in an empty temporary folder, removing what a failed run left. */
   PhylogenyOutputWriter(String outputPath, String datasetKey, int attempt) throws IOException {
     this.attemptDir = Paths.get(outputPath, datasetKey, String.valueOf(attempt));
+    this.tmpDir = Paths.get(outputPath, datasetKey, attempt + TMP_SUFFIX);
     this.datasetKey = datasetKey;
     this.attempt = attempt;
-    delete(attemptDir);
+    delete(tmpDir);
   }
 
   /** Writes a CSV per tree of a published file, then the file's metadata. */
   void write(TreeParseResult file, List<PhylogeneticTree> trees) throws IOException {
     String directory = uniqueName(file.getFileName(), directories);
-    Path dir = Files.createDirectories(attemptDir.resolve(directory));
+    Path dir = Files.createDirectories(tmpDir.resolve(directory));
     PhylogenyFileMetadata metadata =
         PhylogenyFileMetadata.builder()
             .datasetKey(datasetKey)
@@ -132,6 +144,17 @@ class PhylogenyOutputWriter {
     metadata.getWarnings().addAll(listed(conflicts));
 
     writeMetadata(dir, metadata);
+  }
+
+  /**
+   * Marks the attempt as complete and replaces its previous output, so a rerun doesn't leave behind
+   * the CSVs of trees that are gone.
+   */
+  void complete() throws IOException {
+    Files.createDirectories(tmpDir);
+    Files.createFile(tmpDir.resolve(SUCCESS_FILENAME));
+    delete(attemptDir);
+    Files.move(tmpDir, attemptDir);
   }
 
   private static List<String> fileWarnings(TreeParseResult file) {
@@ -212,39 +235,52 @@ class PhylogenyOutputWriter {
         .writeValue(dir.resolve(METADATA_FILENAME).toFile(), metadata);
   }
 
-  /** Deletes a directory and its content, if it exists. */
   /**
-   * Deletes the output of the dataset's attempts except this one and the latest before it, so the
-   * previous trees stay while this attempt isn't the one being served yet. Folders that aren't an
-   * attempt number are left alone.
+   * Deletes all the trees of a dataset that doesn't publish any anymore, every attempt, so the old
+   * CSVs can't be served.
+   */
+  static void deleteDataset(String outputPath, String datasetKey) throws IOException {
+    Path datasetDir = Paths.get(outputPath, datasetKey);
+    if (Files.exists(datasetDir)) {
+      delete(datasetDir);
+      log.info("Deleted the phylogenetic trees of {}, it has none published", datasetKey);
+    }
+  }
+
+  /**
+   * Deletes the output of the dataset's attempts older than this one, and what their failed runs
+   * left, only if this one is complete ({@value #SUCCESS_FILENAME}), so the previous trees are
+   * still served if it failed. Newer attempts, when rerunning an old one, and folders that aren't
+   * an attempt are left alone.
    */
   static void deleteOlderAttempts(String outputPath, String datasetKey, int attempt)
       throws IOException {
     Path datasetDir = Paths.get(outputPath, datasetKey);
-    // skips the previous one, the first
-    for (int older : otherAttempts(datasetDir, attempt).stream().skip(1).toList()) {
-      Path dir = datasetDir.resolve(String.valueOf(older));
+    if (!Files.exists(datasetDir.resolve(String.valueOf(attempt)).resolve(SUCCESS_FILENAME))) {
+      log.warn("Attempt {} of {} isn't complete, older attempts are kept", attempt, datasetKey);
+      return;
+    }
+    for (Path dir : olderAttempts(datasetDir, attempt)) {
       delete(dir);
       log.info("Deleted the phylogenetic trees of an older attempt, {}", dir);
     }
   }
 
-  /** Attempts of the dataset other than this one, latest first */
-  private static List<Integer> otherAttempts(Path datasetDir, int attempt) throws IOException {
-    if (!Files.isDirectory(datasetDir)) {
-      return List.of();
-    }
+  /** Folders of the dataset's attempts older than this one */
+  private static List<Path> olderAttempts(Path datasetDir, int attempt) throws IOException {
     try (Stream<Path> dirs = Files.list(datasetDir)) {
       return dirs.filter(Files::isDirectory)
-          .map(dir -> dir.getFileName().toString())
-          .filter(name -> ATTEMPT.matcher(name).matches())
-          .map(Integer::valueOf)
-          .filter(other -> other != attempt)
-          .sorted(Comparator.reverseOrder())
+          .filter(dir -> isOlderAttempt(dir.getFileName().toString(), attempt))
           .toList();
     }
   }
 
+  private static boolean isOlderAttempt(String name, int attempt) {
+    Matcher matcher = ATTEMPT.matcher(name);
+    return matcher.matches() && Integer.parseInt(matcher.group(1)) < attempt;
+  }
+
+  /** Deletes a directory and its content, if it exists. */
   private static void delete(Path dir) throws IOException {
     if (!Files.exists(dir)) {
       return;

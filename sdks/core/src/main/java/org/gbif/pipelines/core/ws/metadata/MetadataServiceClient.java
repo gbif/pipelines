@@ -3,6 +3,7 @@ package org.gbif.pipelines.core.ws.metadata;
 import com.google.common.annotations.VisibleForTesting;
 import io.github.resilience4j.retry.Retry;
 import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -111,12 +112,21 @@ public class MetadataServiceClient {
   /**
    * requests https://api.gbif.org/v1/experimental/dataset/{datasetKey}/phylogeny
    *
-   * @return phylogenetic tree files published with the dataset, empty if there are none
+   * @return phylogenetic tree files published with the dataset, an empty list if there are none, or
+   *     empty if the registry has no archive of the dataset (404), so it's unknown
    */
-  public List<PhylogenyFile> getPhylogenyFiles(String datasetKey) {
+  public Optional<List<PhylogenyFile>> getPhylogenyFiles(String datasetKey) {
     Objects.requireNonNull(datasetKey);
     Call<List<PhylogenyFile>> call = rest.getService().getPhylogenyFiles(datasetKey);
-    return Optional.ofNullable(performCall(call)).orElse(Collections.emptyList());
+    try {
+      List<PhylogenyFile> files = performCall(call);
+      return Optional.of(files == null ? Collections.emptyList() : files);
+    } catch (HttpException e) {
+      if (e.code() == HttpURLConnection.HTTP_NOT_FOUND) {
+        return Optional.empty();
+      }
+      throw e;
+    }
   }
 
   /**

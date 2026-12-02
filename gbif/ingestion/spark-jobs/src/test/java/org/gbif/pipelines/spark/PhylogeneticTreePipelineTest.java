@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -26,6 +27,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -39,6 +41,7 @@ import org.gbif.pipelines.core.converters.OccurrenceJsonConverter;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.TreeSummary;
 import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
+import org.gbif.pipelines.core.phylogeny.TreeParseResult;
 import org.gbif.pipelines.core.ws.metadata.MetadataServiceClient;
 import org.gbif.pipelines.core.ws.metadata.response.PhylogenyFile;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
@@ -112,9 +115,10 @@ class PhylogeneticTreePipelineTest {
             PhylogeneticTreePipelineTest::matchLabel);
 
     Path base = dir.resolve(DATASET_KEY + "/" + ATTEMPT);
-    // exactly one CSV per tree and a metadata.json per published file
+    // exactly one CSV per tree and a metadata.json per published file, and the attempt complete
     assertEquals(
         List.of(
+            "_SUCCESS",
             NEXUS_FILE + "/0.csv",
             NEXUS_FILE + "/metadata.json",
             NEWICK_FILE + "/0.csv",
@@ -198,7 +202,7 @@ class PhylogeneticTreePipelineTest {
 
     Path base = dir.resolve(DATASET_KEY + "/" + ATTEMPT);
     // no CSV, only the metadata
-    assertEquals(List.of("broken.nwk/metadata.json"), files(base));
+    assertEquals(List.of("_SUCCESS", "broken.nwk/metadata.json"), files(base));
     PhylogenyFileMetadata broken = metadata(base.resolve("broken.nwk"));
     assertFalse(broken.isValid());
     assertTrue(broken.getWarnings().get(0).startsWith("File skipped: "));
@@ -242,6 +246,7 @@ class PhylogeneticTreePipelineTest {
     Path base = dir.resolve(DATASET_KEY + "/" + ATTEMPT);
     assertEquals(
         List.of(
+            "_SUCCESS",
             "my_tree.nwk/0.csv",
             "my_tree.nwk/metadata.json",
             "my_tree.nwk_2/0.csv",
@@ -300,6 +305,9 @@ class PhylogeneticTreePipelineTest {
 
   @Test
   void noTreesTest(@TempDir Path dir) throws Exception {
+    // trees of earlier attempts, and a newer one, from when the dataset published them
+    attempts(dir, "1", "2_tmp", String.valueOf(ATTEMPT), String.valueOf(ATTEMPT + 1));
+
     Map<String, Long> metrics =
         PhylogeneticTreePipeline.run(
             spark,
@@ -312,6 +320,30 @@ class PhylogeneticTreePipelineTest {
 
     assertFalse(Files.exists(dir.resolve(DATASET_KEY)));
     assertEquals(0L, metrics.get(PHYLOGENY_FILES_COUNT));
+    assertTrue(metrics.values().stream().allMatch(count -> count == 0));
+  }
+
+  @Test
+  void noArchiveKeepsTreesTest(@TempDir Path dir) throws Exception {
+    Path datasetDir = attempts(dir, "1");
+
+    Map<String, Long> metrics =
+        PhylogeneticTreePipeline.run(
+            spark,
+            dir.toString(),
+            DATASET_KEY,
+            ATTEMPT,
+            PhylogeneticTreePipelineTest::notRead,
+            // the registry answers 404
+            new MetadataServiceClient() {
+              @Override
+              public Optional<List<PhylogenyFile>> getPhylogenyFiles(String datasetKey) {
+                return Optional.empty();
+              }
+            },
+            PhylogeneticTreePipelineTest::matchLabel);
+
+    assertEquals(List.of("1"), names(datasetDir));
     assertTrue(metrics.values().stream().allMatch(count -> count == 0));
   }
 
@@ -334,26 +366,62 @@ class PhylogeneticTreePipelineTest {
 
   @Test
   void deleteOlderAttemptsTest(@TempDir Path dir) throws Exception {
-    Path datasetDir = dir.resolve(DATASET_KEY);
-    for (String name : List.of("1", "2", "3", "5", "notes")) {
-      Files.createDirectories(datasetDir.resolve(name).resolve("tree.nex"));
-    }
+    // 2_tmp was left by a failed run, 5_tmp is running
+    Path datasetDir = attempts(dir, "1", "2", "2_tmp", "3", "5", "5_tmp", "notes");
+    Files.createFile(datasetDir.resolve("3").resolve(PhylogenyOutputWriter.SUCCESS_FILENAME));
 
-    // a rerun of 3 keeps it and the latest other attempt, 5
+    // a rerun of 3 keeps the newer 5
     PhylogenyOutputWriter.deleteOlderAttempts(dir.toString(), DATASET_KEY, 3);
 
-    try (Stream<Path> left = Files.list(datasetDir)) {
-      List<String> names = left.map(p -> p.getFileName().toString()).sorted().toList();
-      assertEquals(List.of("3", "5", "notes"), names);
-    }
+    assertEquals(List.of("3", "5", "5_tmp", "notes"), names(datasetDir));
   }
 
   @Test
-  void deleteOlderAttemptsWithoutOutputTest(@TempDir Path dir) throws Exception {
-    // nothing written yet for the dataset
-    PhylogenyOutputWriter.deleteOlderAttempts(dir.toString(), DATASET_KEY, 1);
+  void incompleteAttemptKeepsOlderTest(@TempDir Path dir) throws Exception {
+    // 2 failed before _SUCCESS
+    Path datasetDir = attempts(dir, "1", "2");
 
-    assertFalse(Files.exists(dir.resolve(DATASET_KEY)));
+    PhylogenyOutputWriter.deleteOlderAttempts(dir.toString(), DATASET_KEY, 2);
+
+    assertEquals(List.of("1", "2"), names(datasetDir));
+  }
+
+  @Test
+  void rerunKeepsAttemptUntilCompleteTest(@TempDir Path dir) throws Exception {
+    Path attemptDir = dir.resolve(DATASET_KEY + "/" + ATTEMPT);
+    TreeParseResult file = TreeParseResult.builder().fileName("tree.nex").valid(true).build();
+    PhylogenyOutputWriter first = new PhylogenyOutputWriter(dir.toString(), DATASET_KEY, ATTEMPT);
+    first.write(file, List.of());
+    first.complete();
+
+    // a rerun that fails before completing
+    PhylogenyOutputWriter rerun = new PhylogenyOutputWriter(dir.toString(), DATASET_KEY, ATTEMPT);
+    rerun.write(TreeParseResult.builder().fileName("new.nex").valid(true).build(), List.of());
+
+    // the complete attempt is still there
+    assertEquals(List.of("_SUCCESS", "tree.nex/metadata.json"), files(attemptDir));
+
+    // and is replaced by the next run that completes
+    PhylogenyOutputWriter next = new PhylogenyOutputWriter(dir.toString(), DATASET_KEY, ATTEMPT);
+    next.write(TreeParseResult.builder().fileName("new.nex").valid(true).build(), List.of());
+    next.complete();
+    assertEquals(List.of("_SUCCESS", "new.nex/metadata.json"), files(attemptDir));
+    assertFalse(Files.exists(dir.resolve(DATASET_KEY + "/" + ATTEMPT + "_tmp")));
+  }
+
+  /** Attempt folders of the dataset, each with a tree file folder */
+  private static Path attempts(Path dir, String... names) throws IOException {
+    Path datasetDir = dir.resolve(DATASET_KEY);
+    for (String name : names) {
+      Files.createDirectories(datasetDir.resolve(name).resolve("tree.nex"));
+    }
+    return datasetDir;
+  }
+
+  private static List<String> names(Path dir) throws IOException {
+    try (Stream<Path> paths = Files.list(dir)) {
+      return paths.map(p -> p.getFileName().toString()).sorted().toList();
+    }
   }
 
   @Test
@@ -378,16 +446,17 @@ class PhylogeneticTreePipelineTest {
   private static MetadataServiceClient registry(Map<String, String> files) {
     return new MetadataServiceClient() {
       @Override
-      public List<PhylogenyFile> getPhylogenyFiles(String datasetKey) {
-        return files.keySet().stream()
-            .sorted()
-            .map(
-                f ->
-                    PhylogenyFile.builder()
-                        .fileName(f)
-                        .format(f.endsWith(".nex") ? "NEXUS" : "NEWICK")
-                        .build())
-            .collect(Collectors.toList());
+      public Optional<List<PhylogenyFile>> getPhylogenyFiles(String datasetKey) {
+        return Optional.of(
+            files.keySet().stream()
+                .sorted()
+                .map(
+                    f ->
+                        PhylogenyFile.builder()
+                            .fileName(f)
+                            .format(f.endsWith(".nex") ? "NEXUS" : "NEWICK")
+                            .build())
+                .collect(Collectors.toList()));
       }
 
       @Override

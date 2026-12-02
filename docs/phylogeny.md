@@ -11,6 +11,7 @@ web service to serve. It can be rerun alone with the `PHYLOGENY` interpret type.
 
 ```
 {phylogenyConfig.outputPath}/{datasetKey}/{attempt}/
+  _SUCCESS              written once all the files are
   global_tree.nex/      one folder per published tree file
     0.csv               one CSV per tree in the file, named by its position
     1.csv
@@ -24,10 +25,18 @@ made unique with `_2`, `_3`... (`my tree.nex` and `my_tree.nex` become `my_tree.
 `my_tree.nex_2`); the `directory` field of `metadata.json` has it. The attempt folder is replaced on
 every run.
 
-Only two attempts of a dataset are kept: the one that just ran and the latest other one, so the
-previous trees stay available while the new attempt isn't served yet. The rest are deleted after
-the trees are written; a run without trees writes nothing and deletes nothing. Folders that aren't an attempt number are left
-alone.
+An attempt is written to `{attempt}_tmp` and moved to `{attempt}` with a `_SUCCESS` file once all
+its files are written, so a rerun of an attempt doesn't remove the trees being served until the new
+ones are ready. The registry serves the latest complete attempt.
+
+Once an attempt is complete, the older attempts of the dataset and their `_tmp` folders are
+deleted, so only the latest is kept. If a run fails before, nothing is deleted and the previous
+trees are still served. Newer attempts (when an old one is rerun) and folders that aren't an attempt
+are left alone.
+
+A run without trees writes nothing and deletes the dataset's folder, every attempt, so a dataset
+that stops publishing its trees doesn't keep serving the old CSVs. When the registry has no archive
+of the dataset (404), nothing is written or deleted.
 
 Files are parsed as published, without repairs, so a file is valid here when the registry can parse
 it too. Unnamed trees are named `tree{n}` by their 1-based position.
