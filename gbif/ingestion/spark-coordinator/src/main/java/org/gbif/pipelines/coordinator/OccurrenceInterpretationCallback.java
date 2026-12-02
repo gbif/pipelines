@@ -13,6 +13,7 @@ import org.gbif.common.messaging.api.messages.PipelinesVerbatimMessage;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.spark.OccurrenceInterpretationPipeline;
 import org.gbif.pipelines.util.CleanupUtil;
+import org.gbif.pipelines.util.S3CopyUtil;
 import org.gbif.pipelines.util.SparkConfUtil;
 
 @Slf4j
@@ -59,6 +60,13 @@ public class OccurrenceInterpretationCallback
         fileSystem,
         message.getDatasetUuid().toString(),
         Set.of(message.getAttempt().toString()));
+  }
+
+  /** On successful completion, copy the simple occurrence and event outputs to S3 */
+  @Override
+  protected void onSuccess(PipelinesVerbatimMessage message) {
+    S3CopyUtil.copyOutputsToS3(
+        pipelinesConfig, fileSystem, message.getDatasetUuid().toString(), message.getAttempt());
   }
 
   @Override

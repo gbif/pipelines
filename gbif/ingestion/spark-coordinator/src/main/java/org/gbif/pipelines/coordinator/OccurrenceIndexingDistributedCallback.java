@@ -14,6 +14,7 @@ import org.gbif.pipelines.spark.Directories;
 import org.gbif.pipelines.spark.IndexingPipeline;
 import org.gbif.pipelines.spark.util.IndexSettings;
 import org.gbif.pipelines.util.DistributedUtil;
+import org.gbif.pipelines.util.S3CopyUtil;
 
 @Slf4j
 public class OccurrenceIndexingDistributedCallback extends OccurrenceIndexingCallback {
@@ -56,6 +57,13 @@ public class OccurrenceIndexingDistributedCallback extends OccurrenceIndexingCal
         pipelinesConfig.getAirflowConfig().indexingDag,
         StepType.INTERPRETED_TO_INDEX,
         extraArgs);
+  }
+
+  /** On successful completion, copy the simple occurrence and event outputs to S3 */
+  @Override
+  protected void onSuccess(PipelinesInterpretedMessage message) {
+    S3CopyUtil.copyOutputsToS3(
+        pipelinesConfig, fileSystem, message.getDatasetUuid().toString(), message.getAttempt());
   }
 
   @Override
