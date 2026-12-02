@@ -46,16 +46,24 @@ nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssue
 - `nodeType`: `TIP` or `INTERNAL`.
 - `support`: the label of an internal node when it is a support value rather than a name: numbers,
   `NA`, `-` or `?`, alone or separated by `/` or `|` (`95`, `0.99/100`, `NA/NA`).
-- `gbifId`: the occurrence the taxonomy comes from; empty when it comes from the label.
-- `scientificName`, `taxonKey`, `matchIssues` (`|`-separated): from the default checklist. Empty
-  for nodes without a label.
+- `gbifId`: the occurrence the taxonomy comes from; empty when no occurrence references the node.
+- `scientificName`, `taxonKey`, `matchIssues` (`|`-separated): from the default checklist, see
+  below. Empty for nodes without a label.
 
-A node takes the taxonomy of the occurrence whose Phylogenetic Material Citation row has its label
-as `phylogeneticTreeTipLabel`, its file as `phylogeneticTreeFileName` and its tree (or no tree) as
-`phylogeneticTreeName`. Names are compared exactly. If several occurrences reference the node, the
-lowest gbifID is used, and different taxonKeys among them are reported as a conflict. A node no
-occurrence references gets its label matched as a scientific name. Nodes with the same label in a
-tree get the same taxonomy.
+### Taxonomy of a node
+
+Only labelled nodes get a taxonomy, tips and internal nodes alike:
+
+1. **From an occurrence.** The node takes the interpreted taxonomy of the occurrence whose
+   Phylogenetic Material Citation row has its label as `phylogeneticTreeTipLabel`, its file as
+   `phylogeneticTreeFileName` and its tree (or no tree) as `phylogeneticTreeName`. Names are
+   compared exactly. `gbifId` is that occurrence. If several occurrences reference the node, the
+   lowest gbifID is used, and different taxonKeys among them are reported as a conflict.
+2. **From the label.** When no occurrence references the node, `gbifId` is empty and the label is
+   interpreted as a scientific name and matched against the default checklist, e.g. `Felidae`
+   above. If it doesn't match, `matchIssues` says why (`TAXON_MATCH_NONE` for `clade_x`).
+
+Nodes with the same label in a tree get the same taxonomy.
 
 ## metadata.json
 
