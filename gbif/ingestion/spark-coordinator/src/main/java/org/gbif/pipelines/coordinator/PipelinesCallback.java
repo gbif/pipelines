@@ -207,6 +207,12 @@ public abstract class PipelinesCallback<
 
   protected abstract void runPipeline(I message) throws Exception;
 
+  /**
+   * Called after {@code runPipeline} completes successfully, before the step is marked as
+   * completed. No-op by default.
+   */
+  protected void onSuccess(I message) throws Exception {}
+
   protected abstract String getMetaFileName();
 
   protected void configSparkSession(SparkSession.Builder sparkBuilder, PipelinesConfig config) {}
@@ -259,6 +265,9 @@ public abstract class PipelinesCallback<
 
         // Run pipeline for this callback
         runPipeline(message);
+
+        // Post-processing hook for a successfully completed pipeline
+        onSuccess(message);
 
         COMPLETED_DATASETS.inc();
 
