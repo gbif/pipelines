@@ -85,6 +85,9 @@ class PhylogenyOutputWriter {
   /** Characters not allowed in a folder or CSV name, see {@link #safeName} */
   private static final Pattern UNSAFE_CHARACTERS = Pattern.compile("[^A-Za-z0-9._-]");
 
+  /** Name of an attempt folder */
+  private static final Pattern ATTEMPT = Pattern.compile("\\d{1,9}");
+
   private final Path attemptDir;
   private final String datasetKey;
   private final int attempt;
@@ -210,6 +213,38 @@ class PhylogenyOutputWriter {
   }
 
   /** Deletes a directory and its content, if it exists. */
+  /**
+   * Deletes the output of the dataset's attempts except this one and the latest before it, so the
+   * previous trees stay while this attempt isn't the one being served yet. Folders that aren't an
+   * attempt number are left alone.
+   */
+  static void deleteOlderAttempts(String outputPath, String datasetKey, int attempt)
+      throws IOException {
+    Path datasetDir = Paths.get(outputPath, datasetKey);
+    // skips the previous one, the first
+    for (int older : otherAttempts(datasetDir, attempt).stream().skip(1).toList()) {
+      Path dir = datasetDir.resolve(String.valueOf(older));
+      delete(dir);
+      log.info("Deleted the phylogenetic trees of an older attempt, {}", dir);
+    }
+  }
+
+  /** Attempts of the dataset other than this one, latest first */
+  private static List<Integer> otherAttempts(Path datasetDir, int attempt) throws IOException {
+    if (!Files.isDirectory(datasetDir)) {
+      return List.of();
+    }
+    try (Stream<Path> dirs = Files.list(datasetDir)) {
+      return dirs.filter(Files::isDirectory)
+          .map(dir -> dir.getFileName().toString())
+          .filter(name -> ATTEMPT.matcher(name).matches())
+          .map(Integer::valueOf)
+          .filter(other -> other != attempt)
+          .sorted(Comparator.reverseOrder())
+          .toList();
+    }
+  }
+
   private static void delete(Path dir) throws IOException {
     if (!Files.exists(dir)) {
       return;

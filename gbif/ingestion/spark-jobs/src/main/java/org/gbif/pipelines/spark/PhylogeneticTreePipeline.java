@@ -177,6 +177,7 @@ public final class PhylogeneticTreePipeline {
     for (TreeParseResult file : files) {
       writer.write(file, selectFileTrees(file, trees));
     }
+    PhylogenyOutputWriter.deleteOlderAttempts(outputPath, datasetKey, attempt);
     return metrics(files, trees);
   }
 

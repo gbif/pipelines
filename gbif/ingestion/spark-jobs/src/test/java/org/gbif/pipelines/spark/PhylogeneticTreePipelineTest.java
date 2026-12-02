@@ -333,6 +333,30 @@ class PhylogeneticTreePipelineTest {
   }
 
   @Test
+  void deleteOlderAttemptsTest(@TempDir Path dir) throws Exception {
+    Path datasetDir = dir.resolve(DATASET_KEY);
+    for (String name : List.of("1", "2", "3", "5", "notes")) {
+      Files.createDirectories(datasetDir.resolve(name).resolve("tree.nex"));
+    }
+
+    // a rerun of 3 keeps it and the latest other attempt, 5
+    PhylogenyOutputWriter.deleteOlderAttempts(dir.toString(), DATASET_KEY, 3);
+
+    try (Stream<Path> left = Files.list(datasetDir)) {
+      List<String> names = left.map(p -> p.getFileName().toString()).sorted().toList();
+      assertEquals(List.of("3", "5", "notes"), names);
+    }
+  }
+
+  @Test
+  void deleteOlderAttemptsWithoutOutputTest(@TempDir Path dir) throws Exception {
+    // nothing written yet for the dataset
+    PhylogenyOutputWriter.deleteOlderAttempts(dir.toString(), DATASET_KEY, 1);
+
+    assertFalse(Files.exists(dir.resolve(DATASET_KEY)));
+  }
+
+  @Test
   void safeNameTest() {
     assertEquals("global_tree.nex", PhylogenyOutputWriter.safeName("global_tree.nex"));
     assertEquals("my_tree_1_", PhylogenyOutputWriter.safeName("my tree/1:"));
