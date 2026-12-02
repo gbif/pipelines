@@ -47,7 +47,9 @@ public class S3CopyUtil {
     DIRECTORIES.put(Directories.SIMPLE_EVENT, "Event");
   }
 
-  /** @return true if an S3 configuration with a bucket is present */
+  /**
+   * @return true if an S3 configuration with a bucket is present
+   */
   public static boolean isConfigured(PipelinesConfig config) {
     return config.getS3Config() != null && config.getS3Config().isConfigured();
   }
