@@ -47,6 +47,11 @@ public class S3CopyUtil {
     DIRECTORIES.put(Directories.SIMPLE_EVENT, "Event");
   }
 
+  /** @return true if an S3 configuration with a bucket is present */
+  public static boolean isConfigured(PipelinesConfig config) {
+    return config.getS3Config() != null && config.getS3Config().isConfigured();
+  }
+
   /**
    * Copies the simple occurrence and simple event outputs for the given dataset attempt to the
    * configured S3 bucket. Does nothing if S3 is not configured. Source directories that don't exist
@@ -55,12 +60,12 @@ public class S3CopyUtil {
   public static void copyOutputsToS3(
       PipelinesConfig config, FileSystem fileSystem, String datasetId, Integer attempt) {
 
-    S3Config s3Config = config.getS3Config();
-    if (s3Config == null || !s3Config.isConfigured()) {
+    if (!isConfigured(config)) {
       log.debug("S3 copy not configured, skipping for dataset {}", datasetId);
       return;
     }
 
+    S3Config s3Config = config.getS3Config();
     try (S3Client s3 = createClient(s3Config)) {
       for (Map.Entry<String, String> entry : DIRECTORIES.entrySet()) {
         Path source =
