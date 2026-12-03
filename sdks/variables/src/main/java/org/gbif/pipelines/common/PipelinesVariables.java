@@ -23,6 +23,13 @@ public class PipelinesVariables {
     public static final String FRAGMENTER = "fragmenter";
     public static final String VALIDATOR = "validator";
     public static final String COLLECT_METRICS = "collect-metrics";
+
+    /**
+     * Written next to verbatim.avro by the orchestrated DwC-A to verbatim step: the terms the
+     * archive declares for its occurrence file, read by the validator metrics job.
+     */
+    public static final String OCCURRENCE_TERMS_FILENAME = "occurrence-terms.json";
+
     public static final String VERBATIM_TO_EVENT = "verbatim-to-event";
     public static final String EVENT_TO_INDEX = "event-to-index";
 
