@@ -315,9 +315,10 @@ public final class PhylogeneticTreePipeline {
   }
 
   /**
-   * Downloads and parses a file. A download that fails, after the client's retries, fails the run,
-   * so an outage doesn't replace the trees of the previous attempt. The registry serves files it
-   * can't parse too, those are returned as invalid by the reader.
+   * Downloads and parses a file. Connection errors and 5xx responses are retried by the client, a
+   * download that still fails fails the run, so an outage doesn't replace the trees of the previous
+   * attempt. The registry serves files it can't parse too, those are returned as invalid by the
+   * reader.
    */
   private static TreeParseResult download(
       MetadataServiceClient registry, String datasetKey, PhylogenyFile file) {

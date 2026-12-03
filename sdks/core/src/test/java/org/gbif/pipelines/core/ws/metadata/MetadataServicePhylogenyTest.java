@@ -2,15 +2,18 @@ package org.gbif.pipelines.core.ws.metadata;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Optional;
 import okhttp3.ResponseBody;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
+import org.gbif.pipelines.core.config.model.RetryConfig;
 import org.gbif.pipelines.core.ws.metadata.response.PhylogenyFile;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import retrofit2.HttpException;
 import retrofit2.Response;
 import retrofit2.Retrofit;
 import retrofit2.converter.jackson.JacksonConverterFactory;
@@ -88,6 +91,53 @@ public class MetadataServicePhylogenyTest {
     Assert.assertEquals(
         "/v1/experimental/dataset/" + DATASET_KEY + "/phylogeny/my%20tree.nwk",
         server.takeRequest().getPath());
+  }
+
+  @Test
+  public void serverErrorsAreRetriedTest() {
+    server.enqueue(new MockResponse().setResponseCode(503));
+    server.enqueue(new MockResponse().setBody("(A:0.1,B:0.2);"));
+    server.enqueue(new MockResponse().setResponseCode(502));
+    server.enqueue(new MockResponse().setHeader("Content-Type", "application/json").setBody("[]"));
+
+    Assert.assertEquals("(A:0.1,B:0.2);", client().getPhylogenyFileContent(DATASET_KEY, "a.nwk"));
+    Assert.assertEquals(Optional.of(List.of()), client().getPhylogenyFiles(DATASET_KEY));
+    Assert.assertEquals(4, server.getRequestCount());
+  }
+
+  @Test
+  public void persistentServerErrorFailsTest() {
+    for (int i = 0; i < 3; i++) {
+      server.enqueue(new MockResponse().setResponseCode(503));
+    }
+
+    HttpException e =
+        Assert.assertThrows(
+            HttpException.class, () -> client().getPhylogenyFileContent(DATASET_KEY, "a.nwk"));
+
+    Assert.assertEquals(503, e.code());
+    // as many as the configured attempts
+    Assert.assertEquals(3, server.getRequestCount());
+  }
+
+  @Test
+  public void clientErrorsAreNotRetriedTest() {
+    server.enqueue(new MockResponse().setResponseCode(404));
+    server.enqueue(new MockResponse().setResponseCode(404));
+
+    Assert.assertThrows(
+        HttpException.class, () -> client().getPhylogenyFileContent(DATASET_KEY, "nope.nex"));
+    // a listing 404 means the registry has no archive of the dataset
+    Assert.assertEquals(Optional.empty(), client().getPhylogenyFiles(DATASET_KEY));
+    Assert.assertEquals(2, server.getRequestCount());
+  }
+
+  /** A client of the mock server, 3 attempts with no wait */
+  private MetadataServiceClient client() {
+    RetryConfig retryConfig = new RetryConfig();
+    retryConfig.setMaxAttempts(3);
+    retryConfig.setInitialIntervalMillis(1L);
+    return new MetadataServiceClient(service, retryConfig);
   }
 
   @Test

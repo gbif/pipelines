@@ -31,9 +31,10 @@ ones are ready. The registry serves the latest complete attempt.
 
 Once an attempt is complete, the older attempts of the dataset and their `_tmp` folders are
 deleted, so only the latest is kept. If a run fails before, nothing is deleted and the previous
-trees are still served. A file that can't be downloaded, after retries, fails the run (an outage
-must not replace good trees); a file that can't be parsed is written as not valid. Newer attempts (when an old one is rerun) and folders that aren't an attempt
-are left alone.
+trees are still served. Registry calls are retried on connection errors and 5xx responses
+(`gbifApi.retryConfig`, 3 attempts by default); a file that still can't be downloaded fails the run,
+so an outage doesn't replace good trees. A file that can't be parsed is written as not valid. Newer
+attempts (when an old one is rerun) and folders that aren't an attempt are left alone.
 
 A run without trees writes nothing and deletes the dataset's folder, every attempt, so a dataset
 that stops publishing its trees doesn't keep serving the old CSVs. When the registry has no archive

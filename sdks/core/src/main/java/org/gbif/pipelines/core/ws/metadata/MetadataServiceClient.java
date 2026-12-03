@@ -11,6 +11,7 @@ import java.util.Optional;
 import javax.xml.ws.WebServiceException;
 import okhttp3.ResponseBody;
 import org.gbif.pipelines.core.config.model.ContentConfig;
+import org.gbif.pipelines.core.config.model.RetryConfig;
 import org.gbif.pipelines.core.config.model.WsConfig;
 import org.gbif.pipelines.core.factory.RetryFactory;
 import org.gbif.pipelines.core.ws.metadata.contentful.ContentService;
@@ -28,24 +29,46 @@ import retrofit2.Response;
 /** rest client for getting gbif internal api responses */
 public class MetadataServiceClient {
 
-  private final MetadataServiceFactory rest;
+  private final MetadataService service;
   private final ContentService contentService;
   private final Retry retry;
 
+  /**
+   * Retries the phylogeny calls on connection errors and 5xx responses, reading the body included,
+   * see {@link #isTransient}. A failed phylogeny call fails the run, so a short outage shouldn't.
+   */
+  private final Retry phylogenyRetry;
+
   @VisibleForTesting
   protected MetadataServiceClient() {
-    this.rest = null;
+    this.service = null;
     this.contentService = null;
     this.retry = null;
+    this.phylogenyRetry = null;
+  }
+
+  @VisibleForTesting
+  MetadataServiceClient(MetadataService service, RetryConfig retryConfig) {
+    this(service, retryConfig, null);
+  }
+
+  private MetadataServiceClient(
+      MetadataService service, RetryConfig retryConfig, ContentService contentService) {
+    this.service = service;
+    this.contentService = contentService;
+    this.retry = RetryFactory.create(retryConfig, "RegistryApiCall");
+    this.phylogenyRetry =
+        RetryFactory.create(
+            retryConfig, "RegistryPhylogenyCall", MetadataServiceClient::isTransient);
   }
 
   private MetadataServiceClient(WsConfig wsConfig, ContentConfig contentConfig) {
-    this.rest = MetadataServiceFactory.getInstance(wsConfig);
-    this.retry = RetryFactory.create(wsConfig.getRetryConfig(), "RegistryApiCall");
-    this.contentService =
+    this(
+        MetadataServiceFactory.getInstance(wsConfig).getService(),
+        wsConfig.getRetryConfig(),
         Optional.ofNullable(contentConfig)
             .map(x -> ContentServiceFactory.getInstance(x.getEsHosts()).getService())
-            .orElse(null);
+            .orElse(null));
   }
 
   public static MetadataServiceClient create(WsConfig wsConfig) {
@@ -72,7 +95,7 @@ public class MetadataServiceClient {
    */
   public List<Network> getNetworkFromDataset(String datasetId) {
     Objects.requireNonNull(datasetId);
-    Call<List<Network>> call = rest.getService().getNetworks(datasetId);
+    Call<List<Network>> call = service.getNetworks(datasetId);
     return performCall(call);
   }
 
@@ -83,13 +106,13 @@ public class MetadataServiceClient {
    */
   public Organization getOrganization(String organizationId) {
     Objects.requireNonNull(organizationId);
-    Call<Organization> call = rest.getService().getOrganization(organizationId);
+    Call<Organization> call = service.getOrganization(organizationId);
     return performCall(call);
   }
 
   public Installation getInstallation(String installationKey) {
     Objects.requireNonNull(installationKey);
-    Call<Installation> call = rest.getService().getInstallation(installationKey);
+    Call<Installation> call = service.getInstallation(installationKey);
     return performCall(call);
   }
 
@@ -100,7 +123,7 @@ public class MetadataServiceClient {
    */
   public Dataset getDataset(String datasetId) {
     Objects.requireNonNull(datasetId);
-    Call<Dataset> call = rest.getService().getDataset(datasetId);
+    Call<Dataset> call = service.getDataset(datasetId);
     Dataset dataset = performCall(call);
     // Has Contentful Elastic being configured?
     if (Objects.nonNull(contentService)) {
@@ -117,9 +140,9 @@ public class MetadataServiceClient {
    */
   public Optional<List<PhylogenyFile>> getPhylogenyFiles(String datasetKey) {
     Objects.requireNonNull(datasetKey);
-    Call<List<PhylogenyFile>> call = rest.getService().getPhylogenyFiles(datasetKey);
+    Call<List<PhylogenyFile>> call = service.getPhylogenyFiles(datasetKey);
     try {
-      List<PhylogenyFile> files = performCall(call);
+      List<PhylogenyFile> files = phylogenyRetry.executeSupplier(() -> execute(call));
       return Optional.of(files == null ? Collections.emptyList() : files);
     } catch (HttpException e) {
       if (e.code() == HttpURLConnection.HTTP_NOT_FOUND) {
@@ -137,14 +160,9 @@ public class MetadataServiceClient {
   public String getPhylogenyFileContent(String datasetKey, String fileName) {
     Objects.requireNonNull(datasetKey);
     Objects.requireNonNull(fileName);
-    Call<ResponseBody> call = rest.getService().getPhylogenyFile(datasetKey, fileName);
-    try (ResponseBody body = performCall(call)) {
-      // retrofit returns no body for 204/205
-      return body == null ? "" : body.string();
-    } catch (IOException e) {
-      throw new WebServiceException(
-          "Error reading phylogeny file " + fileName + " of dataset " + datasetKey, e);
-    }
+    Call<ResponseBody> call = service.getPhylogenyFile(datasetKey, fileName);
+    // the body is read inside the retry, a connection can drop while reading it
+    return phylogenyRetry.executeSupplier(() -> executeAndRead(call));
   }
 
   /** Gets Contentful data. */
@@ -169,20 +187,36 @@ public class MetadataServiceClient {
 
   /** executes request and handles response and errors. */
   private <T> T performCall(Call<T> serviceCall) {
-    return Retry.decorateFunction(
-            retry,
-            (Call<T> call) -> {
-              try {
-                Response<T> execute = call.clone().execute();
-                if (execute.isSuccessful()) {
-                  return execute.body();
-                } else {
-                  throw new HttpException(execute);
-                }
-              } catch (IOException e) {
-                throw new WebServiceException("Error making request " + call.request(), e);
-              }
-            })
-        .apply(serviceCall);
+    return retry.executeSupplier(() -> execute(serviceCall));
+  }
+
+  /** Executes the request once, an error response is an {@link HttpException} */
+  private static <T> T execute(Call<T> call) {
+    try {
+      Response<T> execute = call.clone().execute();
+      if (execute.isSuccessful()) {
+        return execute.body();
+      } else {
+        throw new HttpException(execute);
+      }
+    } catch (IOException e) {
+      throw new WebServiceException("Error making request " + call.request(), e);
+    }
+  }
+
+  /** Executes the request once and reads its body */
+  private static String executeAndRead(Call<ResponseBody> call) {
+    try (ResponseBody body = execute(call)) {
+      // retrofit returns no body for 204/205
+      return body == null ? "" : body.string();
+    } catch (IOException e) {
+      throw new WebServiceException("Error reading the response of " + call.request(), e);
+    }
+  }
+
+  /** A connection or read error, or a 5xx response, worth retrying. 4xx responses aren't. */
+  static boolean isTransient(Throwable e) {
+    return e instanceof WebServiceException
+        || (e instanceof HttpException http && http.code() >= 500);
   }
 }
