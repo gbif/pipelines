@@ -315,6 +315,21 @@ public class PhylogeneticTreeBuilderTest {
     Assert.assertEquals(List.of(Set.of("Felidae", "clade_x")), calls);
   }
 
+  @Test
+  public void labelLeftOutByTheMatcherIsUnmatchedTest() {
+    List<PhylogeneticTree> result =
+        PhylogeneticTreeBuilder.build(
+            files(tip("cats.nex", "tree1", "Puma")),
+            occurrencesOf(Collections.emptyList()),
+            labels -> Map.of());
+
+    PhylogeneticTree tree = tree(result, "cats.nex", "tree1");
+    Assert.assertEquals(
+        List.of(new NodeRow(tip("cats.nex", "tree1", "Puma"), null, new PhylogenyTaxonomy())),
+        tree.getRows());
+    Assert.assertEquals(1, tree.getUnmatched());
+  }
+
   /** Matches with a label matcher that never finds a taxon */
   private static List<PhylogeneticTree> build(
       List<TreeNode> treeNodes, List<OccurrencePhylogenetic> occurrences) {

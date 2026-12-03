@@ -184,7 +184,9 @@ public final class PhylogeneticTreeBuilder {
       if (node.getLabel() == null) {
         tree.addUnlabelled(node);
       } else if (referencing.get(i).isEmpty()) {
-        tree.addNotLinked(node, labelTaxonomies.get(node.getLabel()));
+        // a label the matcher left out is unmatched
+        tree.addNotLinked(
+            node, labelTaxonomies.getOrDefault(node.getLabel(), new PhylogenyTaxonomy()));
       } else {
         link(tree, node, referencing.get(i));
       }
