@@ -146,7 +146,7 @@ class PhylogeneticTreePipelineTest {
         List.of(
             TreeSummary.builder()
                 .index(0)
-                .treeName("UNTITLED")
+                .treeName("* UNTITLED")
                 .csv("0.csv")
                 .tips(3)
                 .internalNodes(2)

@@ -109,8 +109,8 @@ public final class PhylogeneticTreeBuilder {
     }
   }
 
-  /** A tree of a file, the files can have trees with the same name */
-  private record TreeKey(String fileName, String treeName) {}
+  /** A tree of a file, by index: trees can have no name, or the same one */
+  private record TreeKey(String fileName, int treeIndex) {}
 
   /** Occurrences listed in a conflict message, a node can be referenced by thousands */
   static final int MAX_OCCURRENCES_LISTED = 10;
@@ -145,7 +145,7 @@ public final class PhylogeneticTreeBuilder {
       List<String> names = file.getTreeNames();
       for (int index = 0; index < names.size(); index++) {
         trees.put(
-            new TreeKey(file.getFileName(), names.get(index)),
+            new TreeKey(file.getFileName(), index),
             new PhylogeneticTree(file.getFileName(), index, names.get(index)));
       }
     }
@@ -180,7 +180,7 @@ public final class PhylogeneticTreeBuilder {
 
     for (int i = 0; i < nodes.size(); i++) {
       TreeNode node = nodes.get(i);
-      PhylogeneticTree tree = trees.get(new TreeKey(node.getFileName(), node.getTreeName()));
+      PhylogeneticTree tree = trees.get(new TreeKey(node.getFileName(), node.getTreeIndex()));
       if (node.getLabel() == null) {
         tree.addUnlabelled(node);
       } else if (referencing.get(i).isEmpty()) {
@@ -224,8 +224,9 @@ public final class PhylogeneticTreeBuilder {
   }
 
   /**
-   * Whether the occurrence's extension row points to the node's tree: same file and same tree, or
-   * no tree name. The tip id is already the node's label.
+   * Whether the occurrence's extension row points to the node's tree: same file and same tree name,
+   * or no tree name. The tip id is already the node's label. A tree without a name is only linked
+   * by rows without a tree name, and a name repeated in the file links all its trees.
    *
    * <p>E.g. for a node of {@code tree1} in {@code cats.nex}: {@code cats.nex/tree1} and {@code
    * cats.nex/-} do, {@code cats.nex/tree2} and {@code dogs.nex/tree1} don't. File and tree names
@@ -256,7 +257,8 @@ public final class PhylogeneticTreeBuilder {
 
   /**
    * E.g. "Node 'Puma' in tree 'tree1' is referenced by occurrences with different taxonKeys: 999
-   * (taxonKey 10), 1002 (taxonKey 20); using 999"
+   * (taxonKey 10), 1002 (taxonKey 20); using 999". A tree without a name is given by its index, "in
+   * tree 0".
    *
    * @param candidates sorted, the first one is the one used
    */
@@ -270,7 +272,10 @@ public final class PhylogeneticTreeBuilder {
       occurrences += " and " + (candidates.size() - MAX_OCCURRENCES_LISTED) + " more";
     }
     return String.format(
-        "Node '%s' in tree '%s' is referenced by occurrences with different taxonKeys: %s; using %s",
-        node.getLabel(), node.getTreeName(), occurrences, candidates.get(0).getGbifId());
+        "Node '%s' in tree %s is referenced by occurrences with different taxonKeys: %s; using %s",
+        node.getLabel(),
+        TreeParseResult.describeTree(node.getTreeIndex(), node.getTreeName()),
+        occurrences,
+        candidates.get(0).getGbifId());
   }
 }

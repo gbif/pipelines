@@ -3,13 +3,11 @@ package org.gbif.pipelines.core.phylogeny;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -31,8 +29,9 @@ import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
  * their errors; this class never throws for malformed content. Files aren't repaired, so a file is
  * valid here when the registry can parse it too.
  *
- * <p>Unnamed trees (Newick files, or Nexus trees without a name) are named {@code tree{n}} by their
- * 1-based position in the file.
+ * <p>Trees are named as the registry lists them: the name in the file, e.g. {@code * UNTITLED} for
+ * Nexus {@code TREE * UNTITLED}, or no name (Newick files, or Nexus trees without one). Trees are
+ * told apart by their index, names can repeat.
  */
 @Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
@@ -112,30 +111,29 @@ public final class PhylogeneticTreeReader {
     List<String> treeNames = new ArrayList<>();
     List<TreeNode> nodes = new ArrayList<>();
     List<String> warnings = new ArrayList<>();
-    Set<String> usedNames = new HashSet<>();
 
     for (int i = 0; i < trees.length; i++) {
-      String treeName = uniqueTreeName(trees[i].getName(), i + 1, usedNames);
+      String treeName = treeName(trees[i].getName());
+      String tree = TreeParseResult.describeTree(i, treeName);
       treeNames.add(treeName);
       // in tree order, so the warnings are too
       Map<String, Integer> labelCounts = new LinkedHashMap<>();
       for (TreeNode node : nodes(trees[i], labelCounts)) {
         node.setFileName(result.getFileName());
+        node.setTreeIndex(i);
         node.setTreeName(treeName);
         nodes.add(node);
       }
       if (labelCounts.isEmpty()) {
         warnings.add(
             String.format(
-                "Tree '%s' has no labelled nodes, only unlabelled nodes or support values",
-                treeName));
+                "Tree %s has no labelled nodes, only unlabelled nodes or support values", tree));
       }
       labelCounts.forEach(
           (label, count) -> {
             if (count > 1) {
               warnings.add(
-                  String.format(
-                      "Node label '%s' appears %d times in tree '%s'", label, count, treeName));
+                  String.format("Node label '%s' appears %d times in tree %s", label, count, tree));
             }
           });
     }
@@ -192,24 +190,9 @@ public final class PhylogeneticTreeReader {
     return SUPPORT_VALUE_PATTERN.matcher(label).matches();
   }
 
-  /**
-   * Nexus marks the default tree with a leading '*' (e.g. "* UNTITLED"), which is not part of the
-   * name. Blank names become tree{position}, and repeated names get the position appended.
-   */
-  static String uniqueTreeName(String rawName, int position, Set<String> usedNames) {
-    String name = rawName == null ? "" : rawName.trim();
-    if (name.startsWith("*")) {
-      name = name.substring(1).trim();
-    }
-    if (name.isEmpty()) {
-      name = "tree" + position;
-    }
-    // the suffixed name can be taken too, e.g. trees "a", "a_3", "a"
-    String unique = name;
-    while (!usedNames.add(unique)) {
-      unique = unique + "_" + position;
-    }
-    return unique;
+  /** The name as in the file, as the registry lists it, or null if it has none */
+  private static String treeName(String name) {
+    return name == null || name.isBlank() ? null : name.trim();
   }
 
   private static String errorMessage(Exception e) {

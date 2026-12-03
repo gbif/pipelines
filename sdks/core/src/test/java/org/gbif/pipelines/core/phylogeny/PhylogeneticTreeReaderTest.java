@@ -44,9 +44,9 @@ public class PhylogeneticTreeReaderTest {
             "tree.nwk", "NEWICK", "((Puma_concolor:0.1,Felis_catus:0.2):0.3,Canis_lupus:0.4);");
 
     Assert.assertTrue(result.isValid());
-    Assert.assertEquals(Collections.singletonList("tree1"), result.getTreeNames());
+    Assert.assertEquals(Collections.singletonList(null), result.getTreeNames());
     Assert.assertEquals(
-        set("Puma_concolor", "Felis_catus", "Canis_lupus"), labels(result.getNodes(), "tree1"));
+        set("Puma_concolor", "Felis_catus", "Canis_lupus"), labels(result.getNodes(), null));
     Assert.assertTrue(result.getErrors().isEmpty());
     Assert.assertTrue(result.getWarnings().isEmpty());
     result.getNodes().forEach(t -> Assert.assertEquals("tree.nwk", t.getFileName()));
@@ -140,7 +140,7 @@ public class PhylogeneticTreeReaderTest {
             "(Homo_sapiens:0.1[&&NHX:S=Human:T=9606],Pan_troglodytes:0.2[&&NHX:S=Chimpanzee:T=9598]);");
 
     Assert.assertTrue(result.isValid());
-    Assert.assertEquals(set("Homo_sapiens", "Pan_troglodytes"), labels(result.getNodes(), "tree1"));
+    Assert.assertEquals(set("Homo_sapiens", "Pan_troglodytes"), labels(result.getNodes(), null));
   }
 
   @Test
@@ -205,14 +205,14 @@ public class PhylogeneticTreeReaderTest {
             "global_tree.nex", "NEXUS", SAMPLE_NEXUS.replace("e_05", "e-05"));
 
     Assert.assertTrue(result.isValid());
-    // '*' marks the default tree, it isn't part of the name
-    Assert.assertEquals(Collections.singletonList("UNTITLED"), result.getTreeNames());
+    // as the registry lists it, with the '*' that marks the default tree
+    Assert.assertEquals(Collections.singletonList("* UNTITLED"), result.getTreeNames());
     Assert.assertEquals(
         set(
             "Fabales_Fabaceae_Paramacrolobium_coeruleum",
             "Lamiales_Lamiaceae_Lavandula_angustifolia",
             "Ephedrales_Ephedraceae_Ephedra_sinica"),
-        labels(result.getNodes(), "UNTITLED"));
+        labels(result.getNodes(), "* UNTITLED"));
   }
 
   @Test
@@ -252,7 +252,7 @@ public class PhylogeneticTreeReaderTest {
         PhylogeneticTreeReader.read("tree.nwk", "NEWICK", "((A:NaN,B:NaN):0.1,C:NaN);");
 
     Assert.assertTrue(result.isValid());
-    Assert.assertEquals(set("A", "B", "C"), labels(result.getNodes(), "tree1"));
+    Assert.assertEquals(set("A", "B", "C"), labels(result.getNodes(), null));
   }
 
   @Test
@@ -305,25 +305,29 @@ public class PhylogeneticTreeReaderTest {
   }
 
   @Test
-  public void uniqueTreeNameTest() {
-    Set<String> used = new HashSet<>();
-    Assert.assertEquals("UNTITLED", PhylogeneticTreeReader.uniqueTreeName("* UNTITLED", 1, used));
-    Assert.assertEquals("tree2", PhylogeneticTreeReader.uniqueTreeName(null, 2, used));
-    Assert.assertEquals("tree3", PhylogeneticTreeReader.uniqueTreeName("  ", 3, used));
-    Assert.assertEquals("UNTITLED_4", PhylogeneticTreeReader.uniqueTreeName("UNTITLED", 4, used));
+  public void treeNamesAsInTheRegistryTest() {
+    // unnamed trees and a repeated name
+    String content =
+        "#NEXUS\nBEGIN TREES;\n"
+            + "  TREE a = (A:0.1,B:0.2);\n"
+            + "  TREE a = (C:0.1,D:0.2);\n"
+            + "END;\n";
+
+    TreeParseResult nexus = PhylogeneticTreeReader.read("cats.nex", "NEXUS", content);
+    TreeParseResult newick =
+        PhylogeneticTreeReader.read("cats.nwk", "NEWICK", "(A:0.1,B:0.2);(C:0.1,D:0.2);");
+
+    // not made unique, told apart by their index
+    Assert.assertEquals(Arrays.asList("a", "a"), nexus.getTreeNames());
+    Assert.assertEquals(Arrays.asList(null, null), newick.getTreeNames());
+    Assert.assertEquals(
+        Arrays.asList(0, 0, 0, 1, 1, 1),
+        newick.getNodes().stream().map(TreeNode::getTreeIndex).toList());
   }
 
-  @Test
-  public void uniqueTreeNameSuffixCollisionTest() {
-    Set<String> used = new HashSet<>();
-    Assert.assertEquals("a", PhylogeneticTreeReader.uniqueTreeName("a", 1, used));
-    Assert.assertEquals("a_3", PhylogeneticTreeReader.uniqueTreeName("a_3", 2, used));
-    // "a" is taken and "a_3" too
-    Assert.assertEquals("a_3_3", PhylogeneticTreeReader.uniqueTreeName("a", 3, used));
-  }
-
+  /** The nodes of the trees with the name, null for unnamed trees */
   private static List<TreeNode> nodes(List<TreeNode> nodes, String treeName) {
-    return nodes.stream().filter(t -> treeName.equals(t.getTreeName())).toList();
+    return nodes.stream().filter(t -> Objects.equals(treeName, t.getTreeName())).toList();
   }
 
   /** The labels of a tree's nodes, without the unlabelled ones */

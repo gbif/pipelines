@@ -26,7 +26,10 @@ public class TreeParseResult implements Serializable {
   /** Whether the file could be parsed, if not {@link #errors} says why */
   private boolean valid;
 
-  /** Names of the trees in the file, in file order. Empty when not valid. */
+  /**
+   * Names of the trees in the file, in file order, as the registry lists them: null for an unnamed
+   * tree, and names can repeat. Empty when not valid.
+   */
   @Builder.Default private List<String> treeNames = new ArrayList<>();
 
   /**
@@ -40,6 +43,11 @@ public class TreeParseResult implements Serializable {
 
   /** Problems found in trees that were parsed, e.g. node labels repeated within a tree */
   @Builder.Default private List<String> warnings = new ArrayList<>();
+
+  /** A tree in messages: its name, e.g. {@code 'tree_a'}, or its index if it has none */
+  public static String describeTree(int index, String name) {
+    return name == null ? String.valueOf(index) : "'" + name + "'";
+  }
 
   public enum NodeType {
     /** A leaf of the tree, e.g. a sampled specimen */
@@ -63,7 +71,10 @@ public class TreeParseResult implements Serializable {
     /** File the tree comes from, as listed by the registry */
     private String fileName;
 
-    /** Name of the tree within the file, see {@link PhylogeneticTreeReader} for unnamed trees */
+    /** Position of the tree in its file, 0-based, as the registry's index */
+    private int treeIndex;
+
+    /** Name of the tree within the file, null if it has none */
     private String treeName;
 
     /** Position of the node in the tree in preorder, the root is 0 */

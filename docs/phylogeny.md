@@ -40,7 +40,9 @@ that stops publishing its trees doesn't keep serving the old CSVs. When the regi
 of the dataset (404), nothing is written or deleted.
 
 Files are parsed as published, without repairs, so a file is valid here when the registry can parse
-it too. Unnamed trees are named `tree{n}` by their 1-based position.
+it too. Trees are named as the registry lists them: the name written in the file, exactly (Nexus
+`TREE * UNTITLED` is `* UNTITLED`), or no name for a Newick tree or a Nexus tree without one.
+Trees are told apart by their index, so a name can repeat in a file.
 
 ## CSV
 
@@ -79,6 +81,14 @@ Only labelled nodes get a taxonomy, tips and internal nodes alike:
    above. If it doesn't match, `matchIssues` says why (`TAXON_MATCH_NONE` for `clade_x`).
 
 Nodes with the same label in a tree get the same taxonomy.
+
+For publishers, `phylogeneticTreeName` is the tree's name as the registry's `/phylogeny` listing
+shows it (`name`):
+
+- Leave it empty for a tree without a name, e.g. any Newick tree: an empty `phylogeneticTreeName`
+  references every tree of the file. A name can't reference an unnamed tree.
+- Write it exactly as listed, including a Nexus `*` (`* UNTITLED`).
+- A name repeated in the file references all the trees with that name.
 
 ## metadata.json
 

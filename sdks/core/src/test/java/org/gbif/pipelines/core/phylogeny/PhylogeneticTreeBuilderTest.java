@@ -330,6 +330,38 @@ public class PhylogeneticTreeBuilderTest {
     Assert.assertEquals(1, tree.getUnmatched());
   }
 
+  @Test
+  public void treesWithoutNameOrRepeatedTest() {
+    TreeNode unnamed = tip("cats.nwk", null, "Puma");
+    TreeNode first = tip("dogs.nex", "a", "Canis");
+    TreeNode second = tip("dogs.nex", "a", "Canis");
+    List<TreeParseResult> files = files(unnamed, first);
+    // a second tree with the same name in dogs.nex
+    TreeParseResult dogs = files.get(1);
+    dogs.getTreeNames().add("a");
+    second.setTreeIndex(1);
+    dogs.getNodes().add(second);
+
+    List<PhylogeneticTree> result =
+        PhylogeneticTreeBuilder.build(
+            files,
+            occurrencesOf(
+                List.of(
+                    // a tree name can't link an unnamed tree, no tree name does
+                    occurrence("1", "cats.nwk", "tree1", "Puma", "10"),
+                    occurrence("2", "cats.nwk", null, "Puma", "10"),
+                    // a repeated name links all its trees
+                    occurrence("3", "dogs.nex", "a", "Canis", "20"))),
+            eachLabel(label -> NO_MATCH));
+
+    Assert.assertEquals(3, result.size());
+    Assert.assertEquals(List.of(0, 0, 1), result.stream().map(PhylogeneticTree::getIndex).toList());
+    Assert.assertNull(result.get(0).getTreeName());
+    Assert.assertEquals("2", result.get(0).getRows().get(0).gbifId());
+    Assert.assertEquals("3", result.get(1).getRows().get(0).gbifId());
+    Assert.assertEquals("3", result.get(2).getRows().get(0).gbifId());
+  }
+
   /** Matches with a label matcher that never finds a taxon */
   private static List<PhylogeneticTree> build(
       List<TreeNode> treeNodes, List<OccurrencePhylogenetic> occurrences) {
@@ -357,6 +389,7 @@ public class PhylogeneticTreeBuilderTest {
       if (!file.getTreeNames().contains(node.getTreeName())) {
         file.getTreeNames().add(node.getTreeName());
       }
+      node.setTreeIndex(file.getTreeNames().indexOf(node.getTreeName()));
       file.getNodes().add(node);
     }
     return new ArrayList<>(files.values());

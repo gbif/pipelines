@@ -51,6 +51,7 @@ public class PhylogenyFileMetadata {
     /** Position of the tree in its file, 0-based, as the registry's index */
     private int index;
 
+    /** Name as the registry lists it, null if the tree has none */
     private String treeName;
 
     /** Name of the tree's CSV, {@code {index}.csv} */
