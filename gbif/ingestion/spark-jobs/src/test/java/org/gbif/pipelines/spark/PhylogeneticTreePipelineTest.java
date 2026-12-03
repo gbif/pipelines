@@ -348,6 +348,38 @@ class PhylogeneticTreePipelineTest {
   }
 
   @Test
+  void failedDownloadKeepsTreesTest(@TempDir Path dir) throws Exception {
+    Path datasetDir = attempts(dir, "1");
+    // listed, but the download fails after the retries
+    MetadataServiceClient registry =
+        new MetadataServiceClient() {
+          @Override
+          public Optional<List<PhylogenyFile>> getPhylogenyFiles(String datasetKey) {
+            return Optional.of(List.of(PhylogenyFile.builder().fileName(NEWICK_FILE).build()));
+          }
+
+          @Override
+          public String getPhylogenyFileContent(String datasetKey, String fileName) {
+            throw new IllegalStateException("registry down");
+          }
+        };
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            PhylogeneticTreePipeline.run(
+                spark,
+                dir.toString(),
+                DATASET_KEY,
+                ATTEMPT,
+                PhylogeneticTreePipelineTest::notRead,
+                registry,
+                PhylogeneticTreePipelineTest::matchLabel));
+
+    assertEquals(List.of("1"), names(datasetDir));
+  }
+
+  @Test
   void validateConfigTest() {
     PipelinesConfig config = new PipelinesConfig();
     assertThrows(

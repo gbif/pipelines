@@ -31,8 +31,8 @@ public class PhylogenyFileMetadata {
   private String format;
 
   /**
-   * Whether the file could be downloaded and parsed, if not it was skipped and the warnings say
-   * why. Named as in the registry's phylogeny listing.
+   * Whether the file could be parsed, if not it was skipped and the warnings say why. Named as in
+   * the registry's phylogeny listing.
    */
   @JsonProperty("isValid")
   private boolean valid;

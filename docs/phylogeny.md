@@ -31,7 +31,8 @@ ones are ready. The registry serves the latest complete attempt.
 
 Once an attempt is complete, the older attempts of the dataset and their `_tmp` folders are
 deleted, so only the latest is kept. If a run fails before, nothing is deleted and the previous
-trees are still served. Newer attempts (when an old one is rerun) and folders that aren't an attempt
+trees are still served. A file that can't be downloaded, after retries, fails the run (an outage
+must not replace good trees); a file that can't be parsed is written as not valid. Newer attempts (when an old one is rerun) and folders that aren't an attempt
 are left alone.
 
 A run without trees writes nothing and deletes the dataset's folder, every attempt, so a dataset
@@ -107,8 +108,8 @@ Nodes with the same label in a tree get the same taxonomy.
 }
 ```
 
-- `isValid`: as in the registry's listing; `false` when the file couldn't be downloaded or parsed
-  (skipped: no CSVs, `trees` is empty, `warnings` has the errors).
+- `isValid`: as in the registry's listing; `false` when the file couldn't be parsed (skipped: no
+  CSVs, `trees` is empty, `warnings` has the errors).
 - `tips` and `internalNodes` count every node; `matchedByOccurrence`, `matchedByTaxonomy` and
   `unmatched` only the labelled ones.
 - `warnings`: parse problems, repeated labels, trees without labelled nodes and conflicts (the

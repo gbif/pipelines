@@ -314,18 +314,15 @@ public final class PhylogeneticTreePipeline {
     return json == null ? null : MapperUtil.MAPPER.readValue(json, type);
   }
 
-  /** Downloads and parses a file. A file that can't be downloaded is returned as invalid. */
+  /**
+   * Downloads and parses a file. A download that fails, after the client's retries, fails the run,
+   * so an outage doesn't replace the trees of the previous attempt. The registry serves files it
+   * can't parse too, those are returned as invalid by the reader.
+   */
   private static TreeParseResult download(
       MetadataServiceClient registry, String datasetKey, PhylogenyFile file) {
-    try {
-      String content = registry.getPhylogenyFileContent(datasetKey, file.getFileName());
-      return PhylogeneticTreeReader.read(file.getFileName(), file.getFormat(), content);
-    } catch (Exception e) {
-      TreeParseResult failed =
-          TreeParseResult.builder().fileName(file.getFileName()).valid(false).build();
-      failed.getErrors().add("Download failed: " + e.getMessage());
-      return failed;
-    }
+    String content = registry.getPhylogenyFileContent(datasetKey, file.getFileName());
+    return PhylogeneticTreeReader.read(file.getFileName(), file.getFormat(), content);
   }
 
   private static List<PhylogeneticTree> selectFileTrees(
