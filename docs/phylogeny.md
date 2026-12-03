@@ -33,8 +33,8 @@ by the next one. The registry serves the latest complete attempt.
 
 Once an attempt is complete, the older attempts of the dataset and their `_tmp` folders are
 deleted, so only the latest is kept. If a run fails before, nothing is deleted and the previous
-trees are still served. Registry calls are retried on connection errors and 5xx responses
-(`gbifApi.retryConfig`, 3 attempts by default); a file that still can't be downloaded fails the run,
+trees are still served. Registry calls are retried on connection errors, responses that can't be
+parsed, 5xx, 408 and 429 (`gbifApi.retryConfig`, 3 attempts by default); a file that still can't be downloaded fails the run,
 so an outage doesn't replace good trees. A file that can't be parsed is written as not valid. Newer
 attempts (when an old one is rerun) and folders that aren't an attempt are left alone.
 

@@ -342,9 +342,9 @@ public final class PhylogeneticTreePipeline {
   }
 
   /**
-   * Downloads and parses a file the registry lists as valid. Connection errors and 5xx responses
-   * are retried by the client, a download that still fails fails the run, so an outage doesn't
-   * replace the trees of the previous attempt.
+   * Downloads and parses a file the registry lists as valid. Transient errors are retried by the
+   * client, see {@link MetadataServiceClient#isTransient}, a download that still fails fails the
+   * run, so an outage doesn't replace the trees of the previous attempt.
    */
   private static TreeParseResult download(
       MetadataServiceClient registry, String datasetKey, PhylogenyFile file) {

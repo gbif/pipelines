@@ -29,13 +29,16 @@ import retrofit2.Response;
 /** rest client for getting gbif internal api responses */
 public class MetadataServiceClient {
 
+  /** Not in {@link HttpURLConnection} */
+  private static final int TOO_MANY_REQUESTS = 429;
+
   private final MetadataService service;
   private final ContentService contentService;
   private final Retry retry;
 
   /**
-   * Retries the phylogeny calls on connection errors and 5xx responses, reading the body included,
-   * see {@link #isTransient}. A failed phylogeny call fails the run, so a short outage shouldn't.
+   * Retries the phylogeny calls on transient errors, reading the body included, see {@link
+   * #isTransient}. A failed phylogeny call fails the run, so a short outage shouldn't.
    */
   private final Retry phylogenyRetry;
 
@@ -214,9 +217,19 @@ public class MetadataServiceClient {
     }
   }
 
-  /** A connection or read error, or a 5xx response, worth retrying. 4xx responses aren't. */
+  /**
+   * Worth retrying: a connection or read error, a response that can't be parsed (the converter's
+   * JsonParseException is an IOException, wrapped by {@link #execute}), a 5xx, a timeout (408) or
+   * too many requests (429). Other 4xx responses aren't.
+   */
   static boolean isTransient(Throwable e) {
     return e instanceof WebServiceException
-        || (e instanceof HttpException http && http.code() >= 500);
+        || (e instanceof HttpException http && isTransient(http.code()));
+  }
+
+  private static boolean isTransient(int httpCode) {
+    return httpCode >= 500
+        || httpCode == HttpURLConnection.HTTP_CLIENT_TIMEOUT
+        || httpCode == TOO_MANY_REQUESTS;
   }
 }

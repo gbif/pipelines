@@ -106,6 +106,20 @@ public class MetadataServicePhylogenyTest {
   }
 
   @Test
+  public void timeoutsRateLimitsAndMalformedResponsesAreRetriedTest() {
+    server.enqueue(new MockResponse().setResponseCode(429));
+    server.enqueue(new MockResponse().setResponseCode(408));
+    server.enqueue(new MockResponse().setBody("(A:0.1,B:0.2);"));
+    // a listing cut short
+    server.enqueue(new MockResponse().setHeader("Content-Type", "application/json").setBody("[{"));
+    server.enqueue(new MockResponse().setHeader("Content-Type", "application/json").setBody("[]"));
+
+    Assert.assertEquals("(A:0.1,B:0.2);", client().getPhylogenyFileContent(DATASET_KEY, "a.nwk"));
+    Assert.assertEquals(Optional.of(List.of()), client().getPhylogenyFiles(DATASET_KEY));
+    Assert.assertEquals(5, server.getRequestCount());
+  }
+
+  @Test
   public void persistentServerErrorFailsTest() {
     for (int i = 0; i < 3; i++) {
       server.enqueue(new MockResponse().setResponseCode(503));
