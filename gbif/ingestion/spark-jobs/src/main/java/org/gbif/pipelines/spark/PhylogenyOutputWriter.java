@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -98,11 +99,18 @@ class PhylogenyOutputWriter {
   /** Suffix of the folder an attempt is written to before it's complete */
   static final String TMP_SUFFIX = "_tmp";
 
-  /** Name of an attempt folder, or of its temporary folder */
-  private static final Pattern ATTEMPT = Pattern.compile("(\\d{1,9})(?:" + TMP_SUFFIX + ")?");
+  /**
+   * Suffix of the previous output of an attempt while a rerun replaces it, see {@link #complete}
+   */
+  static final String OLD_SUFFIX = "_old";
+
+  /** Name of an attempt folder, or of its temporary or previous output folder */
+  private static final Pattern ATTEMPT =
+      Pattern.compile("(\\d{1,9})(?:" + TMP_SUFFIX + "|" + OLD_SUFFIX + ")?");
 
   private final Path attemptDir;
   private final Path tmpDir;
+  private final Path oldDir;
   private final String datasetKey;
   private final int attempt;
 
@@ -113,9 +121,26 @@ class PhylogenyOutputWriter {
   PhylogenyOutputWriter(String outputPath, String datasetKey, int attempt) throws IOException {
     this.attemptDir = Paths.get(outputPath, datasetKey, String.valueOf(attempt));
     this.tmpDir = Paths.get(outputPath, datasetKey, attempt + TMP_SUFFIX);
+    this.oldDir = Paths.get(outputPath, datasetKey, attempt + OLD_SUFFIX);
     this.datasetKey = datasetKey;
     this.attempt = attempt;
     delete(tmpDir);
+    recoverOld();
+  }
+
+  /**
+   * After a run that stopped while completing: the previous output is restored if the attempt
+   * folder is missing, so it's served while this run writes, or deleted if it was replaced.
+   */
+  private void recoverOld() throws IOException {
+    if (!Files.exists(oldDir)) {
+      return;
+    }
+    if (Files.exists(attemptDir)) {
+      delete(oldDir);
+    } else {
+      Files.move(oldDir, attemptDir, StandardCopyOption.ATOMIC_MOVE);
+    }
   }
 
   /** Writes a CSV per tree of a published file, then the file's metadata. */
@@ -148,13 +173,18 @@ class PhylogenyOutputWriter {
 
   /**
    * Marks the attempt as complete and replaces its previous output, so a rerun doesn't leave behind
-   * the CSVs of trees that are gone.
+   * the CSVs of trees that are gone. A folder with content can't be replaced in one rename, so the
+   * previous output is renamed away, the new one renamed in, and only then the previous deleted:
+   * the attempt folder is always a complete output, never a half-deleted one.
    */
   void complete() throws IOException {
     Files.createDirectories(tmpDir);
     Files.createFile(tmpDir.resolve(SUCCESS_FILENAME));
-    delete(attemptDir);
-    Files.move(tmpDir, attemptDir);
+    if (Files.exists(attemptDir)) {
+      Files.move(attemptDir, oldDir, StandardCopyOption.ATOMIC_MOVE);
+    }
+    Files.move(tmpDir, attemptDir, StandardCopyOption.ATOMIC_MOVE);
+    delete(oldDir);
   }
 
   private static List<String> fileWarnings(TreeParseResult file) {

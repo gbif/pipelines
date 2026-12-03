@@ -27,7 +27,9 @@ every run.
 
 An attempt is written to `{attempt}_tmp` and moved to `{attempt}` with a `_SUCCESS` file once all
 its files are written, so a rerun of an attempt doesn't remove the trees being served until the new
-ones are ready. The registry serves the latest complete attempt.
+ones are ready. A rerun renames the previous output to `{attempt}_old`, renames the new one in and
+then deletes `_old`, so `{attempt}` is never half deleted; a run that stops in between is recovered
+by the next one. The registry serves the latest complete attempt.
 
 Once an attempt is complete, the older attempts of the dataset and their `_tmp` folders are
 deleted, so only the latest is kept. If a run fails before, nothing is deleted and the previous

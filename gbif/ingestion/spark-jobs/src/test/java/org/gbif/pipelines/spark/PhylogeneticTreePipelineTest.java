@@ -500,7 +500,22 @@ class PhylogeneticTreePipelineTest {
     next.write(TreeParseResult.builder().fileName("new.nex").valid(true).build(), List.of());
     next.complete();
     assertEquals(List.of("_SUCCESS", "new.nex/metadata.json"), files(attemptDir));
-    assertFalse(Files.exists(dir.resolve(DATASET_KEY + "/" + ATTEMPT + "_tmp")));
+    assertEquals(List.of(String.valueOf(ATTEMPT)), names(dir.resolve(DATASET_KEY)));
+  }
+
+  @Test
+  void interruptedCompleteIsRecoveredTest(@TempDir Path dir) throws Exception {
+    // a run stopped between moving the previous output away and moving the new one in
+    Path datasetDir = attempts(dir, ATTEMPT + "_old", ATTEMPT + "_tmp");
+    Files.createFile(
+        datasetDir.resolve(ATTEMPT + "_old/" + PhylogenyOutputWriter.SUCCESS_FILENAME));
+
+    new PhylogenyOutputWriter(dir.toString(), DATASET_KEY, ATTEMPT);
+
+    // the previous output is served again while the rerun writes
+    assertEquals(List.of(String.valueOf(ATTEMPT)), names(datasetDir));
+    assertEquals(
+        List.of("_SUCCESS", "tree.nex"), names(datasetDir.resolve(String.valueOf(ATTEMPT))));
   }
 
   /** Attempt folders of the dataset, each with a tree file folder */
