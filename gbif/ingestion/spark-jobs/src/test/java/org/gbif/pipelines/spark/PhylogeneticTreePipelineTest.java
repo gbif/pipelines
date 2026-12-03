@@ -206,6 +206,16 @@ class PhylogeneticTreePipelineTest {
     PhylogenyFileMetadata broken = metadata(base.resolve("broken.nwk"));
     assertFalse(broken.isValid());
     assertTrue(broken.getWarnings().get(0).startsWith("File skipped: "));
+    // the test registry reads every file as valid
+    assertEquals("The registry reads the file as valid", broken.getWarnings().get(1));
+  }
+
+  @Test
+  void disagreementTest() {
+    PhylogenyFile invalid = PhylogenyFile.builder().valid(false).error("bad number").build();
+    assertEquals(
+        "The registry reads the file as not valid: bad number",
+        PhylogeneticTreePipeline.disagreement(invalid));
   }
 
   @Test
@@ -487,6 +497,8 @@ class PhylogeneticTreePipelineTest {
                         PhylogenyFile.builder()
                             .fileName(f)
                             .format(f.endsWith(".nex") ? "NEXUS" : "NEWICK")
+                            // the registry can read every file
+                            .valid(true)
                             .build())
                 .collect(Collectors.toList()));
       }

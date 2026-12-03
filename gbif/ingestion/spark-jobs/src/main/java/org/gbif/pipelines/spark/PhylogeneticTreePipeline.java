@@ -322,7 +322,24 @@ public final class PhylogeneticTreePipeline {
   private static TreeParseResult download(
       MetadataServiceClient registry, String datasetKey, PhylogenyFile file) {
     String content = registry.getPhylogenyFileContent(datasetKey, file.getFileName());
-    return PhylogeneticTreeReader.read(file.getFileName(), file.getFormat(), content);
+    TreeParseResult result =
+        PhylogeneticTreeReader.read(file.getFileName(), file.getFormat(), content);
+    if (result.isValid() != file.isValid()) {
+      String disagreement = disagreement(file);
+      log.warn("{} of {}: {}", file.getFileName(), datasetKey, disagreement);
+      result.getWarnings().add(disagreement);
+    }
+    return result;
+  }
+
+  /**
+   * E.g. "The registry reads the file as not valid: failed to parse number from ...". Both use
+   * forester, so they should agree; if not, the CSVs may differ from what the registry serves.
+   */
+  static String disagreement(PhylogenyFile file) {
+    return file.isValid()
+        ? "The registry reads the file as valid"
+        : "The registry reads the file as not valid: " + file.getError();
   }
 
   private static List<PhylogeneticTree> selectFileTrees(

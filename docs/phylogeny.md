@@ -123,7 +123,8 @@ shows it (`name`):
 - `tips` and `internalNodes` count every node; `matchedByOccurrence`, `matchedByTaxonomy` and
   `unmatched` only the labelled ones.
 - `warnings`: parse problems, repeated labels, trees without labelled nodes and conflicts (the
-  first 100; the `conflicts` counts are exact).
+  first 100; the `conflicts` counts are exact). Also when the registry's listing disagrees on
+  `isValid`, with the registry's `error`: both use the same parser, so they should agree.
 
 ## Metrics
 
