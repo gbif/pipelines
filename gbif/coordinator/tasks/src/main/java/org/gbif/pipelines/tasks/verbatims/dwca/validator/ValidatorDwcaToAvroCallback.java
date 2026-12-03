@@ -16,6 +16,7 @@ package org.gbif.pipelines.tasks.verbatims.dwca.validator;
 import static org.gbif.api.model.pipelines.InterpretationType.RecordType.getAllValidatorInterpretationAsString;
 import static org.gbif.pipelines.common.utils.PathUtil.buildDwcaInputPath;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -29,10 +30,13 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.Builder;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.avro.file.CodecFactory;
+import org.apache.hadoop.fs.FSDataOutputStream;
+import org.apache.hadoop.fs.FileSystem;
 import org.gbif.api.model.crawler.DwcaValidationReport;
 import org.gbif.api.model.crawler.OccurrenceValidationReport;
 import org.gbif.api.model.pipelines.PipelinesWorkflow;
@@ -45,6 +49,8 @@ import org.gbif.common.messaging.api.messages.PipelinesVerbatimMessage;
 import org.gbif.converters.DwcaToAvroConverter;
 import org.gbif.dwc.Archive;
 import org.gbif.dwc.UnsupportedArchiveException;
+import org.gbif.dwc.terms.DwcTerm;
+import org.gbif.dwc.terms.Term;
 import org.gbif.orchestrator.api.step.OutputKeys;
 import org.gbif.orchestrator.api.step.StepCompleted;
 import org.gbif.orchestrator.api.step.StepHeader;
@@ -53,6 +59,7 @@ import org.gbif.pipelines.common.process.RecordCountReader;
 import org.gbif.pipelines.common.utils.HdfsUtils;
 import org.gbif.pipelines.core.pojo.HdfsConfigs;
 import org.gbif.pipelines.core.utils.DwcaUtils;
+import org.gbif.pipelines.core.utils.FsUtils;
 import org.gbif.pipelines.orchestrator.OrchestratorReplies;
 import org.gbif.pipelines.tasks.StepHandler;
 import org.gbif.pipelines.tasks.ValidatorCallback;
@@ -106,6 +113,7 @@ public class ValidatorDwcaToAvroCallback extends AbstractMessageCallback<Pipelin
         throw new IllegalArgumentException("No dataset type in " + message);
       }
       createRunnable(message).run();
+      writeOccurrenceTerms(message);
       completed =
           OrchestratorReplies.succeeded(header, started, orchestratorOutputs(message), List.of());
     } catch (Exception e) {
@@ -140,6 +148,49 @@ public class ValidatorDwcaToAvroCallback extends AbstractMessageCallback<Pipelin
     outputs.put(OutputKeys.TRIPLET_VALID, "true");
     outputs.put(OutputKeys.OCCURRENCE_ID_VALID, "true");
     return outputs;
+  }
+
+  /**
+   * Writes the terms the archive declares for its occurrence file next to verbatim.avro, for the
+   * validator metrics job. validator-ws had them from the archive check: the metrics count
+   * interpreted values for each declared term, so a column empty in every record still shows 0. Not
+   * fatal: without the file the metrics job uses the terms present in the data.
+   */
+  private void writeOccurrenceTerms(PipelinesDwcaMessage message) {
+    org.apache.hadoop.fs.Path path =
+        HdfsUtils.buildOutputPath(
+            config.stepConfig.repositoryPath,
+            message.getDatasetUuid().toString(),
+            message.getAttempt().toString(),
+            PipelinesVariables.Pipeline.OCCURRENCE_TERMS_FILENAME);
+    try {
+      Archive archive =
+          DwcaUtils.fromLocationSkipValidation(
+              buildDwcaInputPath(config.archiveRepository, message.getDatasetUuid()));
+      byte[] json = new ObjectMapper().writeValueAsBytes(occurrenceTerms(archive));
+      HdfsConfigs hdfsConfigs =
+          HdfsConfigs.create(config.stepConfig.hdfsSiteConfig, config.stepConfig.coreSiteConfig);
+      FileSystem fs = FsUtils.createParentDirectories(hdfsConfigs, path);
+      try (FSDataOutputStream out = fs.create(path, true)) {
+        out.write(json);
+      }
+    } catch (Exception e) {
+      log.warn("Could not write the occurrence terms to {}", path, e);
+    }
+  }
+
+  /**
+   * The terms declared for the archive's occurrence data: the core if it holds occurrences, and any
+   * occurrence extension (an event archive), as validator-ws took them from the archive check.
+   */
+  static List<String> occurrenceTerms(Archive archive) {
+    return Stream.concat(Stream.of(archive.getCore()), archive.getExtensions().stream())
+        .filter(file -> file != null && DwcTerm.Occurrence.equals(file.getRowType()))
+        .flatMap(file -> file.getTerms().stream())
+        .map(Term::qualifiedName)
+        .distinct()
+        .sorted()
+        .toList();
   }
 
   private long recordCount(PipelinesDwcaMessage message, String metric) throws IOException {

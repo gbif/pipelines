@@ -10,8 +10,10 @@ import static org.gbif.pipelines.spark.util.SparkUtil.getSparkSession;
 import com.beust.jcommander.JCommander;
 import com.beust.jcommander.Parameter;
 import com.beust.jcommander.Parameters;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -33,6 +35,7 @@ import org.apache.spark.sql.types.StructField;
 import org.gbif.api.vocabulary.OccurrenceIssue;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.dwc.terms.Term;
+import org.gbif.pipelines.common.PipelinesVariables;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.utils.FsUtils;
 import org.gbif.pipelines.io.avro.json.OccurrenceJsonRecord;
@@ -183,7 +186,10 @@ public class ValidatorMetricsPipeline {
       log.info("Computed {} distinct issues", issues.size());
 
       List<String> suppliedTerms =
-          orchestrated ? suppliedTermsFromData(records) : suppliedTermsFromValidation(validation);
+          orchestrated
+              ? suppliedTermsFromArchive(fs, config, datasetId, attempt)
+                  .orElseGet(() -> suppliedTermsFromData(records))
+              : suppliedTermsFromValidation(validation);
       List<TermInfo> termInfos = computeInterpretedFieldCounts(records, suppliedTerms);
       log.info("Computed interpreted counts for {} terms", termInfos.size());
 
@@ -392,6 +398,38 @@ public class ValidatorMetricsPipeline {
         .flatMap(fileInfo -> fileInfo.getTerms().stream())
         .map(TermInfo::getTerm)
         .toList();
+  }
+
+  /**
+   * The terms the archive declares for its occurrence file, written next to verbatim.avro by the
+   * orchestrated DwC-A to verbatim step; the same terms validator-ws had from the archive check.
+   * Empty if there is no such file (for example DwC-DP) or it can't be read.
+   */
+  static Optional<List<String>> suppliedTermsFromArchive(
+      FileSystem fs, PipelinesConfig config, String datasetId, Integer attempt) {
+    Path path =
+        new Path(
+            FsUtils.convertLocalHdfsPath(
+                String.format(
+                    "%s/%s/%d/%s",
+                    config.getInputPath(),
+                    datasetId,
+                    attempt,
+                    PipelinesVariables.Pipeline.OCCURRENCE_TERMS_FILENAME)));
+    try {
+      if (!fs.exists(path)) {
+        log.info("No {}, taking the supplied terms from the data", path);
+        return Optional.empty();
+      }
+      try (InputStream in = fs.open(path)) {
+        List<String> terms = MAPPER.readValue(in, new TypeReference<List<String>>() {});
+        log.info("Read {} supplied terms from {}", terms.size(), path);
+        return Optional.of(terms);
+      }
+    } catch (IOException e) {
+      log.warn("Could not read {}, taking the supplied terms from the data", path, e);
+      return Optional.empty();
+    }
   }
 
   /** The verbatim terms that occur in the data (the keys of the verbatim core records). */
