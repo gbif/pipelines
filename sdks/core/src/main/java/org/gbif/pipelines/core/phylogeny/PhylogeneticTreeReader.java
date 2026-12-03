@@ -79,7 +79,7 @@ public final class PhylogeneticTreeReader {
    * A new parser for the format, named as the registry reports it, or null if the format isn't
    * supported. To support a new format, add a case. Parsers must keep tip labels as they are (no
    * underscore replacement, no taxonomy extraction), since labels are matched against the
-   * extension's phylogeneticTreeTipLabel.
+   * extension's phylogeneticTreeTipID.
    */
   private static PhylogenyParser createParser(String format) {
     switch (format) {

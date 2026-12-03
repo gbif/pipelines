@@ -9,7 +9,8 @@ import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NOD
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_NODES_UNMATCHED_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_TREES_COUNT;
 import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_FILE_NAME;
-import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_TIP_LABEL;
+import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_NAME;
+import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_TIP_ID;
 import static org.gbif.pipelines.spark.util.MapperUtil.MAPPER;
 import static org.gbif.pipelines.spark.util.MapperUtil.MAPPER_NON_EMPTY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -28,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -38,6 +40,8 @@ import org.apache.spark.sql.SparkSession;
 import org.gbif.api.vocabulary.Extension;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.converters.OccurrenceJsonConverter;
+import org.gbif.pipelines.core.phylogeny.OccurrencePhylogenetic;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeLabel;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.TreeSummary;
 import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
@@ -442,6 +446,32 @@ class PhylogeneticTreePipelineTest {
   }
 
   @Test
+  void onlyReferencingOccurrencesAreCollectedTest() {
+    Supplier<Dataset<Occurrence>> occurrences =
+        occurrences(
+            occurrence("1", "Puma", "cats.nex", "tree_a", "10", "Puma"),
+            // no tree: every tree of the file
+            occurrence("2", "Puma", "cats.nex", null, "10", "Puma"),
+            occurrence("3", "Puma", "cats.nex", "tree_b", "10", "Puma"),
+            occurrence("4", "Puma", "dogs.nex", null, "10", "Puma"),
+            // an unnamed tree is only referenced without tree name
+            occurrence("5", "Canis", "dogs.nwk", "tree1", "20", "Canis"),
+            occurrence("6", "Canis", "dogs.nwk", null, "20", "Canis"));
+
+    List<OccurrencePhylogenetic> collected =
+        PhylogeneticTreePipeline.matchOccurrencesWithTreeLabels(
+            spark,
+            occurrences,
+            Set.of(
+                new NodeLabel("cats.nex", "tree_a", "Puma"),
+                new NodeLabel("dogs.nwk", null, "Canis")));
+
+    assertEquals(
+        List.of("1", "2", "6"),
+        collected.stream().map(OccurrencePhylogenetic::getGbifId).sorted().toList());
+  }
+
+  @Test
   void validateConfigTest() {
     PipelinesConfig config = new PipelinesConfig();
     assertThrows(
@@ -589,14 +619,27 @@ class PhylogeneticTreePipelineTest {
     return () -> spark.createDataset(Arrays.asList(occurrences), Encoders.bean(Occurrence.class));
   }
 
-  @SneakyThrows
   private static Occurrence occurrence(
       String gbifId, String tipId, String fileName, String taxonKey, String scientificName) {
+    return occurrence(gbifId, tipId, fileName, null, taxonKey, scientificName);
+  }
+
+  @SneakyThrows
+  private static Occurrence occurrence(
+      String gbifId,
+      String tipId,
+      String fileName,
+      String treeName,
+      String taxonKey,
+      String scientificName) {
     Map<String, List<Map<String, String>>> extensions = new HashMap<>();
     if (tipId != null) {
       Map<String, String> row = new HashMap<>();
-      row.put(PHYLOGENETIC_TREE_TIP_LABEL, tipId);
+      row.put(PHYLOGENETIC_TREE_TIP_ID, tipId);
       row.put(PHYLOGENETIC_TREE_FILE_NAME, fileName);
+      if (treeName != null) {
+        row.put(PHYLOGENETIC_TREE_NAME, treeName);
+      }
       extensions.put(
           Extension.PHYLOGENETIC_MATERIAL_CITATION.getRowType(), Collections.singletonList(row));
     }

@@ -75,9 +75,11 @@ nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssue
 Only labelled nodes get a taxonomy, tips and internal nodes alike:
 
 1. **From an occurrence.** The node takes the interpreted taxonomy of the occurrence whose
-   Phylogenetic Material Citation row has its label as `phylogeneticTreeTipLabel`, its file as
+   Phylogenetic Material Citation row has its label as `phylogeneticTreeTipID`, its file as
    `phylogeneticTreeFileName` and its tree (or no tree) as `phylogeneticTreeName`. Names are
-   compared exactly. `gbifId` is that occurrence. If several occurrences reference the node, the
+   compared exactly. Rows without `phylogeneticTreeTipID` are read from
+   `phylogeneticTreeTipLabel`: it's deprecated, from a draft of the extension, but some datasets
+   were published with it and still use it. `gbifId` is that occurrence. If several occurrences reference the node, the
    lowest gbifID is used, and different taxonKeys among them are reported as a conflict.
 2. **From the label.** When no occurrence references the node, `gbifId` is empty and the label is
    interpreted as a scientific name and matched against the default checklist, e.g. `Felidae`

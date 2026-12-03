@@ -84,8 +84,8 @@ public class TreeParseResult implements Serializable {
     private Integer parentId;
 
     /**
-     * Label of the node, matched against the extension's phylogeneticTreeTipLabel. Null if it has
-     * none or it's a support value.
+     * Label of the node, matched against the extension's phylogeneticTreeTipID. Null if it has none
+     * or it's a support value.
      */
     private String label;
 

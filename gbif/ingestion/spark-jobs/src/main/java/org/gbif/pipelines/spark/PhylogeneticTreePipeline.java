@@ -42,16 +42,21 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.spark.api.java.function.FlatMapFunction;
 import org.apache.spark.api.java.function.MapFunction;
+import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoder;
 import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.Row;
+import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.StructType;
 import org.gbif.api.vocabulary.Extension;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.phylogeny.OccurrencePhylogenetic;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeLabel;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeReader;
 import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
@@ -220,22 +225,41 @@ public final class PhylogeneticTreePipeline {
   }
 
   /**
-   * The occurrences referencing any of the given labels. Only those can be linked, so only those
-   * are collected to the driver. left_semi keeps them without adding any column.
+   * The occurrences referencing any of the given node labels: same tip id and file, and same tree
+   * or no tree, as {@link PhylogeneticTreeBuilder#references}. Only those can be linked, so only
+   * those are collected to the driver. left_semi keeps them, once, without adding any column.
    */
-  private static List<OccurrencePhylogenetic> matchOccurrencesWithTreeLabels(
-      SparkSession spark, Supplier<Dataset<Occurrence>> occurrences, Set<String> labels) {
-    Dataset<OccurrencePhylogenetic> occurrencesWithPhylogeneticExtension =
+  static List<OccurrencePhylogenetic> matchOccurrencesWithTreeLabels(
+      SparkSession spark, Supplier<Dataset<Occurrence>> occurrences, Set<NodeLabel> labels) {
+    Dataset<OccurrencePhylogenetic> occurrence =
         mergeOccurrenceWithPhylogeneticExtension(occurrences.get());
-    Dataset<Row> labelRows =
-        spark.createDataset(new ArrayList<>(labels), Encoders.STRING()).toDF("label");
-    return occurrencesWithPhylogeneticExtension
-        .join(
-            labelRows,
-            occurrencesWithPhylogeneticExtension.col("tipId").equalTo(labelRows.col("label")),
-            "left_semi")
-        .as(PHYLOGENETIC_MATCH)
-        .collectAsList();
+    Dataset<Row> label = nodeLabels(spark, labels);
+    // a null tree name, of an unnamed tree, equals nothing: only occurrences without tree match it
+    Column sameTree =
+        occurrence
+            .col("treeName")
+            .isNull()
+            .or(occurrence.col("treeName").equalTo(label.col("treeName")));
+    Column references =
+        occurrence
+            .col("tipId")
+            .equalTo(label.col("label"))
+            .and(occurrence.col("fileName").equalTo(label.col("fileName")))
+            .and(sameTree);
+    return occurrence.join(label, references, "left_semi").as(PHYLOGENETIC_MATCH).collectAsList();
+  }
+
+  private static Dataset<Row> nodeLabels(SparkSession spark, Set<NodeLabel> labels) {
+    StructType schema =
+        new StructType()
+            .add("fileName", DataTypes.StringType)
+            .add("treeName", DataTypes.StringType)
+            .add("label", DataTypes.StringType);
+    List<Row> rows =
+        labels.stream()
+            .map(label -> RowFactory.create(label.fileName(), label.treeName(), label.label()))
+            .toList();
+    return spark.createDataFrame(rows, schema);
   }
 
   /**

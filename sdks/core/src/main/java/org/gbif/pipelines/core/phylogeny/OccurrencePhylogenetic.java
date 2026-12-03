@@ -2,6 +2,7 @@ package org.gbif.pipelines.core.phylogeny;
 
 import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_FILE_NAME;
 import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_NAME;
+import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_TIP_ID;
 import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_TIP_LABEL;
 
 import java.io.Serial;
@@ -55,17 +56,27 @@ public class OccurrencePhylogenetic implements Serializable {
       ExtendedRecord verbatim, String gbifId, MultiTaxonRecord taxon) {
     PhylogenyTaxonomy taxonomy = PhylogenyTaxonomy.of(taxon);
     return rows(verbatim).stream()
-        .filter(row -> trimToNull(row.get(PHYLOGENETIC_TREE_TIP_LABEL)) != null)
+        .filter(row -> tipId(row) != null)
         .map(
             row ->
                 OccurrencePhylogenetic.builder()
                     .gbifId(gbifId)
                     .fileName(trimToNull(row.get(PHYLOGENETIC_TREE_FILE_NAME)))
                     .treeName(trimToNull(row.get(PHYLOGENETIC_TREE_NAME)))
-                    .tipId(trimToNull(row.get(PHYLOGENETIC_TREE_TIP_LABEL)))
+                    .tipId(tipId(row))
                     .taxonomy(taxonomy)
                     .build())
         .toList();
+  }
+
+  /**
+   * phylogeneticTreeTipID or, if the row has none, phylogeneticTreeTipLabel: deprecated, from a
+   * draft of the extension, but some datasets still use it, see {@link
+   * PhylogeneticMaterialCitationTerms#PHYLOGENETIC_TREE_TIP_LABEL}.
+   */
+  private static String tipId(Map<String, String> row) {
+    String tipId = trimToNull(row.get(PHYLOGENETIC_TREE_TIP_ID));
+    return tipId != null ? tipId : trimToNull(row.get(PHYLOGENETIC_TREE_TIP_LABEL));
   }
 
   private static List<Map<String, String>> rows(ExtendedRecord verbatim) {

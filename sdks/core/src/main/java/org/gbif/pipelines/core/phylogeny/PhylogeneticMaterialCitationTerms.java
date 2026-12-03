@@ -15,7 +15,16 @@ public final class PhylogeneticMaterialCitationTerms {
 
   private static final String NS = "http://rs.gbif.org/terms/1.0/";
 
-  /** The label of the tip on the phylogenetic tree. Required. */
+  /** The identifier of the tip on the phylogenetic tree, its label in the file. Required. */
+  public static final String PHYLOGENETIC_TREE_TIP_ID = NS + "phylogeneticTreeTipID";
+
+  /**
+   * Deprecated: the tip's term in a draft of the extension, replaced by {@link
+   * #PHYLOGENETIC_TREE_TIP_ID} in the published version. It isn't in the extension anymore, but
+   * some datasets were published with the draft and still use it, e.g. 3a1ca64a and 93c64cf4 on the
+   * test environment, so it's read when a row has no {@link #PHYLOGENETIC_TREE_TIP_ID}. Remove it
+   * once those datasets are republished with the current term.
+   */
   public static final String PHYLOGENETIC_TREE_TIP_LABEL = NS + "phylogeneticTreeTipLabel";
 
   /** The filename of the phylogenetic tree. Required. */

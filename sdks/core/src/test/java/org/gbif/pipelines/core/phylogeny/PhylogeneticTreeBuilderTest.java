@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeLabel;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeRow;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.NodeType;
@@ -224,6 +225,30 @@ public class PhylogeneticTreeBuilderTest {
   }
 
   @Test
+  public void occurrencesAreReadByFileTreeAndLabelTest() {
+    List<Set<NodeLabel>> calls = new ArrayList<>();
+
+    PhylogeneticTreeBuilder.build(
+        files(
+            tip("cats.nex", "tree1", "Puma"),
+            tip("cats.nex", "tree1", "Puma"),
+            tip("dogs.nwk", null, "Canis")),
+        labels -> {
+          calls.add(labels);
+          return List.of();
+        },
+        eachLabel(label -> NO_MATCH));
+
+    // distinct, with the file and tree each occurrence must name
+    Assert.assertEquals(
+        List.of(
+            Set.of(
+                new NodeLabel("cats.nex", "tree1", "Puma"),
+                new NodeLabel("dogs.nwk", null, "Canis"))),
+        calls);
+  }
+
+  @Test
   public void onlyUnlabelledNodesDoesNotReadOccurrencesTest() {
     List<PhylogeneticTree> result =
         PhylogeneticTreeBuilder.build(
@@ -397,9 +422,17 @@ public class PhylogeneticTreeBuilderTest {
   }
 
   /** Like the Spark join: the occurrences referencing the given labels */
-  private static Function<Set<String>, List<OccurrencePhylogenetic>> occurrencesOf(
+  private static Function<Set<NodeLabel>, List<OccurrencePhylogenetic>> occurrencesOf(
       List<OccurrencePhylogenetic> occurrences) {
-    return labels -> occurrences.stream().filter(c -> labels.contains(c.getTipId())).toList();
+    return labels ->
+        occurrences.stream()
+            .filter(c -> labels.stream().anyMatch(label -> references(c, label)))
+            .toList();
+  }
+
+  private static boolean references(OccurrencePhylogenetic occurrence, NodeLabel label) {
+    return label.label().equals(occurrence.getTipId())
+        && PhylogeneticTreeBuilder.references(occurrence, label.fileName(), label.treeName());
   }
 
   private static TreeNode tip(String fileName, String treeName, String label) {

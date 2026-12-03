@@ -114,6 +114,14 @@ public final class PhylogeneticTreeBuilder {
   /** A tree of a file, by index: trees can have no name, or the same one */
   private record TreeKey(String fileName, int treeIndex) {}
 
+  /**
+   * What an occurrence must name to reference a node: its file, its tree (or no tree, see {@link
+   * #matchesTree}) and its label as tip id.
+   *
+   * @param treeName null for a tree without a name
+   */
+  public record NodeLabel(String fileName, String treeName, String label) {}
+
   /** Occurrences listed in a conflict message, a node can be referenced by thousands */
   static final int MAX_OCCURRENCES_LISTED = 10;
 
@@ -128,9 +136,10 @@ public final class PhylogeneticTreeBuilder {
 
   /**
    * @param files tree side: the parsed tree files published with the dataset
-   * @param matchOccurrencesWithTreeLabels occurrence side: the occurrences with any of the given
-   *     labels as tip id, whatever file or tree they name. Called once, with the distinct labels of
-   *     the nodes, and not called when there are no labelled nodes.
+   * @param matchOccurrencesWithTreeLabels occurrence side: the occurrences referencing any of the
+   *     given node labels, by file, tree and tip id as in {@link #matchesTree}, so only those are
+   *     read. Called once, with the distinct labels of the nodes, and not called when there are no
+   *     labelled nodes.
    * @param matchLabels taxonomy of each given label, for the labelled nodes no occurrence
    *     references. Called once, with their distinct labels, and not called when every labelled
    *     node is linked.
@@ -138,7 +147,7 @@ public final class PhylogeneticTreeBuilder {
    */
   public static List<PhylogeneticTree> build(
       List<TreeParseResult> files,
-      Function<Set<String>, List<OccurrencePhylogenetic>> matchOccurrencesWithTreeLabels,
+      Function<Set<NodeLabel>, List<OccurrencePhylogenetic>> matchOccurrencesWithTreeLabels,
       Function<Set<String>, Map<String, PhylogenyTaxonomy>> matchLabels) {
 
     // every tree, in file order
@@ -154,12 +163,16 @@ public final class PhylogeneticTreeBuilder {
 
     List<TreeNode> nodes = files.stream().flatMap(file -> file.getNodes().stream()).toList();
 
-    // get tree labels
-    Set<String> labels =
-        nodes.stream().map(TreeNode::getLabel).filter(Objects::nonNull).collect(Collectors.toSet());
+    // get tree labels, with their file and tree
+    Set<NodeLabel> labels =
+        nodes.stream()
+            .filter(node -> node.getLabel() != null)
+            .map(node -> new NodeLabel(node.getFileName(), node.getTreeName(), node.getLabel()))
+            .collect(Collectors.toSet());
 
-    // get labels that have a corresponding occurrence, the occurrences aren't read if there are
-    // none
+    // get the occurrences referencing them, the occurrences aren't read if there are none. An
+    // occurrence without tree name references the label in every tree of the file, so it's
+    // filtered again for each node
     Map<String, List<OccurrencePhylogenetic>> occurrencesByLabel =
         labels.isEmpty()
             ? Map.of()
@@ -233,9 +246,17 @@ public final class PhylogeneticTreeBuilder {
    * {@code cats.nex}.
    */
   private static boolean matchesTree(OccurrencePhylogenetic occurrence, TreeNode node) {
-    return Objects.equals(occurrence.getFileName(), node.getFileName())
-        && (occurrence.getTreeName() == null
-            || occurrence.getTreeName().equals(node.getTreeName()));
+    return references(occurrence, node.getFileName(), node.getTreeName());
+  }
+
+  /**
+   * Whether the occurrence's extension row points to a tree: same file and same tree name, or no
+   * tree name. The same rule as {@link #matchesTree}, for the occurrence side.
+   */
+  public static boolean references(
+      OccurrencePhylogenetic occurrence, String fileName, String treeName) {
+    return Objects.equals(occurrence.getFileName(), fileName)
+        && (occurrence.getTreeName() == null || occurrence.getTreeName().equals(treeName));
   }
 
   private static boolean haveDifferentTaxonKeys(List<OccurrencePhylogenetic> occurrences) {

@@ -2,6 +2,7 @@ package org.gbif.pipelines.core.phylogeny;
 
 import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_FILE_NAME;
 import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_NAME;
+import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_TIP_ID;
 import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_TIP_LABEL;
 
 import java.util.Arrays;
@@ -82,6 +83,24 @@ public class OccurrencePhylogeneticTest {
   }
 
   @Test
+  public void draftTipLabelTest() {
+    // published with the draft term
+    Map<String, String> draft = new HashMap<>();
+    draft.put(PHYLOGENETIC_TREE_TIP_LABEL, "Puma");
+    draft.put(PHYLOGENETIC_TREE_FILE_NAME, "cats.nex");
+    // both, the current term wins
+    Map<String, String> both = row("Felis", "cats.nex", null);
+    both.put(PHYLOGENETIC_TREE_TIP_LABEL, "ignored");
+
+    List<OccurrencePhylogenetic> occurrences =
+        OccurrencePhylogenetic.from(verbatim(draft, both), "1", null);
+
+    Assert.assertEquals(
+        List.of("Puma", "Felis"),
+        occurrences.stream().map(OccurrencePhylogenetic::getTipId).toList());
+  }
+
+  @Test
   public void noExtensionTest() {
     // no extension
     Assert.assertTrue(
@@ -99,7 +118,7 @@ public class OccurrencePhylogeneticTest {
 
   private static Map<String, String> row(String tipId, String fileName, String treeName) {
     Map<String, String> row = new HashMap<>();
-    row.put(PHYLOGENETIC_TREE_TIP_LABEL, tipId);
+    row.put(PHYLOGENETIC_TREE_TIP_ID, tipId);
     if (fileName != null) {
       row.put(PHYLOGENETIC_TREE_FILE_NAME, fileName);
     }
