@@ -34,13 +34,16 @@ by the next one. The registry serves the latest complete attempt.
 Once an attempt is complete, the older attempts of the dataset and their `_tmp` folders are
 deleted, so only the latest is kept. If a run fails before, nothing is deleted and the previous
 trees are still served. Registry calls are retried on connection errors, responses that can't be
-parsed, 5xx, 408 and 429 (`gbifApi.retryConfig`, 3 attempts by default); a file that still can't be downloaded fails the run,
-so an outage doesn't replace good trees. A file that can't be parsed is written as not valid. Newer
-attempts (when an old one is rerun) and folders that aren't an attempt are left alone.
+parsed, 5xx, 408 and 429 (`gbifApi.retryConfig`, 3 attempts by default); a file that still can't be
+downloaded fails the run, so an outage doesn't replace good trees. A file that can't be parsed is
+written as not valid. Newer attempts (when an old one is rerun) and folders that aren't an attempt
+are left alone.
 
-A run without trees writes nothing and deletes the dataset's folder, every attempt, so a dataset
+A run without trees writes no trees and deletes the dataset's folder, every attempt, so a dataset
 that stops publishing its trees doesn't keep serving the old CSVs. When the registry has no archive
-of the dataset (404), nothing is written or deleted.
+of the dataset (404), nothing is written to the output folder or deleted from it, so the trees of
+earlier attempts are kept. In both cases `phylogeny.yml` is still written, with all counts 0, see
+[Metrics](#metrics).
 
 Files are parsed as published, without repairs, so a file is valid here when the registry can parse
 it too. Trees are named as the registry lists them: the name written in the file, exactly (Nexus
@@ -136,7 +139,8 @@ shows it (`name`):
 
 ## Metrics
 
-`phylogeny.yml` in the interpretation's attempt directory, all 0 for a dataset without trees.
+`phylogeny.yml` in the interpretation's attempt directory, written on every run that doesn't fail.
+All 0 for a dataset without trees, or when the registry has no archive of it (404).
 `phylogenyNodesCount` counts every node, the match counts only labelled ones:
 
 ```yaml
