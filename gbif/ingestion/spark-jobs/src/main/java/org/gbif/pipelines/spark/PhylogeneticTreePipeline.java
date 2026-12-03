@@ -93,6 +93,9 @@ public final class PhylogeneticTreePipeline {
   /** Counts of the step, in the attempt directory like the metrics of the other steps */
   public static final String METRICS_FILENAME = "phylogeny.yml";
 
+  /** Warning of a file the registry lists as valid but can't be parsed here */
+  static final String VALID_IN_REGISTRY = "The registry reads the file as valid";
+
   private static final Encoder<OccurrencePhylogenetic> PHYLOGENETIC_MATCH =
       Encoders.bean(OccurrencePhylogenetic.class);
 
@@ -315,32 +318,37 @@ public final class PhylogeneticTreePipeline {
   }
 
   /**
-   * Downloads and parses a file. Connection errors and 5xx responses are retried by the client, a
-   * download that still fails fails the run, so an outage doesn't replace the trees of the previous
-   * attempt. The registry serves files it can't parse too, those are returned as invalid by the
-   * reader.
+   * Downloads and parses a file the registry lists as valid. Connection errors and 5xx responses
+   * are retried by the client, a download that still fails fails the run, so an outage doesn't
+   * replace the trees of the previous attempt.
    */
   private static TreeParseResult download(
       MetadataServiceClient registry, String datasetKey, PhylogenyFile file) {
+    if (!file.isValid()) {
+      return notValidInRegistry(file);
+    }
     String content = registry.getPhylogenyFileContent(datasetKey, file.getFileName());
     TreeParseResult result =
         PhylogeneticTreeReader.read(file.getFileName(), file.getFormat(), content);
-    if (result.isValid() != file.isValid()) {
-      String disagreement = disagreement(file);
-      log.warn("{} of {}: {}", file.getFileName(), datasetKey, disagreement);
-      result.getWarnings().add(disagreement);
+    // both use forester, so they should agree. A format pipelines doesn't support, e.g. phyloXML,
+    // isn't a disagreement
+    boolean supported = result.getFormat() != null;
+    if (supported && !result.isValid()) {
+      log.warn("{} of {}: {}", file.getFileName(), datasetKey, VALID_IN_REGISTRY);
+      result.getWarnings().add(VALID_IN_REGISTRY);
     }
     return result;
   }
 
   /**
-   * E.g. "The registry reads the file as not valid: failed to parse number from ...". Both use
-   * forester, so they should agree; if not, the CSVs may differ from what the registry serves.
+   * A file the registry can't parse, not downloaded: it parses with the same forester, so it
+   * couldn't be parsed here either. Its error is the registry's.
    */
-  static String disagreement(PhylogenyFile file) {
-    return file.isValid()
-        ? "The registry reads the file as valid"
-        : "The registry reads the file as not valid: " + file.getError();
+  static TreeParseResult notValidInRegistry(PhylogenyFile file) {
+    TreeParseResult result =
+        TreeParseResult.builder().fileName(file.getFileName()).format(file.getFormat()).build();
+    result.getErrors().add(file.getError() != null ? file.getError() : "Not valid in the registry");
+    return result;
   }
 
   private static List<PhylogeneticTree> selectFileTrees(

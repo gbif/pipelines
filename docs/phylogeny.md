@@ -120,12 +120,15 @@ shows it (`name`):
 ```
 
 - `isValid`: as in the registry's listing; `false` when the file couldn't be parsed (skipped: no
-  CSVs, `trees` is empty, `warnings` has the errors).
+  CSVs, `trees` is empty, `warnings` has the errors). A file the registry lists as not valid isn't
+  downloaded, since it parses with the same forester: its `error` is the warning.
 - `tips` and `internalNodes` count every node; `matchedByOccurrence`, `matchedByTaxonomy` and
   `unmatched` only the labelled ones.
 - `warnings`: parse problems, repeated labels, trees without labelled nodes and conflicts (the
-  first 100; the `conflicts` counts are exact). Also when the registry's listing disagrees on
-  `isValid`, with the registry's `error`: both use the same parser, so they should agree.
+  first 100; the `conflicts` counts are exact). Also `The registry reads the file as valid` when the
+  registry lists a file as valid but it can't be parsed here: both use the same parser, so it
+  shouldn't happen. Not for a format pipelines doesn't support (phyloXML), which is only
+  `Unsupported format`.
 
 ## Metrics
 

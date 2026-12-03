@@ -272,6 +272,8 @@ public class PhylogeneticTreeReaderTest {
 
     Assert.assertFalse(result.isValid());
     Assert.assertEquals(Collections.singletonList("Empty file"), result.getErrors());
+    // the format is supported, the file is empty
+    Assert.assertEquals("NEWICK", result.getFormat());
   }
 
   @Test

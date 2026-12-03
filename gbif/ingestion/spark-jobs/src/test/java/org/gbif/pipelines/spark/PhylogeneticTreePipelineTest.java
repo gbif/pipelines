@@ -211,11 +211,62 @@ class PhylogeneticTreePipelineTest {
   }
 
   @Test
-  void disagreementTest() {
-    PhylogenyFile invalid = PhylogenyFile.builder().valid(false).error("bad number").build();
+  void unsupportedFormatIsNotADisagreementTest(@TempDir Path dir) throws Exception {
+    PhylogeneticTreePipeline.run(
+        spark,
+        dir.toString(),
+        DATASET_KEY,
+        ATTEMPT,
+        PhylogeneticTreePipelineTest::notRead,
+        // valid for the registry, not supported here
+        registry(Map.of("tree.xml", "<phyloxml><phylogeny/></phyloxml>")),
+        PhylogeneticTreePipelineTest::matchLabel);
+
+    PhylogenyFileMetadata xml = metadata(dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/tree.xml"));
+    assertFalse(xml.isValid());
+    assertEquals(List.of("File skipped: Unsupported format: PHYLOXML"), xml.getWarnings());
+  }
+
+  @Test
+  void notValidInRegistryIsNotDownloadedTest(@TempDir Path dir) throws Exception {
+    MetadataServiceClient registry =
+        new MetadataServiceClient() {
+          @Override
+          public Optional<List<PhylogenyFile>> getPhylogenyFiles(String datasetKey) {
+            PhylogenyFile file =
+                PhylogenyFile.builder()
+                    .fileName("global_tree.nex")
+                    .format("NEXUS")
+                    .valid(false)
+                    .error("failed to parse number from \"1.88e_05\"")
+                    .build();
+            return Optional.of(List.of(file));
+          }
+
+          @Override
+          public String getPhylogenyFileContent(String datasetKey, String fileName) {
+            throw new AssertionError("A file not valid in the registry must not be downloaded");
+          }
+        };
+
+    Map<String, Long> metrics =
+        PhylogeneticTreePipeline.run(
+            spark,
+            dir.toString(),
+            DATASET_KEY,
+            ATTEMPT,
+            PhylogeneticTreePipelineTest::notRead,
+            registry,
+            PhylogeneticTreePipelineTest::matchLabel);
+
+    // as if it had been parsed here: skipped with the registry's error
+    PhylogenyFileMetadata metadata =
+        metadata(dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/global_tree.nex"));
+    assertFalse(metadata.isValid());
+    assertEquals("NEXUS", metadata.getFormat());
     assertEquals(
-        "The registry reads the file as not valid: bad number",
-        PhylogeneticTreePipeline.disagreement(invalid));
+        List.of("File skipped: failed to parse number from \"1.88e_05\""), metadata.getWarnings());
+    assertEquals(1L, metrics.get(PHYLOGENY_INVALID_FILES_COUNT));
   }
 
   @Test
@@ -365,7 +416,8 @@ class PhylogeneticTreePipelineTest {
         new MetadataServiceClient() {
           @Override
           public Optional<List<PhylogenyFile>> getPhylogenyFiles(String datasetKey) {
-            return Optional.of(List.of(PhylogenyFile.builder().fileName(NEWICK_FILE).build()));
+            return Optional.of(
+                List.of(PhylogenyFile.builder().fileName(NEWICK_FILE).valid(true).build()));
           }
 
           @Override
@@ -485,6 +537,14 @@ class PhylogeneticTreePipelineTest {
         : new PhylogenyTaxonomy(null, null, "TAXON_MATCH_NONE");
   }
 
+  /** The format the registry lists for the file */
+  private static String format(String fileName) {
+    if (fileName.endsWith(".xml")) {
+      return "PHYLOXML";
+    }
+    return fileName.endsWith(".nex") ? "NEXUS" : "NEWICK";
+  }
+
   private static MetadataServiceClient registry(Map<String, String> files) {
     return new MetadataServiceClient() {
       @Override
@@ -496,7 +556,7 @@ class PhylogeneticTreePipelineTest {
                     f ->
                         PhylogenyFile.builder()
                             .fileName(f)
-                            .format(f.endsWith(".nex") ? "NEXUS" : "NEWICK")
+                            .format(format(f))
                             // the registry can read every file
                             .valid(true)
                             .build())

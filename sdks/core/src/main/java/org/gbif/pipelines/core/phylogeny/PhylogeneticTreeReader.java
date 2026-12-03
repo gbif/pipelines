@@ -59,11 +59,12 @@ public final class PhylogeneticTreeReader {
       return result;
     }
 
+    result.setFormat(treeFormat);
+
     if (content == null || content.trim().isEmpty()) {
       result.getErrors().add("Empty file");
       return result;
     }
-    result.setFormat(treeFormat);
 
     try {
       fillTrees(result, parse(content, parser));
