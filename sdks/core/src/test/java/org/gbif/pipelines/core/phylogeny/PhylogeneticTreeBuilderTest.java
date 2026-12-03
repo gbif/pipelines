@@ -109,7 +109,7 @@ public class PhylogeneticTreeBuilderTest {
     PhylogeneticTree tree = tree(result, "cats.nex", "tree1");
     Assert.assertEquals("10", row(tree, "Puma").taxonomy().getTaxonKey());
     Assert.assertEquals(
-        Collections.singletonList(
+        Collections.singleton(
             "Node 'Puma' in tree 'tree1' is referenced by occurrences with different taxonKeys: "
                 + "999 (taxonKey 10), 1001 (taxonKey 10), 1002 (taxonKey 20); using 999"),
         tree.getConflicts());
@@ -129,7 +129,8 @@ public class PhylogeneticTreeBuilderTest {
                 "cats.nex",
                 "tree1")
             .getConflicts()
-            .get(0);
+            .iterator()
+            .next();
     Assert.assertTrue(conflict.contains("1 (taxonKey 20), 2 (taxonKey 10)"));
     Assert.assertTrue(conflict.contains("10 (taxonKey 10) and 15 more; using 1"));
     Assert.assertFalse(conflict.contains("11 (taxonKey"));

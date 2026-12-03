@@ -10,7 +10,6 @@ import org.gbif.pipelines.core.ws.metadata.response.PhylogenyFile;
 import retrofit2.Call;
 import retrofit2.http.GET;
 import retrofit2.http.Path;
-import retrofit2.http.Streaming;
 
 /** retro client for gbif services. */
 public interface MetadataService {
@@ -67,7 +66,6 @@ public interface MetadataService {
    * @param fileName name of the file as listed by {@link #getPhylogenyFiles(String)}
    * @return raw content of the tree file (Newick or Nexus)
    */
-  @Streaming
   @GET("/v1/experimental/dataset/{datasetKey}/phylogeny/{fileName}")
   Call<ResponseBody> getPhylogenyFile(
       @Path("datasetKey") String datasetKey, @Path("fileName") String fileName);

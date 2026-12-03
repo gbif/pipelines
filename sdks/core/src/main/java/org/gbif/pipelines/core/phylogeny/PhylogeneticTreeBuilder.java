@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -75,7 +76,8 @@ public final class PhylogeneticTreeBuilder {
     /** One per node, in the order of the tree */
     private final List<NodeRow> rows = new ArrayList<>();
 
-    private final List<String> conflicts = new ArrayList<>();
+    /** In the order found, once each: a label repeated in the tree gives one conflict */
+    private final Set<String> conflicts = new LinkedHashSet<>();
 
     /** Nodes referenced by an occurrence, with the taxonomy of the occurrence */
     private long matchedByOccurrence;
@@ -216,10 +218,7 @@ public final class PhylogeneticTreeBuilder {
       PhylogeneticTree tree, TreeNode node, List<OccurrencePhylogenetic> occurrencePhylogenetics) {
     tree.addLinked(node, occurrencePhylogenetics.get(0));
     if (haveDifferentTaxonKeys(occurrencePhylogenetics)) {
-      String conflict = conflictMessage(node, occurrencePhylogenetics);
-      if (!tree.getConflicts().contains(conflict)) {
-        tree.getConflicts().add(conflict);
-      }
+      tree.getConflicts().add(conflictMessage(node, occurrencePhylogenetics));
     }
   }
 
