@@ -100,7 +100,7 @@ public class AirflowSparkLauncher {
 
   @SneakyThrows
   public Optional<Status> getStatusByName(String dagId) {
-    JsonNode jsonStatus = Retry.decorateFunction(AIRFLOW_RETRY, airflowClient::getRun).apply(dagId);
+    JsonNode jsonStatus = Retry.decorateFunction(AIRFLOW_RETRY, this::getRunWithState).apply(dagId);
     String status = jsonStatus.get("state").asText();
 
     if ("queued".equalsIgnoreCase(status)
@@ -123,5 +123,19 @@ public class AirflowSparkLauncher {
       return Optional.of(Status.FAILED);
     }
     return Optional.empty();
+  }
+
+  /**
+   * Fetches the DAG run and fails (retryably) if Airflow returned a body without a "state", e.g. a
+   * 404/401 problem response such as {"detail": ..., "status": 404, "title": ...}.
+   */
+  private JsonNode getRunWithState(String dagId) {
+    JsonNode jsonStatus = airflowClient.getRun(dagId);
+    if (jsonStatus == null || !jsonStatus.hasNonNull("state")) {
+      log.warn("Airflow DAG run {} response has no 'state': {}", dagId, jsonStatus);
+      throw new PipelinesException(
+          "Airflow DAG run " + dagId + " response has no 'state': " + jsonStatus);
+    }
+    return jsonStatus;
   }
 }
