@@ -24,6 +24,19 @@
     <springdoc-openapi-ui.version>2.8.14</springdoc-openapi-ui.version>
   </properties>
 
+  <dependencyManagement>
+    <dependencies>
+      <!-- Keep the Prometheus model, config, and exporters on the same release. -->
+      <dependency>
+        <groupId>io.prometheus</groupId>
+        <artifactId>prometheus-metrics-bom</artifactId>
+        <version>${prometheus-metrics.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
   <build>
     <resources>
       <resource>
