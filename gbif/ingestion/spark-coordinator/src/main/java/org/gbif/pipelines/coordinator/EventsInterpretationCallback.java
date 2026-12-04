@@ -17,6 +17,7 @@ import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.spark.EventInterpretationPipeline;
 import org.gbif.pipelines.spark.OccurrenceInterpretationPipeline;
 import org.gbif.pipelines.util.CleanupUtil;
+import org.gbif.pipelines.util.S3CopyUtil;
 import org.gbif.pipelines.util.SparkConfUtil;
 
 @Slf4j
@@ -67,6 +68,19 @@ public class EventsInterpretationCallback
         fileSystem,
         message.getDatasetUuid().toString(),
         Set.of(message.getAttempt().toString()));
+  }
+
+  /**
+   * On successful completion, copy the simple event output to S3. Only attempted when an S3
+   * configuration is present.
+   */
+  @Override
+  protected void onSuccess(PipelinesEventsMessage message) {
+    if (!S3CopyUtil.isConfigured(pipelinesConfig)) {
+      return;
+    }
+    S3CopyUtil.copyEventToS3(
+        pipelinesConfig, fileSystem, message.getDatasetUuid().toString(), message.getAttempt());
   }
 
   @Override

@@ -3,8 +3,6 @@ package org.gbif.pipelines.util;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,21 +29,19 @@ import software.amazon.awssdk.services.s3.model.PutObjectRequest;
  * Copies pipeline outputs from the pipelines filesystem (HDFS) to an S3 bucket using the layout
  *
  * <pre>
- *   &lt;datasetUUID&gt;/&lt;attempt&gt;/Occurrence/...
- *   &lt;datasetUUID&gt;/&lt;attempt&gt;/Event/...
+ *   &lt;datasetUUID&gt;/&lt;attempt&gt;/Occurrence/...   (occurrence pipelines)
+ *   &lt;datasetUUID&gt;/&lt;attempt&gt;/Event/...        (event pipelines)
  * </pre>
  */
 @Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class S3CopyUtil {
 
-  /** Source directory (relative to the attempt directory) mapped to the S3 folder name */
-  private static final Map<String, String> DIRECTORIES = new LinkedHashMap<>();
+  /** S3 folder name for simple occurrence output */
+  public static final String OCCURRENCE_FOLDER = "Occurrence";
 
-  static {
-    DIRECTORIES.put(Directories.SIMPLE_OCCURRENCE, "Occurrence");
-    DIRECTORIES.put(Directories.SIMPLE_EVENT, "Event");
-  }
+  /** S3 folder name for simple event output */
+  public static final String EVENT_FOLDER = "Event";
 
   /**
    * @return true if an S3 configuration with a bucket is present
@@ -55,12 +51,33 @@ public class S3CopyUtil {
   }
 
   /**
-   * Copies the simple occurrence and simple event outputs for the given dataset attempt to the
-   * configured S3 bucket. Does nothing if S3 is not configured. Source directories that don't exist
-   * are skipped.
+   * Copies the simple occurrence output for the given dataset attempt to {@code
+   * <datasetUUID>/<attempt>/Occurrence} in the configured bucket. Does nothing if S3 is not
+   * configured or the source directory doesn't exist.
    */
-  public static void copyOutputsToS3(
+  public static void copyOccurrenceToS3(
       PipelinesConfig config, FileSystem fileSystem, String datasetId, Integer attempt) {
+    copyToS3(
+        config, fileSystem, datasetId, attempt, Directories.SIMPLE_OCCURRENCE, OCCURRENCE_FOLDER);
+  }
+
+  /**
+   * Copies the simple event output for the given dataset attempt to {@code
+   * <datasetUUID>/<attempt>/Event} in the configured bucket. Does nothing if S3 is not configured
+   * or the source directory doesn't exist.
+   */
+  public static void copyEventToS3(
+      PipelinesConfig config, FileSystem fileSystem, String datasetId, Integer attempt) {
+    copyToS3(config, fileSystem, datasetId, attempt, Directories.SIMPLE_EVENT, EVENT_FOLDER);
+  }
+
+  private static void copyToS3(
+      PipelinesConfig config,
+      FileSystem fileSystem,
+      String datasetId,
+      Integer attempt,
+      String sourceDirectory,
+      String targetFolder) {
 
     if (!isConfigured(config)) {
       log.debug("S3 copy not configured, skipping for dataset {}", datasetId);
@@ -69,16 +86,20 @@ public class S3CopyUtil {
 
     S3Config s3Config = config.getS3Config();
     try (S3Client s3 = createClient(s3Config)) {
-      for (Map.Entry<String, String> entry : DIRECTORIES.entrySet()) {
-        Path source =
-            new Path(
-                String.join(
-                    "/", config.getOutputPath(), datasetId, attempt.toString(), entry.getKey()));
-        String targetPrefix = String.join("/", datasetId, attempt.toString(), entry.getValue());
-        copyDirectory(s3, s3Config.getBucket(), fileSystem, source, targetPrefix);
-      }
+      Path source =
+          new Path(
+              String.join(
+                  "/", config.getOutputPath(), datasetId, attempt.toString(), sourceDirectory));
+      String targetPrefix = String.join("/", datasetId, attempt.toString(), targetFolder);
+      copyDirectory(s3, s3Config.getBucket(), fileSystem, source, targetPrefix);
     } catch (Exception ex) {
-      String msg = "Failed to copy outputs to S3 for dataset " + datasetId + " attempt " + attempt;
+      String msg =
+          "Failed to copy "
+              + sourceDirectory
+              + " to S3 for dataset "
+              + datasetId
+              + " attempt "
+              + attempt;
       if (s3Config.isFailOnError()) {
         throw new IllegalStateException(msg, ex);
       }
