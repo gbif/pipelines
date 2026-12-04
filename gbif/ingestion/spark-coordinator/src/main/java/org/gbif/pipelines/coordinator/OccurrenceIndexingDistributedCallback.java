@@ -60,15 +60,15 @@ public class OccurrenceIndexingDistributedCallback extends OccurrenceIndexingCal
   }
 
   /**
-   * On successful completion, copy the simple occurrence and event outputs to S3. Only attempted
-   * when an S3 configuration is present.
+   * On successful completion, copy the simple occurrence output to S3. Only attempted when an S3
+   * configuration is present.
    */
   @Override
   protected void onSuccess(PipelinesInterpretedMessage message) {
     if (!S3CopyUtil.isConfigured(pipelinesConfig)) {
       return;
     }
-    S3CopyUtil.copyOutputsToS3(
+    S3CopyUtil.copyOccurrenceToS3(
         pipelinesConfig, fileSystem, message.getDatasetUuid().toString(), message.getAttempt());
   }
 
