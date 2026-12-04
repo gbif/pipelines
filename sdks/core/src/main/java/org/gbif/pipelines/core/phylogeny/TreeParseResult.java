@@ -20,7 +20,10 @@ public class TreeParseResult implements Serializable {
 
   private String fileName;
 
-  /** Format the file was read as, upper case, e.g. NEXUS. Null if it isn't supported. */
+  /**
+   * Format of the file as the registry reports it, upper case, e.g. NEXUS, also when it isn't
+   * supported, e.g. PHYLOXML. Null if the registry reports none.
+   */
   private String format;
 
   /** Whether the file could be parsed, if not {@link #errors} says why */

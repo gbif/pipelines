@@ -290,6 +290,7 @@ public class PhylogeneticTreeReaderTest {
     TreeParseResult result = PhylogeneticTreeReader.read("a.nwk", null, "(A:0.1,B:0.2);");
 
     Assert.assertFalse(result.isValid());
+    Assert.assertNull(result.getFormat());
     Assert.assertEquals(Collections.singletonList("Unsupported format: null"), result.getErrors());
   }
 
@@ -300,10 +301,20 @@ public class PhylogeneticTreeReaderTest {
             "tree.xml", "PHYLOXML", "<?xml version=\"1.0\"?><phyloxml><phylogeny/></phyloxml>");
 
     Assert.assertFalse(result.isValid());
-    Assert.assertNull(result.getFormat());
+    // kept, so the metadata says which format it was
+    Assert.assertEquals("PHYLOXML", result.getFormat());
     Assert.assertTrue(result.getNodes().isEmpty());
     Assert.assertEquals(
         Collections.singletonList("Unsupported format: PHYLOXML"), result.getErrors());
+  }
+
+  @Test
+  public void supportsTest() {
+    Assert.assertTrue(PhylogeneticTreeReader.supports("NEXUS"));
+    Assert.assertTrue(PhylogeneticTreeReader.supports(" newick "));
+    Assert.assertFalse(PhylogeneticTreeReader.supports("PHYLOXML"));
+    Assert.assertFalse(PhylogeneticTreeReader.supports(null));
+    Assert.assertFalse(PhylogeneticTreeReader.supports(" "));
   }
 
   @Test

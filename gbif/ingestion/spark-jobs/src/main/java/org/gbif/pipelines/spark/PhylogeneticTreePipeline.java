@@ -356,8 +356,7 @@ public final class PhylogeneticTreePipeline {
         PhylogeneticTreeReader.read(file.getFileName(), file.getFormat(), content);
     // both use forester, so they should agree. A format pipelines doesn't support, e.g. phyloXML,
     // isn't a disagreement
-    boolean supported = result.getFormat() != null;
-    if (supported && !result.isValid()) {
+    if (PhylogeneticTreeReader.supports(file.getFormat()) && !result.isValid()) {
       log.warn("{} of {}: {}", file.getFileName(), datasetKey, VALID_IN_REGISTRY);
       result.getWarnings().add(VALID_IN_REGISTRY);
     }

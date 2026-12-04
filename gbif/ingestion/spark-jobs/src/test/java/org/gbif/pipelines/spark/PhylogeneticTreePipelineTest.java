@@ -229,6 +229,7 @@ class PhylogeneticTreePipelineTest {
     PhylogenyFileMetadata xml = metadata(dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/tree.xml"));
     assertFalse(xml.isValid());
     assertEquals(List.of("File skipped: Unsupported format: PHYLOXML"), xml.getWarnings());
+    assertEquals("PHYLOXML", xml.getFormat());
   }
 
   @Test

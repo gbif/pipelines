@@ -50,16 +50,16 @@ public final class PhylogeneticTreeReader {
    * @param content raw content of the file
    */
   public static TreeParseResult read(String fileName, String format, String content) {
-    TreeParseResult result = TreeParseResult.builder().fileName(fileName).build();
+    String treeFormat = normalize(format);
+    // the format is kept even when it isn't supported, so the metadata says which one it was
+    TreeParseResult result =
+        TreeParseResult.builder().fileName(fileName).format(treeFormat).build();
 
-    String treeFormat = format == null ? "" : format.trim().toUpperCase(Locale.ROOT);
     PhylogenyParser parser = createParser(treeFormat);
     if (parser == null) {
       result.getErrors().add("Unsupported format: " + format);
       return result;
     }
-
-    result.setFormat(treeFormat);
 
     if (content == null || content.trim().isEmpty()) {
       result.getErrors().add("Empty file");
@@ -75,6 +75,16 @@ public final class PhylogeneticTreeReader {
     return result;
   }
 
+  /** Whether the format, named as the registry reports it, e.g. NEXUS or newick, can be read */
+  public static boolean supports(String format) {
+    return createParser(normalize(format)) != null;
+  }
+
+  /** Upper case, e.g. NEXUS, or null if there is none */
+  private static String normalize(String format) {
+    return format == null || format.isBlank() ? null : format.trim().toUpperCase(Locale.ROOT);
+  }
+
   /**
    * A new parser for the format, named as the registry reports it, or null if the format isn't
    * supported. To support a new format, add a case. Parsers must keep tip labels as they are (no
@@ -82,6 +92,9 @@ public final class PhylogeneticTreeReader {
    * extension's phylogeneticTreeTipID.
    */
   private static PhylogenyParser createParser(String format) {
+    if (format == null) {
+      return null;
+    }
     switch (format) {
       case "NEXUS":
         NexusPhylogeniesParser nexus = new NexusPhylogeniesParser();
