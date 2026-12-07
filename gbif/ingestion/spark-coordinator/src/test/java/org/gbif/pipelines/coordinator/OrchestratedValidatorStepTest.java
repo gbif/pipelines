@@ -17,7 +17,6 @@ import java.util.Set;
 import java.util.UUID;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
-import org.gbif.api.model.pipelines.StepType;
 import org.gbif.common.messaging.api.Message;
 import org.gbif.common.messaging.api.MessagePublisher;
 import org.gbif.common.messaging.api.messages.DwcDpToVerbatimMessage;
@@ -27,6 +26,7 @@ import org.gbif.orchestrator.api.step.Outcome;
 import org.gbif.orchestrator.api.step.OutputKeys;
 import org.gbif.orchestrator.api.step.StepCompleted;
 import org.gbif.orchestrator.api.step.StepHeader;
+import org.gbif.orchestrator.api.step.StepType;
 import org.gbif.pipelines.common.PipelinesVariables.Metrics;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.utils.MetricsUtil;
@@ -114,6 +114,27 @@ class OrchestratedValidatorStepTest {
       assertTrue(completed.diagnostic().contains("dwcdp-stage.yml"), completed.diagnostic());
       assertTrue(completed.reports().isEmpty());
     }
+  }
+
+  @Test
+  void withoutAHeaderTheOrchestratedOnlyStepIsIgnored(@TempDir Path tempDir) {
+    RecordingPublisher publisher = new RecordingPublisher();
+    List<DwcDpToVerbatimMessage> ran = new ArrayList<>();
+    ValidatorDwcDpToVerbatimCallback callback =
+        new ValidatorDwcDpToVerbatimCallback(config(tempDir), publisher, null) {
+          @Override
+          protected void runPipeline(DwcDpToVerbatimMessage message) {
+            ran.add(message);
+          }
+        };
+
+    DwcDpToVerbatimMessage plain = message(UUID.randomUUID(), true, true);
+    plain.setStepHeader(null);
+    callback.handleMessage(plain);
+
+    // not run, no reply, no next message, no validator-ws call
+    assertTrue(ran.isEmpty());
+    assertTrue(publisher.sent.isEmpty());
   }
 
   @Test

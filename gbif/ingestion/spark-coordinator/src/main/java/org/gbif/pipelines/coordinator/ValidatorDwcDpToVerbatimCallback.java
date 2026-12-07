@@ -8,20 +8,16 @@ import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.hadoop.fs.Path;
-import org.gbif.api.model.pipelines.InterpretationType.RecordType;
-import org.gbif.api.model.pipelines.StepType;
 import org.gbif.api.vocabulary.DatasetType;
 import org.gbif.common.messaging.api.MessagePublisher;
 import org.gbif.common.messaging.api.messages.DwcDpToVerbatimMessage;
-import org.gbif.common.messaging.api.messages.PipelinesVerbatimMessage;
-import org.gbif.common.messaging.api.messages.PipelinesVerbatimMessage.ValidationResult;
 import org.gbif.orchestrator.api.json.OrchestratorJson;
 import org.gbif.orchestrator.api.report.ReportTypes;
 import org.gbif.orchestrator.api.step.OutputKeys;
 import org.gbif.orchestrator.api.step.Report;
+import org.gbif.orchestrator.api.step.StepType;
 import org.gbif.pipelines.common.PipelinesException;
 import org.gbif.pipelines.common.PipelinesVariables.Metrics;
 import org.gbif.pipelines.common.PipelinesVariables.Pipeline;
@@ -34,7 +30,7 @@ import org.gbif.pipelines.spark.util.PathUtil;
 /** Converts staged DwC-DP data to verbatim records for the validator workflow. */
 @Slf4j
 public class ValidatorDwcDpToVerbatimCallback
-    extends ValidatorCallback<DwcDpToVerbatimMessage, PipelinesVerbatimMessage> {
+    extends OrchestratedValidatorCallback<DwcDpToVerbatimMessage> {
 
   private static final ObjectMapper JSON = OrchestratorJson.mapper();
 
@@ -44,7 +40,7 @@ public class ValidatorDwcDpToVerbatimCallback
   }
 
   @Override
-  protected StepType getStepType() {
+  protected StepType orchestratorStep() {
     return StepType.VALIDATOR_DWCDP_TO_VERBATIM;
   }
 
@@ -68,33 +64,6 @@ public class ValidatorDwcDpToVerbatimCallback
   @Override
   public Class<DwcDpToVerbatimMessage> getMessageClass() {
     return DwcDpToVerbatimMessage.class;
-  }
-
-  @Override
-  public PipelinesVerbatimMessage createOutgoingMessage(DwcDpToVerbatimMessage message) {
-    String datasetId = message.getDatasetUuid().toString();
-    long occurrenceCount =
-        readMetric(datasetId, message.getAttempt(), Metrics.ARCHIVE_TO_OCC_COUNT);
-    long eventCount = readMetric(datasetId, message.getAttempt(), Metrics.EVENT_CORE_RECORDS_COUNT);
-
-    ValidationResult validationResult =
-        new ValidationResult(false, true, false, occurrenceCount, eventCount);
-    DatasetType datasetType =
-        message.isContainsEvents() ? DatasetType.SAMPLING_EVENT : DatasetType.OCCURRENCE;
-
-    // The validator's next step consumes PipelinesVerbatimMessage, including for event-only data.
-    return new PipelinesVerbatimMessage(
-        message.getDatasetUuid(),
-        message.getAttempt(),
-        Set.of(RecordType.ALL.name()),
-        message.getPipelineSteps(),
-        null,
-        null,
-        null,
-        validationResult,
-        null,
-        message.getExecutionId(),
-        datasetType);
   }
 
   /**
