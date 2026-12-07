@@ -4,7 +4,7 @@
     <parent>
         <groupId>org.gbif.pipelines</groupId>
         <artifactId>ingestion</artifactId>
-        <version>4.0.56-SNAPSHOT</version>
+        <version>4.0.58-SNAPSHOT</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
@@ -71,6 +71,11 @@
         <dependency>
             <groupId>org.gbif</groupId>
             <artifactId>dwc-dp-common</artifactId>
+            <version>${dwc-dp-analyser.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.gbif</groupId>
+            <artifactId>dwc-dp-validator-dwcdp</artifactId>
             <version>${dwc-dp-analyser.version}</version>
         </dependency>
         <dependency>
