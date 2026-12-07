@@ -7,7 +7,7 @@ public enum FileFormat {
   TABULAR(true),
   SPREADSHEET(false),
   COLDP(true),
-  DWCDP(true);
+  DWCDP(true),;
 
   final boolean tabularBased;
 
