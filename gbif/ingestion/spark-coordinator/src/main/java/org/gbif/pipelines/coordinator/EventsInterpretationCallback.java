@@ -16,8 +16,8 @@ import org.gbif.common.messaging.api.messages.PipelinesEventsMessage;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.spark.EventInterpretationPipeline;
 import org.gbif.pipelines.spark.OccurrenceInterpretationPipeline;
+import org.gbif.pipelines.spark.util.S3Uploader;
 import org.gbif.pipelines.util.CleanupUtil;
-import org.gbif.pipelines.util.S3CopyUtil;
 import org.gbif.pipelines.util.SparkConfUtil;
 
 @Slf4j
@@ -76,10 +76,10 @@ public class EventsInterpretationCallback
    */
   @Override
   protected void onSuccess(PipelinesEventsMessage message) {
-    if (!S3CopyUtil.isConfigured(pipelinesConfig)) {
+    if (!S3Uploader.isConfigured(pipelinesConfig)) {
       return;
     }
-    S3CopyUtil.copyEventToS3(
+    S3Uploader.copyEventToS3(
         pipelinesConfig, fileSystem, message.getDatasetUuid().toString(), message.getAttempt());
   }
 

@@ -13,8 +13,8 @@ import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.spark.Directories;
 import org.gbif.pipelines.spark.IndexingPipeline;
 import org.gbif.pipelines.spark.util.IndexSettings;
+import org.gbif.pipelines.spark.util.S3Uploader;
 import org.gbif.pipelines.util.DistributedUtil;
-import org.gbif.pipelines.util.S3CopyUtil;
 
 @Slf4j
 public class OccurrenceIndexingDistributedCallback extends OccurrenceIndexingCallback {
@@ -65,10 +65,10 @@ public class OccurrenceIndexingDistributedCallback extends OccurrenceIndexingCal
    */
   @Override
   protected void onSuccess(PipelinesInterpretedMessage message) {
-    if (!S3CopyUtil.isConfigured(pipelinesConfig)) {
+    if (!S3Uploader.isConfigured(pipelinesConfig)) {
       return;
     }
-    S3CopyUtil.copyOccurrenceToS3(
+    S3Uploader.copyOccurrenceToS3(
         pipelinesConfig, fileSystem, message.getDatasetUuid().toString(), message.getAttempt());
   }
 
