@@ -14,8 +14,10 @@ public class PhylogenyConfig implements Serializable {
   boolean enabled = false;
 
   /**
-   * Base path of the output in the local file system, e.g. an NFS mount, not HDFS. One CSV per tree
-   * and a metadata.json per tree file.
+   * Optional base path of the output, in any Hadoop file system, e.g. {@code
+   * hdfs://ha-nn/phylogeny}. If not set, the interpretation's outputPath, so the trees are in a
+   * {@code phylogenetics} folder of the attempt, next to simple_occurrence. One CSV per tree and a
+   * metadata.json per tree file, read by the registry to serve them.
    */
   String outputPath;
 }

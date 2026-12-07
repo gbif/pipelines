@@ -13,23 +13,27 @@
  */
 package org.gbif.pipelines.spark;
 
+import static org.gbif.pipelines.spark.Directories.PHYLOGENETICS;
+
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.FileStatus;
+import org.apache.hadoop.fs.FileSystem;
+import org.apache.hadoop.fs.LocalFileSystem;
+import org.apache.hadoop.fs.Path;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeRow;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata;
@@ -41,25 +45,32 @@ import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 import org.gbif.pipelines.spark.util.MapperUtil;
 
 /**
- * Writes the output of {@link PhylogeneticTreePipeline} for one attempt to the local file system
- * (e.g. an NFS mount, so a web service can serve the files), one folder per tree file:
+ * Writes the output of {@link PhylogeneticTreePipeline} for one attempt, through Hadoop's file
+ * system: HDFS in the cluster, where the registry reads it to serve the files, or the local one in
+ * tests, see {@link #fileSystem}. One folder per tree file:
  *
  * <pre>
- * {phylogenyConfig.outputPath}/{datasetKey}/{attempt}/
- *   _SUCCESS            the attempt is complete and can be served
- *   global_tree.nex/
- *     0.csv             one CSV per tree in the file, named by its position, as the registry's index
- *     1.csv
- *     metadata.json     status of the file, warnings and counts, see PhylogenyFileMetadata
+ * {outputPath}/{datasetKey}/{attempt}/
+ *   simple_occurrence/    and the other output of the interpretation
+ *   phylogenetics/
+ *     _SUCCESS            the trees are complete and can be served
+ *     global_tree.nex/
+ *       0.csv             one CSV per tree in the file, named by its position, as the registry's index
+ *       1.csv
+ *       metadata.json     status of the file, warnings and counts, see PhylogenyFileMetadata
  * </pre>
+ *
+ * <p>The output path is the interpretation's, see {@link PhylogeneticTreePipeline#outputPath}. Only
+ * the {@code phylogenetics} folders are written and deleted here, never the attempt folder, which
+ * has the rest of the interpretation's output.
  *
  * <p>Folder names are file names made safe as path segments, and unique: {@code my tree.nex} and
  * {@code my_tree.nex} would both be {@code my_tree.nex}, so the second one written becomes {@code
  * my_tree.nex_2}. The metadata has the actual name ({@code directory}).
  *
- * <p>The files are written to {@code {attempt}_tmp} and moved to {@code {attempt}} when they are
- * all written, see {@link #complete}, so a rerun of an attempt doesn't remove the trees being
- * served until the new ones are ready.
+ * <p>The files are written to {@code phylogenetics_tmp} and moved to {@code phylogenetics} when
+ * they are all written, see {@link #complete}, so a rerun of an attempt doesn't remove the trees
+ * being served until the new ones are ready.
  *
  * <p>CSV example, one row per node in tree order (preorder), so the tree can be drawn from it with
  * {@code nodeId} and {@code parentId}. A support value written as the label of an internal node is
@@ -96,19 +107,17 @@ class PhylogenyOutputWriter {
   /** Characters not allowed in a folder or CSV name, see {@link #safeName} */
   private static final Pattern UNSAFE_CHARACTERS = Pattern.compile("[^A-Za-z0-9._-]");
 
-  /** Suffix of the folder an attempt is written to before it's complete */
-  static final String TMP_SUFFIX = "_tmp";
+  /** Folder the trees are written to before they are complete */
+  static final String PHYLOGENETICS_TMP = PHYLOGENETICS + "_tmp";
 
-  /**
-   * Suffix of the previous output of an attempt while a rerun replaces it, see {@link #complete}
-   */
-  static final String OLD_SUFFIX = "_old";
+  /** Previous trees of an attempt while a rerun replaces them, see {@link #complete} */
+  static final String PHYLOGENETICS_OLD = PHYLOGENETICS + "_old";
 
-  /** Name of an attempt folder, or of its temporary or previous output folder */
-  private static final Pattern ATTEMPT =
-      Pattern.compile("(\\d{1,9})(?:" + TMP_SUFFIX + "|" + OLD_SUFFIX + ")?");
+  /** Name of an attempt folder */
+  private static final Pattern ATTEMPT = Pattern.compile("\\d{1,9}");
 
-  private final Path attemptDir;
+  private final FileSystem fs;
+  private final Path treesDir;
   private final Path tmpDir;
   private final Path oldDir;
   private final String datasetKey;
@@ -117,36 +126,60 @@ class PhylogenyOutputWriter {
   /** Folder names used by the files written so far */
   private final Set<String> directories = new HashSet<>();
 
-  /** Starts the attempt in an empty temporary folder, removing what a failed run left. */
-  PhylogenyOutputWriter(String outputPath, String datasetKey, int attempt) throws IOException {
-    this.attemptDir = Paths.get(outputPath, datasetKey, String.valueOf(attempt));
-    this.tmpDir = Paths.get(outputPath, datasetKey, attempt + TMP_SUFFIX);
-    this.oldDir = Paths.get(outputPath, datasetKey, attempt + OLD_SUFFIX);
+  /**
+   * Starts the attempt in an empty temporary folder, removing what a failed run left.
+   *
+   * @param fs the file system of the output path, see {@link #fileSystem}
+   */
+  PhylogenyOutputWriter(FileSystem fs, String outputPath, String datasetKey, int attempt)
+      throws IOException {
+    Path attemptDir = new Path(datasetDir(outputPath, datasetKey), String.valueOf(attempt));
+    this.fs = fs;
+    this.treesDir = new Path(attemptDir, PHYLOGENETICS);
+    this.tmpDir = new Path(attemptDir, PHYLOGENETICS_TMP);
+    this.oldDir = new Path(attemptDir, PHYLOGENETICS_OLD);
     this.datasetKey = datasetKey;
     this.attempt = attempt;
-    delete(tmpDir);
+    fs.delete(tmpDir, true);
     recoverOld();
   }
 
   /**
-   * After a run that stopped while completing: the previous output is restored if the attempt
-   * folder is missing, so it's served while this run writes, or deleted if it was replaced.
+   * The file system of the output path: HDFS for {@code hdfs://...}, the local one for {@code
+   * file:///...}, and the default one of the configuration, HDFS in the cluster, for a path without
+   * scheme. The local one is used without checksums, so no {@code .crc} file is written next to
+   * each CSV.
+   */
+  static FileSystem fileSystem(String outputPath, Configuration conf) throws IOException {
+    FileSystem fs = new Path(outputPath).getFileSystem(conf);
+    return fs instanceof LocalFileSystem local ? local.getRawFileSystem() : fs;
+  }
+
+  private static Path datasetDir(String outputPath, String datasetKey) {
+    return new Path(outputPath, datasetKey);
+  }
+
+  /**
+   * After a run that stopped while completing: the previous trees are restored if the {@code
+   * phylogenetics} folder is missing, so they're served while this run writes, or deleted if they
+   * were replaced.
    */
   private void recoverOld() throws IOException {
-    if (!Files.exists(oldDir)) {
+    if (!fs.exists(oldDir)) {
       return;
     }
-    if (Files.exists(attemptDir)) {
-      delete(oldDir);
+    if (fs.exists(treesDir)) {
+      fs.delete(oldDir, true);
     } else {
-      Files.move(oldDir, attemptDir, StandardCopyOption.ATOMIC_MOVE);
+      rename(fs, oldDir, treesDir);
     }
   }
 
   /** Writes a CSV per tree of a published file, then the file's metadata. */
   void write(TreeParseResult file, List<PhylogeneticTree> trees) throws IOException {
     String directory = uniqueName(file.getFileName(), directories);
-    Path dir = Files.createDirectories(tmpDir.resolve(directory));
+    Path dir = new Path(tmpDir, directory);
+    fs.mkdirs(dir);
     PhylogenyFileMetadata metadata =
         PhylogenyFileMetadata.builder()
             .datasetKey(datasetKey)
@@ -162,7 +195,7 @@ class PhylogenyOutputWriter {
     List<String> conflicts = new ArrayList<>();
     for (PhylogeneticTree tree : trees) {
       String csv = tree.getIndex() + ".csv";
-      writeCsv(dir.resolve(csv), tree.getRows());
+      writeCsv(new Path(dir, csv), tree.getRows());
       metadata.getTrees().add(summary(tree, csv));
       conflicts.addAll(tree.getConflicts());
     }
@@ -175,16 +208,24 @@ class PhylogenyOutputWriter {
    * Marks the attempt as complete and replaces its previous output, so a rerun doesn't leave behind
    * the CSVs of trees that are gone. A folder with content can't be replaced in one rename, so the
    * previous output is renamed away, the new one renamed in, and only then the previous deleted:
-   * the attempt folder is always a complete output, never a half-deleted one.
+   * the {@code phylogenetics} folder is always a complete output, never a half-deleted one.
    */
   void complete() throws IOException {
-    Files.createDirectories(tmpDir);
-    Files.createFile(tmpDir.resolve(SUCCESS_FILENAME));
-    if (Files.exists(attemptDir)) {
-      Files.move(attemptDir, oldDir, StandardCopyOption.ATOMIC_MOVE);
+    fs.mkdirs(tmpDir);
+    fs.create(new Path(tmpDir, SUCCESS_FILENAME), false).close();
+    // a rename onto an existing folder would move the folder inside it, the target never exists
+    if (fs.exists(treesDir)) {
+      rename(fs, treesDir, oldDir);
     }
-    Files.move(tmpDir, attemptDir, StandardCopyOption.ATOMIC_MOVE);
-    delete(oldDir);
+    rename(fs, tmpDir, treesDir);
+    fs.delete(oldDir, true);
+  }
+
+  /** Hadoop reports a failed rename by returning false, not by throwing */
+  private static void rename(FileSystem fs, Path from, Path to) throws IOException {
+    if (!fs.rename(from, to)) {
+      throw new IOException("Can't rename " + from + " to " + to);
+    }
   }
 
   private static List<String> fileWarnings(TreeParseResult file) {
@@ -226,7 +267,9 @@ class PhylogenyOutputWriter {
   }
 
   private void writeCsv(Path path, List<NodeRow> rows) throws IOException {
-    try (BufferedWriter writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
+    try (BufferedWriter writer =
+        new BufferedWriter(
+            new OutputStreamWriter(fs.create(path, false), StandardCharsets.UTF_8))) {
       writer.write(CSV_HEADER + "\n");
       for (NodeRow row : rows) {
         writer.write(csvLine(row) + "\n");
@@ -260,64 +303,46 @@ class PhylogenyOutputWriter {
     metadata.getTrees().forEach(t -> log.info("Phylogeny {} of {}: {}", file, datasetKey, t));
     metadata.getWarnings().forEach(w -> log.warn("Phylogeny {} of {}: {}", file, datasetKey, w));
 
-    MapperUtil.MAPPER
-        .writerWithDefaultPrettyPrinter()
-        .writeValue(dir.resolve(METADATA_FILENAME).toFile(), metadata);
-  }
-
-  /**
-   * Deletes all the trees of a dataset that doesn't publish any anymore, every attempt, so the old
-   * CSVs can't be served.
-   */
-  static void deleteDataset(String outputPath, String datasetKey) throws IOException {
-    Path datasetDir = Paths.get(outputPath, datasetKey);
-    if (Files.exists(datasetDir)) {
-      delete(datasetDir);
-      log.info("Deleted the phylogenetic trees of {}, it has none published", datasetKey);
+    try (OutputStream out = fs.create(new Path(dir, METADATA_FILENAME), false)) {
+      MapperUtil.MAPPER.writerWithDefaultPrettyPrinter().writeValue(out, metadata);
     }
   }
 
   /**
-   * Deletes the output of the dataset's attempts older than this one, and what their failed runs
-   * left, only if this one is complete ({@value #SUCCESS_FILENAME}), so the previous trees are
-   * still served if it failed. Newer attempts, when rerunning an old one, and folders that aren't
-   * an attempt are left alone.
+   * Deletes the trees of every attempt of a dataset that doesn't publish any anymore. Otherwise the
+   * registry, which serves the latest attempt with trees, would fall back to the trees of an older
+   * attempt until the attempt is deleted. Only the {@code phylogenetics} folders, the attempts are
+   * kept.
+   *
+   * <p>The trees of older attempts aren't deleted after a run with trees: the registry serves the
+   * newer ones, and the old attempts are deleted with the rest of their output by the coordinator's
+   * cleanup.
    */
-  static void deleteOlderAttempts(String outputPath, String datasetKey, int attempt)
+  static void deleteAllTrees(FileSystem fs, String outputPath, String datasetKey)
       throws IOException {
-    Path datasetDir = Paths.get(outputPath, datasetKey);
-    if (!Files.exists(datasetDir.resolve(String.valueOf(attempt)).resolve(SUCCESS_FILENAME))) {
-      log.warn("Attempt {} of {} isn't complete, older attempts are kept", attempt, datasetKey);
-      return;
-    }
-    for (Path dir : olderAttempts(datasetDir, attempt)) {
-      delete(dir);
-      log.info("Deleted the phylogenetic trees of an older attempt, {}", dir);
+    for (Path attemptDir : attempts(fs, datasetDir(outputPath, datasetKey))) {
+      deleteTrees(fs, attemptDir);
     }
   }
 
-  /** Folders of the dataset's attempts older than this one */
-  private static List<Path> olderAttempts(Path datasetDir, int attempt) throws IOException {
-    try (Stream<Path> dirs = Files.list(datasetDir)) {
-      return dirs.filter(Files::isDirectory)
-          .filter(dir -> isOlderAttempt(dir.getFileName().toString(), attempt))
-          .toList();
+  /** The attempt folders of the dataset, none if it has no folder */
+  private static List<Path> attempts(FileSystem fs, Path datasetDir) throws IOException {
+    if (!fs.exists(datasetDir)) {
+      return List.of();
     }
+    return Arrays.stream(fs.listStatus(datasetDir))
+        .filter(FileStatus::isDirectory)
+        .map(FileStatus::getPath)
+        .filter(dir -> ATTEMPT.matcher(dir.getName()).matches())
+        .toList();
   }
 
-  private static boolean isOlderAttempt(String name, int attempt) {
-    Matcher matcher = ATTEMPT.matcher(name);
-    return matcher.matches() && Integer.parseInt(matcher.group(1)) < attempt;
-  }
-
-  /** Deletes a directory and its content, if it exists. */
-  private static void delete(Path dir) throws IOException {
-    if (!Files.exists(dir)) {
-      return;
-    }
-    try (Stream<Path> paths = Files.walk(dir)) {
-      for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
-        Files.delete(path);
+  /** Deletes the trees of an attempt: complete, being written, or swapped out */
+  private static void deleteTrees(FileSystem fs, Path attemptDir) throws IOException {
+    for (String name : List.of(PHYLOGENETICS, PHYLOGENETICS_TMP, PHYLOGENETICS_OLD)) {
+      Path dir = new Path(attemptDir, name);
+      if (fs.delete(dir, true)) {
+        log.info("Deleted the phylogenetic trees in {}", dir);
       }
     }
   }

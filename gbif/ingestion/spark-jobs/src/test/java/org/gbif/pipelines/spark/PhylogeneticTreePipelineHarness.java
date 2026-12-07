@@ -1,5 +1,7 @@
 package org.gbif.pipelines.spark;
 
+import static org.gbif.pipelines.spark.Directories.PHYLOGENETICS;
+
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
@@ -32,12 +34,12 @@ import org.junit.jupiter.api.Test;
  * <p>Options, as environment variables, e.g. {@code export phylogeny_datasetKey=...}:
  *
  * <ul>
- *   <li>{@code phylogeny_datasetKey}: {@code 93c64cf4-7ee1-4d7e-97cc-aab0c2d1bf64} by default
+ *   <li>{@code phylogeny_datasetKey}: {@code f1aa8c50-3c61-4046-acac-9564ee26c323} by default
  *   <li>{@code phylogeny_attempt}: 1 by default
  *   <li>{@code phylogeny_input}: the copied folders, {@code src/test/resources/phylogenetics} by
- *       default. The metrics are written there, to {@code <datasetKey>/<attempt>/phylogeny.yml}
- *   <li>{@code phylogeny_output}: the CSVs and metadata.json, {@code
- *       src/test/resources/phylogenetics/output} by default
+ *       default. The output is written there, as in the cluster, next to {@code simple_occurrence}:
+ *       the CSVs and metadata.json to {@code <datasetKey>/<attempt>/phylogenetics} and the metrics
+ *       to {@code <datasetKey>/<attempt>/phylogeny.yml}
  *   <li>{@code phylogeny_api}: {@code https://api.gbif-test.org/} by default
  * </ul>
  */
@@ -52,26 +54,20 @@ class PhylogeneticTreePipelineHarness {
    */
   @Test
   void runAgainstTestEnvironment() throws Exception {
-    String datasetKey = env("datasetKey", "507aebc3-40da-4381-83be-53efb8ef092a");
+    String datasetKey = env("datasetKey", "f1aa8c50-3c61-4046-acac-9564ee26c323");
     int attempt = Integer.parseInt(env("attempt", "1"));
     Path input = path("input", "src/test/resources/phylogenetics");
-    Path output = path("output", "src/test/resources/phylogenetics/output");
-    // the step deletes <output>/<datasetKey>/<attempt> first, the input would be deleted too
-    if (output.normalize().equals(input.normalize())) {
-      throw new IllegalArgumentException("The output can't be the input folder: " + input);
-    }
 
     PipelinesConfig config = config(env("api", "https://api.gbif-test.org/"));
     config.setOutputPath(input.toString());
     config.getPhylogenyConfig().setEnabled(true);
-    config.getPhylogenyConfig().setOutputPath(output.toString());
 
     try (SparkSession spark = SparkTestSession.createBuilder().appName("harness").getOrCreate()) {
       PhylogeneticTreePipeline.run(
           spark, FileSystem.getLocal(new Configuration()), config, datasetKey, attempt);
     }
     log.info("Metrics: {}", input.resolve(datasetKey + "/" + attempt + "/phylogeny.yml"));
-    log.info("Output: {}", output.resolve(datasetKey + "/" + attempt));
+    log.info("Trees: {}", input.resolve(datasetKey + "/" + attempt + "/" + PHYLOGENETICS));
   }
 
   /** The environment variable {@code phylogeny_<name>}, or the default if it isn't set. */

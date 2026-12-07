@@ -348,11 +348,6 @@ public class OccurrenceInterpretationPipeline {
       }
     }
 
-    // fail before interpreting anything if the phylogenetic trees are enabled without their config
-    if (config.getPhylogenyConfig().isEnabled()) {
-      PhylogeneticTreePipeline.validateConfig(config);
-    }
-
     long start = System.currentTimeMillis();
 
     ThreadContext.put("datasetKey", datasetId);

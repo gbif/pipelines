@@ -105,16 +105,13 @@ public final class PhylogeneticTreePipeline {
       Encoders.bean(OccurrencePhylogenetic.class);
 
   /**
-   * Checks the configuration on the driver, so a missing setting fails before the interpretation
-   * runs, with a clear message.
+   * Base of the output: phylogenyConfig.outputPath if set, else the interpretation's outputPath, so
+   * the trees are written next to the other output of the attempt, see {@link
+   * PhylogenyOutputWriter}.
    */
-  public static void validateConfig(PipelinesConfig config) {
+  static String outputPath(PipelinesConfig config) {
     String outputPath = config.getPhylogenyConfig().getOutputPath();
-    if (outputPath == null || outputPath.isBlank()) {
-      throw new IllegalStateException(
-          "The phylogenetic trees need an output directory: set phylogenyConfig.outputPath in the"
-              + " pipelines config");
-    }
+    return outputPath == null || outputPath.isBlank() ? config.getOutputPath() : outputPath;
   }
 
   /**
@@ -128,12 +125,10 @@ public final class PhylogeneticTreePipeline {
       log.info("Registry bypassed, skip phylogenetic trees for {}", datasetKey);
       return;
     }
-    validateConfig(config);
-
     Map<String, Long> metrics =
         run(
             spark,
-            config.getPhylogenyConfig().getOutputPath(),
+            outputPath(config),
             datasetKey,
             attempt,
             () -> readOccurrences(spark, config, datasetKey, attempt),
@@ -176,9 +171,11 @@ public final class PhylogeneticTreePipeline {
             .sorted(Comparator.comparing(PhylogenyFile::getFileName))
             .map(file -> download(registry, datasetKey, file))
             .toList();
+    FileSystem outputFs =
+        PhylogenyOutputWriter.fileSystem(outputPath, spark.sparkContext().hadoopConfiguration());
     if (files.isEmpty()) {
       log.info("No phylogenetic trees published with {}", datasetKey);
-      PhylogenyOutputWriter.deleteDataset(outputPath, datasetKey);
+      PhylogenyOutputWriter.deleteAllTrees(outputFs, outputPath, datasetKey);
       return metrics(files, List.of());
     }
 
@@ -189,12 +186,12 @@ public final class PhylogeneticTreePipeline {
             files,
             labels -> matchOccurrencesWithTreeLabels(spark, occurrences, labels),
             labels -> matchLabels(spark, matchLabel, labels));
-    PhylogenyOutputWriter writer = new PhylogenyOutputWriter(outputPath, datasetKey, attempt);
+    PhylogenyOutputWriter writer =
+        new PhylogenyOutputWriter(outputFs, outputPath, datasetKey, attempt);
     for (TreeParseResult file : files) {
       writer.write(file, selectFileTrees(file, trees));
     }
     writer.complete();
-    PhylogenyOutputWriter.deleteOlderAttempts(outputPath, datasetKey, attempt);
     return metrics(files, trees);
   }
 
