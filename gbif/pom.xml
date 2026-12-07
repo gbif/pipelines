@@ -14,6 +14,10 @@
 
   <name>Pipelines :: GBIF</name>
 
+  <properties>
+    <prometheus-metrics.version>1.4.3</prometheus-metrics.version>
+  </properties>
+
   <modules>
     <module>identifiers</module>
     <module>coordinator</module>
