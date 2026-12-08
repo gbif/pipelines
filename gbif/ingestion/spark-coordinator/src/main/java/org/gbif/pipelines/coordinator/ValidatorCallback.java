@@ -34,8 +34,8 @@ import org.gbif.orchestrator.api.step.Outcome;
 import org.gbif.orchestrator.api.step.Report;
 import org.gbif.orchestrator.api.step.StepCompleted;
 import org.gbif.orchestrator.api.step.StepHeader;
+import org.gbif.orchestrator.client.OrchestratorReplies;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
-import org.gbif.pipelines.orchestrator.OrchestratorReplies;
 import org.gbif.pipelines.util.CallbackUtil;
 import org.gbif.validator.api.Validation;
 
@@ -92,7 +92,10 @@ public abstract class ValidatorCallback<
                 ValidationClient.class, pipelinesConfig.getStandalone().getRegistry().getWsUrl());
     this.validatorStatusService = new ValidatorStatusService(validationClient);
     this.orchestratorReplies =
-        new OrchestratorReplies(publisher, pipelinesConfig.getOrchestrator());
+        new OrchestratorReplies(
+            publisher,
+            pipelinesConfig.getOrchestrator().getExchange(),
+            pipelinesConfig.getOrchestrator().getCompletionRoutingKey());
   }
 
   /** The gbif-api step type, for the validator-ws path (status updates and the next message). */

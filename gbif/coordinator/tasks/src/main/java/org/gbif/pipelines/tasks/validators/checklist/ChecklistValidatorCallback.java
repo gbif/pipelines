@@ -23,7 +23,7 @@ import org.gbif.orchestrator.api.report.ReportTypes;
 import org.gbif.orchestrator.api.step.OutputKeys;
 import org.gbif.orchestrator.api.step.StepCompleted;
 import org.gbif.orchestrator.api.step.StepHeader;
-import org.gbif.pipelines.orchestrator.OrchestratorReplies;
+import org.gbif.orchestrator.client.OrchestratorReplies;
 import org.gbif.pipelines.validator.Validations;
 import org.gbif.pipelines.validator.checklist.ChecklistValidator;
 import org.gbif.pipelines.validator.serde.ObjectMapperUtils;
@@ -176,7 +176,11 @@ public class ChecklistValidatorCallback
       completed = OrchestratorReplies.failed(header, started, e);
     }
     try {
-      new OrchestratorReplies(messagePublisher, config.orchestrator.toConfig()).send(completed);
+      new OrchestratorReplies(
+              messagePublisher,
+              config.orchestrator.exchange,
+              config.orchestrator.completionRoutingKey)
+          .send(completed);
     } catch (Exception e) {
       // The step stays dispatched until the orchestrator's timeout handling.
       log.error("Could not reply to the orchestrator for {}", header, e);

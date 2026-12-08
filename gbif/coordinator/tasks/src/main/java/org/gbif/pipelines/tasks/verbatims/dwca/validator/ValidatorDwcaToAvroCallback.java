@@ -54,13 +54,14 @@ import org.gbif.dwc.terms.Term;
 import org.gbif.orchestrator.api.step.OutputKeys;
 import org.gbif.orchestrator.api.step.StepCompleted;
 import org.gbif.orchestrator.api.step.StepHeader;
+import org.gbif.orchestrator.client.OrchestratorReplies;
 import org.gbif.pipelines.common.PipelinesVariables;
+import org.gbif.pipelines.common.configs.OrchestratorConfiguration;
 import org.gbif.pipelines.common.process.RecordCountReader;
 import org.gbif.pipelines.common.utils.HdfsUtils;
 import org.gbif.pipelines.core.pojo.HdfsConfigs;
 import org.gbif.pipelines.core.utils.DwcaUtils;
 import org.gbif.pipelines.core.utils.FsUtils;
-import org.gbif.pipelines.orchestrator.OrchestratorReplies;
 import org.gbif.pipelines.tasks.StepHandler;
 import org.gbif.pipelines.tasks.ValidatorCallback;
 import org.gbif.registry.ws.client.DatasetClient;
@@ -121,7 +122,9 @@ public class ValidatorDwcaToAvroCallback extends AbstractMessageCallback<Pipelin
       completed = OrchestratorReplies.failed(header, started, e);
     }
     try {
-      new OrchestratorReplies(publisher, config.stepConfig.orchestrator.toConfig()).send(completed);
+      OrchestratorConfiguration orchestrator = config.stepConfig.orchestrator;
+      new OrchestratorReplies(publisher, orchestrator.exchange, orchestrator.completionRoutingKey)
+          .send(completed);
     } catch (Exception e) {
       // The step stays dispatched until the orchestrator's timeout handling.
       log.error("Could not reply to the orchestrator for {}", header, e);

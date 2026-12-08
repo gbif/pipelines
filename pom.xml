@@ -115,7 +115,7 @@
     <registry.version>4.2.35</registry.version>
     <gbif-common-ws.version>2.1.5</gbif-common-ws.version>
     <gbif-postal-service.version>2.1.16</gbif-postal-service.version>
-    <flow-orchestrator.version>0.0.1</flow-orchestrator.version>
+    <flow-orchestrator.version>0.0.2</flow-orchestrator.version>
     <gbif-eml-validation.version>1.0.0</gbif-eml-validation.version>
     <dwc-dp-analyser.version>0.0.17</dwc-dp-analyser.version>
     <dwc-dp-schemas.version>0.0.3</dwc-dp-schemas.version>
@@ -343,10 +343,21 @@
         <artifactId>config</artifactId>
         <version>${project.version}</version>
       </dependency>
+      <!-- Replies to the flow-orchestrator. Jackson and postal's guava module come from pipelines. -->
       <dependency>
-        <groupId>org.gbif.pipelines</groupId>
-        <artifactId>orchestrator-client</artifactId>
-        <version>${project.version}</version>
+        <groupId>org.gbif</groupId>
+        <artifactId>flow-orchestrator-client</artifactId>
+        <version>${flow-orchestrator.version}</version>
+        <exclusions>
+          <exclusion>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>*</artifactId>
+          </exclusion>
+          <exclusion>
+            <groupId>com.fasterxml.jackson</groupId>
+            <artifactId>jackson-datatype-guava</artifactId>
+          </exclusion>
+        </exclusions>
       </dependency>
       <dependency>
         <groupId>org.gbif.pipelines</groupId>
