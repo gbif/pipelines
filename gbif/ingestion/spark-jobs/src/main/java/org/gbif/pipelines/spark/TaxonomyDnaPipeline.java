@@ -15,15 +15,11 @@ package org.gbif.pipelines.spark;
 
 import static org.gbif.pipelines.core.utils.MetricsUtil.writeMetricsYaml;
 import static org.gbif.pipelines.spark.Directories.*;
-import static org.gbif.pipelines.spark.util.PipelinesConfigUtil.loadConfig;
-import static org.gbif.pipelines.spark.util.SparkUtil.getFileSystem;
-import static org.gbif.pipelines.spark.util.SparkUtil.getSparkSession;
 import static org.gbif.pipelines.spark.util.SparkUtil.readParquetAs;
 
-import com.beust.jcommander.JCommander;
-import com.beust.jcommander.Parameters;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.Iterators;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -34,6 +30,7 @@ import java.util.function.BiConsumer;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.hadoop.fs.FileSystem;
+import org.apache.hadoop.fs.Path;
 import org.apache.logging.log4j.ThreadContext;
 import org.apache.spark.api.java.function.MapPartitionsFunction;
 import org.apache.spark.sql.Dataset;
@@ -50,10 +47,13 @@ import org.gbif.pipelines.core.ws.sequenceclassifier.response.ClassifyOccurrence
 import org.gbif.pipelines.io.avro.*;
 import org.gbif.pipelines.spark.pojo.Occurrence;
 import org.gbif.pipelines.spark.util.MapperUtil;
-import org.gbif.pipelines.spark.util.SingleDatasetPipelineArgs;
 import org.gbif.pipelines.transform.factory.MultiTaxonomyKVSFactory;
 
-/** Main class for the Spark pipeline that just reruns DNA taxonomy interpretation. */
+/**
+ * The DNA taxonomy interpretation, run by {@link OccurrenceInterpretationPipeline}, also to rerun
+ * it for a dataset with the DNA_TAXONOMY interpret type, and by {@link
+ * FullDnaTaxonomyRefreshPipeline} for all the datasets with DNA derived data.
+ */
 @Slf4j
 public class TaxonomyDnaPipeline {
 
@@ -62,47 +62,8 @@ public class TaxonomyDnaPipeline {
 
   public static final String METRICS_FILENAME = "dna-taxonomy.yml";
 
-  @Parameters(separators = "=")
-  private static class Args extends SingleDatasetPipelineArgs {}
-
   /** The remarks when the classifier returns no classification, as it doesn't say why. */
   static final String NO_CLASSIFICATION_REMARKS = "No sequences matched in the classifier";
-
-  public static void main(String[] argsv) throws Exception {
-    Args args = new Args();
-    JCommander jCommander = new JCommander(args);
-    jCommander.setAcceptUnknownOptions(true);
-    jCommander.parse(argsv);
-
-    if (args.help) {
-      jCommander.usage();
-      return;
-    }
-
-    PipelinesConfig config = loadConfig(args.config);
-    String datasetId = args.datasetId;
-    int attempt = args.attempt;
-    SparkSession spark = null;
-    FileSystem fileSystem = null;
-
-    try {
-      /* ############ standard init block ########## */
-      spark = getSparkSession(args.master, args.appName, config, (builder, pipelinesConfig) -> {});
-      fileSystem = getFileSystem(spark, config);
-      /* ############ standard init block - end ########## */
-
-      runDnaTaxonomy(spark, fileSystem, config, datasetId, attempt);
-    } finally {
-      if (fileSystem != null) {
-        fileSystem.close();
-      }
-      if (spark != null) {
-        spark.stop();
-        spark.close();
-      }
-    }
-    System.exit(0);
-  }
 
   /**
    * Checks the configuration needed by the DNA taxonomy on the driver, so a missing setting fails
@@ -171,11 +132,16 @@ public class TaxonomyDnaPipeline {
       log.warn("The DNA classifier returned no result for {} occurrences", missing.value());
     }
 
-    // replace directories
-    fs.delete(new org.apache.hadoop.fs.Path(outputPath + "/" + SIMPLE_OCCURRENCE), true);
-    fs.rename(
-        new org.apache.hadoop.fs.Path(outputPath + "/" + DNA_TAXON_TEMP),
-        new org.apache.hadoop.fs.Path(outputPath + "/" + SIMPLE_OCCURRENCE));
+    // replace directories. delete and rename return false instead of throwing, so the run must fail
+    // explicitly, otherwise the attempt is left without simple occurrences and reported as done
+    Path simpleOccurrencePath = new Path(outputPath + "/" + SIMPLE_OCCURRENCE);
+    Path dnaTaxonTempPath = new Path(outputPath + "/" + DNA_TAXON_TEMP);
+    if (!fs.delete(simpleOccurrencePath, true)) {
+      throw new IOException("Failed to delete " + simpleOccurrencePath);
+    }
+    if (!fs.rename(dnaTaxonTempPath, simpleOccurrencePath)) {
+      throw new IOException("Failed to rename " + dnaTaxonTempPath + " to " + simpleOccurrencePath);
+    }
 
     log.info(
         "Finished DNA taxonomy interpretation in {} secs, classified occurrences: {}",
