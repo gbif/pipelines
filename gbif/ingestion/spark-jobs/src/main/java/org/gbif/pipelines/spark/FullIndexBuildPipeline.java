@@ -96,7 +96,7 @@ public class FullIndexBuildPipeline {
                 + "attempts were written by different versions, so the columns added later are kept. "
                 + "Slower, as Spark reads the footer of every file.",
         arity = 1)
-    private boolean mergeSchema = false;
+    private boolean mergeSchema = true;
   }
 
   public static void main(String[] argsv) throws Exception {
@@ -162,7 +162,10 @@ public class FullIndexBuildPipeline {
       return;
     }
 
-    // load all hdfs view parquet
+    // load all json parquet. mergeSchema is required as datasets may have been
+    // interpreted with different schema versions (e.g. newly added nested fields).
+    // Without it, Spark uses the schema of a single file and silently drops fields
+    // missing from that file for all datasets.
     Dataset<Row> hdfs =
         readJsonParquet(spark, scanResult.successfulPaths(), args.mergeSchema)
             .coalesce(args.numberOfShards);

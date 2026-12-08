@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.InputStream;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +17,7 @@ import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
+import org.gbif.api.vocabulary.Extension;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.pipelines.spark.dwcdp.mapping.compilation.CompiledMapping;
 import org.gbif.pipelines.spark.dwcdp.mapping.compilation.MappingInputRequirements;
@@ -33,6 +35,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.io.TempDir;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DwcDpMappingEngineDatasetPruningTest {
@@ -40,11 +43,12 @@ class DwcDpMappingEngineDatasetPruningTest {
   private SparkSession spark;
 
   @BeforeAll
-  void setupSpark() {
+  void setupSpark(@TempDir Path checkpoints) {
     spark =
         SparkTestSession.createBuilder()
             .appName("DwcDpMappingEngineDatasetPruningTest")
             .getOrCreate();
+    spark.sparkContext().setCheckpointDir(checkpoints.toUri().toString());
   }
 
   @AfterAll
@@ -89,6 +93,10 @@ class DwcDpMappingEngineDatasetPruningTest {
                     fragment.sourceResource().equals("event")
                         || fragment.sourceResource().equals("occurrence")));
 
+    assertTrue(
+        scoped.extensions().stream()
+            .noneMatch(
+                extension -> extension.rowType().equals(Extension.DNA_DERIVED_DATA.getRowType())));
     assertFalse(requirements.usesResource("media"));
     assertFalse(requirements.usesResource("agent"));
     assertFalse(requirements.usesResource("protocol"));
