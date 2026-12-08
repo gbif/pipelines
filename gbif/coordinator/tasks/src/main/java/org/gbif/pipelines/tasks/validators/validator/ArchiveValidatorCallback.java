@@ -16,7 +16,8 @@ import org.gbif.dwca.validation.xml.SchemaValidatorFactory;
 import org.gbif.orchestrator.api.report.ReportTypes;
 import org.gbif.orchestrator.api.step.StepCompleted;
 import org.gbif.orchestrator.api.step.StepHeader;
-import org.gbif.pipelines.orchestrator.OrchestratorReplies;
+import org.gbif.orchestrator.client.OrchestratorReplies;
+import org.gbif.pipelines.common.configs.OrchestratorConfiguration;
 import org.gbif.pipelines.tasks.PipelinesCallback;
 import org.gbif.pipelines.tasks.StepHandler;
 import org.gbif.pipelines.tasks.ValidatorCallback;
@@ -105,7 +106,9 @@ public class ArchiveValidatorCallback
       completed = OrchestratorReplies.failed(header, started, e);
     }
     try {
-      new OrchestratorReplies(publisher, config.stepConfig.orchestrator.toConfig()).send(completed);
+      OrchestratorConfiguration orchestrator = config.stepConfig.orchestrator;
+      new OrchestratorReplies(publisher, orchestrator.exchange, orchestrator.completionRoutingKey)
+          .send(completed);
     } catch (Exception e) {
       // The step stays dispatched until the orchestrator's timeout handling.
       log.error("Could not reply to the orchestrator for {}", header, e);

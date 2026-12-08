@@ -18,8 +18,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.gbif.api.model.pipelines.StepType;
 import org.gbif.common.messaging.api.MessagePublisher;
 import org.gbif.common.messaging.api.messages.PipelinesInterpretedMessage;
+import org.gbif.orchestrator.client.OrchestratorReplies;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
-import org.gbif.pipelines.orchestrator.OrchestratorReplies;
 import org.gbif.pipelines.util.DistributedUtil;
 
 @Slf4j

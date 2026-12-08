@@ -27,10 +27,10 @@ import org.gbif.orchestrator.api.step.OutputKeys;
 import org.gbif.orchestrator.api.step.StepCompleted;
 import org.gbif.orchestrator.api.step.StepHeader;
 import org.gbif.orchestrator.api.step.StepType;
+import org.gbif.orchestrator.client.OrchestratorReplies;
 import org.gbif.pipelines.common.PipelinesVariables.Metrics;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.utils.MetricsUtil;
-import org.gbif.pipelines.orchestrator.OrchestratorReplies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -155,7 +155,10 @@ class OrchestratedValidatorStepTest {
   void completionsUseIsoTimestamps() throws Exception {
     RecordingPublisher publisher = new RecordingPublisher();
     OrchestratorReplies replies =
-        new OrchestratorReplies(publisher, config(Path.of("/tmp")).getOrchestrator());
+        new OrchestratorReplies(
+            publisher,
+            config(Path.of("/tmp")).getOrchestrator().getExchange(),
+            config(Path.of("/tmp")).getOrchestrator().getCompletionRoutingKey());
     StepCompleted completed =
         new StepCompleted(
             UUID.randomUUID(),
