@@ -35,8 +35,8 @@ public class FullIndexBuildPipelineTest {
   }
 
   /**
-   * With mergeSchema, the json of an attempt written before a column existed must not drop it for
-   * the attempts written after, e.g. dnaChecklistKey.
+   * The json of an attempt written before a column existed must not drop it for the attempts
+   * written after, e.g. dnaChecklistKey.
    */
   @Test
   public void readJsonParquetMergesTheSchemas() throws Exception {
@@ -61,7 +61,7 @@ public class FullIndexBuildPipelineTest {
         .parquet(newAttempt);
 
     Dataset<Row> json =
-        FullIndexBuildPipeline.readJsonParquet(spark, List.of(oldAttempt, newAttempt), true);
+        FullIndexBuildPipeline.readJsonParquet(spark, List.of(oldAttempt, newAttempt));
 
     assertTrue(List.of(json.schema().fieldNames()).contains("dnaChecklistKey"));
     Map<Long, Row> rows =
