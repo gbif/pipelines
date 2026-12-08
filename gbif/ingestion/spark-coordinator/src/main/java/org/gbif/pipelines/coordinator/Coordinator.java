@@ -20,6 +20,10 @@ import org.gbif.common.messaging.ConnectionParameters;
 import org.gbif.common.messaging.DefaultMessagePublisher;
 import org.gbif.common.messaging.MessageListener;
 import org.gbif.common.messaging.api.MessagePublisher;
+import org.gbif.pipelines.coordinator.worker.DwcDpStageWorker;
+import org.gbif.pipelines.coordinator.worker.DwcDpToVerbatimDistributedWorker;
+import org.gbif.pipelines.coordinator.worker.DwcDpToVerbatimWorker;
+import org.gbif.pipelines.coordinator.worker.StepRequestListener;
 import org.gbif.pipelines.core.config.model.MessagingConfig;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.jetbrains.annotations.NotNull;
@@ -201,11 +205,13 @@ public class Coordinator {
           case EVENT_DELETION -> (messagePublisher ->
               new DatasetDeleteCallback(config, master, DatasetType.SAMPLING_EVENT));
           case VALIDATOR_DWCDP_STAGE -> (messagePublisher ->
-              new ValidatorDwcDpStageCallback(config, messagePublisher, master));
+              new StepRequestListener<>(new DwcDpStageWorker(), config, master, messagePublisher));
           case VALIDATOR_DWCDP_TO_VERBATIM_STANDALONE -> (messagePublisher ->
-              new ValidatorDwcDpToVerbatimCallback(config, messagePublisher, master));
+              new StepRequestListener<>(
+                  new DwcDpToVerbatimWorker(), config, master, messagePublisher));
           case VALIDATOR_DWCDP_TO_VERBATIM_DISTRIBUTED -> (messagePublisher ->
-              new ValidatorDwcDpToVerbatimDistributedCallback(config, messagePublisher, master));
+              new StepRequestListener<>(
+                  new DwcDpToVerbatimDistributedWorker(), config, master, messagePublisher));
           case DWCDP_STAGE_STANDALONE -> (messagePublisher ->
               new DwcDpStageCallback(config, messagePublisher, master));
           case DWCDP_TO_VERBATIM_STANDALONE -> (messagePublisher ->
@@ -332,7 +338,6 @@ public class Coordinator {
     VALIDATOR_DWCDP_TO_VERBATIM_STANDALONE,
     VALIDATOR_DWCDP_TO_VERBATIM_DISTRIBUTED,
     DWCDP_STAGE_STANDALONE,
-    DWCDP_STAGE_DISTRIBUTED,
     DWCDP_TO_VERBATIM_STANDALONE,
     DWCDP_TO_VERBATIM_DISTRIBUTED
   }

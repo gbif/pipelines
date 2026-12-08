@@ -1,4 +1,4 @@
-package org.gbif.pipelines.coordinator;
+package org.gbif.pipelines.coordinator.worker;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -9,9 +9,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.gbif.api.vocabulary.DatasetType;
-import org.gbif.common.messaging.api.MessagePublisher;
 import org.gbif.common.messaging.api.messages.DwcDpToVerbatimMessage;
 import org.gbif.orchestrator.api.json.OrchestratorJson;
 import org.gbif.orchestrator.api.report.ReportTypes;
@@ -27,42 +27,19 @@ import org.gbif.pipelines.spark.DwcDpToVerbatimPipeline;
 import org.gbif.pipelines.spark.dwcdp.DwcDpVerbatimConverter;
 import org.gbif.pipelines.spark.util.PathUtil;
 
-/** Converts staged DwC-DP data to verbatim records for the validator workflow. */
+/** Converts staged DwC-DP data to verbatim records, in this process. */
 @Slf4j
-public class ValidatorDwcDpToVerbatimCallback
-    extends OrchestratedValidatorCallback<DwcDpToVerbatimMessage> {
+public class DwcDpToVerbatimWorker implements StepWorker<DwcDpToVerbatimMessage> {
 
   private static final ObjectMapper JSON = OrchestratorJson.mapper();
 
-  public ValidatorDwcDpToVerbatimCallback(
-      PipelinesConfig config, MessagePublisher publisher, String master) {
-    super(config, publisher, master);
-  }
-
   @Override
-  protected StepType orchestratorStep() {
+  public StepType stepType() {
     return StepType.VALIDATOR_DWCDP_TO_VERBATIM;
   }
 
   @Override
-  protected void runPipeline(DwcDpToVerbatimMessage message) throws Exception {
-    DwcDpToVerbatimPipeline.run(
-        sparkSession,
-        fileSystem,
-        pipelinesConfig,
-        message.getDatasetUuid().toString(),
-        message.getAttempt(),
-        message.isContainsEvents(),
-        message.isContainsOccurrences());
-  }
-
-  @Override
-  protected String getMetaFileName() {
-    return Pipeline.ARCHIVE_TO_VERBATIM + ".yml";
-  }
-
-  @Override
-  public Class<DwcDpToVerbatimMessage> getMessageClass() {
+  public Class<DwcDpToVerbatimMessage> messageClass() {
     return DwcDpToVerbatimMessage.class;
   }
 
@@ -72,16 +49,16 @@ public class ValidatorDwcDpToVerbatimCallback
    * read them from there.
    */
   @Override
-  protected void prepareForOrchestrator(DwcDpToVerbatimMessage message) {
+  public void prepare(DwcDpToVerbatimMessage message, WorkerContext context) {
     String stagePath =
         PathUtil.interpretedAttemptPath(
-                pipelinesConfig.getOutputPath(),
+                context.config().getOutputPath(),
                 message.getDatasetUuid().toString(),
                 message.getAttempt())
             + "/"
             + Pipeline.DWCDP_STAGE
             + ".yml";
-    Map<String, Long> counts = MetricsUtil.readMetricsYaml(fileSystem, stagePath);
+    Map<String, Long> counts = MetricsUtil.readMetricsYaml(context.fileSystem(), stagePath);
     message.setContainsEvents(counts.getOrDefault("COUNT_EVENT", 0L) > 0);
     message.setContainsOccurrences(counts.getOrDefault("COUNT_OCCURRENCE", 0L) > 0);
     log.info(
@@ -92,13 +69,25 @@ public class ValidatorDwcDpToVerbatimCallback
         message.isContainsOccurrences());
   }
 
+  @Override
+  public void run(DwcDpToVerbatimMessage message, WorkerContext context) throws Exception {
+    DwcDpToVerbatimPipeline.run(
+        context.sparkSession(),
+        context.fileSystem(),
+        context.config(),
+        message.getDatasetUuid().toString(),
+        message.getAttempt(),
+        message.isContainsEvents(),
+        message.isContainsOccurrences());
+  }
+
   /** What the conversion produced, for the next requests, and the conversion report. */
   @Override
-  protected OrchestratorResult orchestratorResult(DwcDpToVerbatimMessage message) {
+  public StepResult result(DwcDpToVerbatimMessage message, WorkerContext context) {
     String datasetId = message.getDatasetUuid().toString();
-    long occurrenceCount =
-        readMetric(datasetId, message.getAttempt(), Metrics.ARCHIVE_TO_OCC_COUNT);
-    long eventCount = readMetric(datasetId, message.getAttempt(), Metrics.EVENT_CORE_RECORDS_COUNT);
+    int attempt = message.getAttempt();
+    long occurrenceCount = readMetric(context, datasetId, attempt, Metrics.ARCHIVE_TO_OCC_COUNT);
+    long eventCount = readMetric(context, datasetId, attempt, Metrics.EVENT_CORE_RECORDS_COUNT);
     DatasetType datasetType =
         message.isContainsEvents() ? DatasetType.SAMPLING_EVENT : DatasetType.OCCURRENCE;
     Map<String, String> outputs =
@@ -106,27 +95,28 @@ public class ValidatorDwcDpToVerbatimCallback
             OutputKeys.DATASET_TYPE, datasetType.name(),
             OutputKeys.OCCURRENCE_RECORDS, Long.toString(occurrenceCount),
             OutputKeys.EVENT_RECORDS, Long.toString(eventCount));
-    return new OrchestratorResult(outputs, conversionReport(datasetId, message.getAttempt()));
+    return new StepResult(outputs, conversionReport(context, datasetId, attempt));
   }
 
   /**
    * The compact plan and the statistics, as {@code {"compact": ..., "statistics": ...}}. The
    * detailed plan can be large and stays in HDFS. Missing files are left out.
    */
-  private List<Report> conversionReport(String datasetId, int attempt) {
+  private static List<Report> conversionReport(
+      WorkerContext context, String datasetId, int attempt) {
     String base =
-        PathUtil.interpretedAttemptPath(pipelinesConfig.getInputPath(), datasetId, attempt) + "/";
+        PathUtil.interpretedAttemptPath(context.config().getInputPath(), datasetId, attempt) + "/";
     ObjectNode content = JSON.createObjectNode();
-    readJson(base + DwcDpVerbatimConverter.INGEST_PLAN_COMPACT_JSON)
+    readJson(context.fileSystem(), base + DwcDpVerbatimConverter.INGEST_PLAN_COMPACT_JSON)
         .ifPresent(json -> content.set("compact", json));
-    readJson(base + DwcDpVerbatimConverter.STATISTICS_REPORT_JSON)
+    readJson(context.fileSystem(), base + DwcDpVerbatimConverter.STATISTICS_REPORT_JSON)
         .ifPresent(json -> content.set("statistics", json));
     return content.isEmpty()
         ? List.of()
         : List.of(new Report(ReportTypes.DWCDP_CONVERSION, content, null));
   }
 
-  private Optional<JsonNode> readJson(String path) {
+  private static Optional<JsonNode> readJson(FileSystem fileSystem, String path) {
     try (InputStream in = fileSystem.open(new Path(path))) {
       return Optional.of(JSON.readTree(in));
     } catch (IOException e) {
@@ -135,15 +125,15 @@ public class ValidatorDwcDpToVerbatimCallback
     }
   }
 
-  private long readMetric(String datasetId, int attempt, String key) {
+  private static long readMetric(WorkerContext context, String datasetId, int attempt, String key) {
+    PipelinesConfig config = context.config();
     String metricsPath =
-        PathUtil.interpretedAttemptPath(pipelinesConfig.getOutputPath(), datasetId, attempt)
+        PathUtil.interpretedAttemptPath(config.getOutputPath(), datasetId, attempt)
             + "/"
             + Pipeline.ARCHIVE_TO_VERBATIM
             + ".yml";
-
     try {
-      Map<String, Long> metrics = MetricsUtil.readMetricsYaml(fileSystem, metricsPath);
+      Map<String, Long> metrics = MetricsUtil.readMetricsYaml(context.fileSystem(), metricsPath);
       return metrics.getOrDefault(key, 0L);
     } catch (PipelinesException e) {
       log.warn("Metric {} not found in {} — defaulting to 0", key, metricsPath);
