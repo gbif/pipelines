@@ -8,9 +8,8 @@ node, and writes it as plain files in a `phylogenetics` folder of the attempt, n
 be rerun alone with the `PHYLOGENY` interpret type.
 
 The files are written from the Spark driver through Hadoop's file system, so to HDFS in the
-cluster, under the interpretation's `outputPath`. `phylogenyConfig.outputPath` can set another
-base, in any Hadoop file system (e.g. `hdfs://ha-nn/phylogeny` or `file:///mnt/phylogeny`), with
-the same `{datasetKey}/{attempt}/phylogenetics` layout under it.
+cluster, under the interpretation's `outputPath`. Being part of the attempt, they are deleted with
+the rest of its output.
 
 ## Layout
 
@@ -39,7 +38,7 @@ The trees are written to `phylogenetics_tmp` and renamed to `phylogenetics`, wit
 file, once all the files are written, so a rerun of an attempt doesn't remove the trees being
 served until the new ones are ready. A rerun renames the previous trees to `phylogenetics_old`,
 renames the new ones in and then deletes `_old`, so `phylogenetics` is never half deleted (a folder
-rename is atomic on HDFS); a run that stops in between is recovered by the next one. The registry
+rename is atomic on HDFS); a run that stops in between is recovered at the start of the next run of the attempt, before anything else. The registry
 serves the trees of the latest attempt with `phylogenetics/_SUCCESS`.
 
 The trees of older attempts aren't deleted by this step: the registry serves the newest, and the

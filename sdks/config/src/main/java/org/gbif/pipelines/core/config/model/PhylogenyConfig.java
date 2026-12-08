@@ -11,13 +11,9 @@ import lombok.NoArgsConstructor;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class PhylogenyConfig implements Serializable {
 
-  boolean enabled = false;
-
   /**
-   * Optional base path of the output, in any Hadoop file system, e.g. {@code
-   * hdfs://ha-nn/phylogeny}. If not set, the interpretation's outputPath, so the trees are in a
-   * {@code phylogenetics} folder of the attempt, next to simple_occurrence. One CSV per tree and a
-   * metadata.json per tree file, read by the registry to serve them.
+   * Whether occurrence interpretation builds the dataset's phylogenetic trees. They are written to
+   * a {@code phylogenetics} folder of the attempt, under the interpretation's outputPath.
    */
-  String outputPath;
+  boolean enabled = false;
 }

@@ -4,7 +4,6 @@ import com.google.common.annotations.VisibleForTesting;
 import io.github.resilience4j.retry.Retry;
 import java.io.IOException;
 import java.net.HttpURLConnection;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -145,8 +144,7 @@ public class MetadataServiceClient {
     Objects.requireNonNull(datasetKey);
     Call<List<PhylogenyFile>> call = service.getPhylogenyFiles(datasetKey);
     try {
-      List<PhylogenyFile> files = phylogenyRetry.executeSupplier(() -> execute(call));
-      return Optional.of(files == null ? Collections.emptyList() : files);
+      return Optional.of(phylogenyRetry.executeSupplier(() -> phylogenyFiles(call)));
     } catch (HttpException e) {
       if (e.code() == HttpURLConnection.HTTP_NOT_FOUND) {
         return Optional.empty();
@@ -205,6 +203,19 @@ public class MetadataServiceClient {
     } catch (IOException e) {
       throw new WebServiceException("Error making request " + call.request(), e);
     }
+  }
+
+  /**
+   * The listing, once. A missing body (204, or JSON null) isn't taken as no trees, which would
+   * delete the dataset's trees: it's an error, retried as a transient one. No trees is an empty
+   * array.
+   */
+  private static List<PhylogenyFile> phylogenyFiles(Call<List<PhylogenyFile>> call) {
+    List<PhylogenyFile> files = execute(call);
+    if (files == null) {
+      throw new WebServiceException("Empty response to " + call.request());
+    }
+    return files;
   }
 
   /** Executes the request once and reads its body */

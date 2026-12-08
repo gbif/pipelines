@@ -1,5 +1,7 @@
 package org.gbif.pipelines.spark;
 
+import static java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE;
+import static java.nio.file.attribute.PosixFilePermission.OWNER_READ;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_CONFLICTS_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_FILES_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_INVALID_FILES_COUNT;
@@ -24,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -43,7 +46,6 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.SparkSession;
 import org.gbif.api.vocabulary.Extension;
-import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.converters.OccurrenceJsonConverter;
 import org.gbif.pipelines.core.phylogeny.OccurrencePhylogenetic;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeLabel;
@@ -427,6 +429,51 @@ class PhylogeneticTreePipelineTest {
   }
 
   @Test
+  void interruptedCompleteIsRecoveredBeforeTheRegistryTest(@TempDir Path dir) throws Exception {
+    // a run stopped between moving the previous trees away and moving the new ones in
+    Path attemptDir = dir.resolve(DATASET_KEY + "/" + ATTEMPT);
+    Path old = attemptDir.resolve(PhylogenyOutputWriter.PHYLOGENETICS_OLD);
+    Files.createDirectories(old.resolve("tree.nex"));
+    Files.createFile(old.resolve(SUCCESS_FILENAME));
+
+    // the next run ends early, the registry answers 404
+    PhylogeneticTreePipeline.run(
+        spark,
+        dir.toString(),
+        DATASET_KEY,
+        ATTEMPT,
+        PhylogeneticTreePipelineTest::notRead,
+        new MetadataServiceClient() {
+          @Override
+          public Optional<List<PhylogenyFile>> getPhylogenyFiles(String datasetKey) {
+            return Optional.empty();
+          }
+        },
+        PhylogeneticTreePipelineTest::matchLabel);
+
+    // the previous trees are served again
+    assertEquals(List.of(PHYLOGENETICS), names(attemptDir));
+    assertEquals(List.of(SUCCESS_FILENAME, "tree.nex"), names(attemptDir.resolve(PHYLOGENETICS)));
+  }
+
+  @Test
+  void failedDeleteIsAnErrorTest(@TempDir Path dir) throws Exception {
+    Path datasetDir = attempts(dir, "1");
+    // the trees can't be deleted from a folder that can't be written
+    Path attemptDir = datasetDir.resolve("1");
+    Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(attemptDir);
+    Files.setPosixFilePermissions(attemptDir, Set.of(OWNER_READ, OWNER_EXECUTE));
+    try {
+      assertThrows(
+          IOException.class,
+          () -> PhylogenyOutputWriter.deleteAllTrees(local(dir), dir.toString(), DATASET_KEY));
+    } finally {
+      Files.setPosixFilePermissions(attemptDir, permissions);
+    }
+    assertEquals(List.of(PHYLOGENETICS, SIMPLE_OCCURRENCE), names(attemptDir));
+  }
+
+  @Test
   void failedDownloadKeepsTreesTest(@TempDir Path dir) throws Exception {
     Path datasetDir = attempts(dir, "1");
     // listed, but the download fails after the retries
@@ -483,16 +530,6 @@ class PhylogeneticTreePipelineTest {
     assertEquals(
         List.of("1", "2", "6"),
         collected.stream().map(OccurrencePhylogenetic::getGbifId).sorted().toList());
-  }
-
-  @Test
-  void outputPathTest() {
-    PipelinesConfig config = new PipelinesConfig();
-    config.setOutputPath("hdfs://ha-nn/data/ingest");
-    // next to the other output of the interpretation by default
-    assertEquals("hdfs://ha-nn/data/ingest", PhylogeneticTreePipeline.outputPath(config));
-    config.getPhylogenyConfig().setOutputPath("hdfs://ha-nn/phylogeny");
-    assertEquals("hdfs://ha-nn/phylogeny", PhylogeneticTreePipeline.outputPath(config));
   }
 
   @Test

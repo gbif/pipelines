@@ -3,6 +3,7 @@ package org.gbif.pipelines.core.ws.metadata;
 import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
+import javax.xml.ws.WebServiceException;
 import okhttp3.ResponseBody;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -116,6 +117,22 @@ public class MetadataServicePhylogenyTest {
 
     Assert.assertEquals("(A:0.1,B:0.2);", client().getPhylogenyFileContent(DATASET_KEY, "a.nwk"));
     Assert.assertEquals(Optional.of(List.of()), client().getPhylogenyFiles(DATASET_KEY));
+    Assert.assertEquals(5, server.getRequestCount());
+  }
+
+  @Test
+  public void missingListingIsAnErrorTest() {
+    // no body isn't no trees, which would delete the dataset's trees
+    server.enqueue(new MockResponse().setResponseCode(204));
+    server.enqueue(new MockResponse().setHeader("Content-Type", "application/json").setBody("[]"));
+    for (int i = 0; i < 3; i++) {
+      server.enqueue(new MockResponse().setResponseCode(204));
+    }
+
+    // retried
+    Assert.assertEquals(Optional.of(List.of()), client().getPhylogenyFiles(DATASET_KEY));
+    // and an error if it keeps happening
+    Assert.assertThrows(WebServiceException.class, () -> client().getPhylogenyFiles(DATASET_KEY));
     Assert.assertEquals(5, server.getRequestCount());
   }
 

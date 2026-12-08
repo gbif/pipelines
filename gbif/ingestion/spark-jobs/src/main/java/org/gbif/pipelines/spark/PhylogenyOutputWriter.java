@@ -140,8 +140,9 @@ class PhylogenyOutputWriter {
     this.oldDir = new Path(attemptDir, PHYLOGENETICS_OLD);
     this.datasetKey = datasetKey;
     this.attempt = attempt;
-    fs.delete(tmpDir, true);
-    recoverOld();
+    delete(fs, tmpDir);
+    // complete() must never rename onto a phylogenetics_old left by a stopped run
+    recover(fs, outputPath, datasetKey, attempt);
   }
 
   /**
@@ -160,16 +161,20 @@ class PhylogenyOutputWriter {
   }
 
   /**
-   * After a run that stopped while completing: the previous trees are restored if the {@code
-   * phylogenetics} folder is missing, so they're served while this run writes, or deleted if they
-   * were replaced.
+   * After a run that stopped while completing, see {@link #complete}: the previous trees are
+   * restored if the {@code phylogenetics} folder is missing, so they're served again, or deleted if
+   * they were replaced. Run first, before anything that could end the run early.
    */
-  private void recoverOld() throws IOException {
+  static void recover(FileSystem fs, String outputPath, String datasetKey, int attempt)
+      throws IOException {
+    Path attemptDir = new Path(datasetDir(outputPath, datasetKey), String.valueOf(attempt));
+    Path oldDir = new Path(attemptDir, PHYLOGENETICS_OLD);
     if (!fs.exists(oldDir)) {
       return;
     }
+    Path treesDir = new Path(attemptDir, PHYLOGENETICS);
     if (fs.exists(treesDir)) {
-      fs.delete(oldDir, true);
+      delete(fs, oldDir);
     } else {
       rename(fs, oldDir, treesDir);
     }
@@ -218,7 +223,23 @@ class PhylogenyOutputWriter {
       rename(fs, treesDir, oldDir);
     }
     rename(fs, tmpDir, treesDir);
-    fs.delete(oldDir, true);
+    delete(fs, oldDir);
+  }
+
+  /**
+   * Deletes a folder and its content, if it exists. Hadoop can report a failed delete by returning
+   * false, as for a folder that doesn't exist, so it fails if the folder is still there.
+   *
+   * @return whether it was deleted, false if it didn't exist
+   */
+  private static boolean delete(FileSystem fs, Path dir) throws IOException {
+    if (fs.delete(dir, true)) {
+      return true;
+    }
+    if (fs.exists(dir)) {
+      throw new IOException("Can't delete " + dir);
+    }
+    return false;
   }
 
   /** Hadoop reports a failed rename by returning false, not by throwing */
@@ -341,7 +362,7 @@ class PhylogenyOutputWriter {
   private static void deleteTrees(FileSystem fs, Path attemptDir) throws IOException {
     for (String name : List.of(PHYLOGENETICS, PHYLOGENETICS_TMP, PHYLOGENETICS_OLD)) {
       Path dir = new Path(attemptDir, name);
-      if (fs.delete(dir, true)) {
+      if (delete(fs, dir)) {
         log.info("Deleted the phylogenetic trees in {}", dir);
       }
     }

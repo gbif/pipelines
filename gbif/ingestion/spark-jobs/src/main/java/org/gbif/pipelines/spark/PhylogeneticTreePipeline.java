@@ -105,16 +105,6 @@ public final class PhylogeneticTreePipeline {
       Encoders.bean(OccurrencePhylogenetic.class);
 
   /**
-   * Base of the output: phylogenyConfig.outputPath if set, else the interpretation's outputPath, so
-   * the trees are written next to the other output of the attempt, see {@link
-   * PhylogenyOutputWriter}.
-   */
-  static String outputPath(PipelinesConfig config) {
-    String outputPath = config.getPhylogenyConfig().getOutputPath();
-    return outputPath == null || outputPath.isBlank() ? config.getOutputPath() : outputPath;
-  }
-
-  /**
    * Builds the trees of the dataset with the interpreted occurrences of the attempt, read from
    * disk, and writes the counts to {@value #METRICS_FILENAME}.
    */
@@ -128,7 +118,7 @@ public final class PhylogeneticTreePipeline {
     Map<String, Long> metrics =
         run(
             spark,
-            outputPath(config),
+            config.getOutputPath(),
             datasetKey,
             attempt,
             () -> readOccurrences(spark, config, datasetKey, attempt),
@@ -143,6 +133,8 @@ public final class PhylogeneticTreePipeline {
   }
 
   /**
+   * @param outputPath the interpretation's, the trees are written next to the rest of its output,
+   *     see {@link PhylogenyOutputWriter}
    * @param occurrences only read if the dataset has trees: reading a path checks it exists, and a
    *     dataset without trees needs no occurrences
    * @param matchLabel taxonomy of a node label, run on the executors, see {@link #matchLabels}
@@ -158,6 +150,11 @@ public final class PhylogeneticTreePipeline {
       MapFunction<String, PhylogenyTaxonomy> matchLabel)
       throws IOException {
 
+    // the trees of a run that stopped while replacing them are served again, whatever this run does
+    FileSystem outputFs =
+        PhylogenyOutputWriter.fileSystem(outputPath, spark.sparkContext().hadoopConfiguration());
+    PhylogenyOutputWriter.recover(outputFs, outputPath, datasetKey, attempt);
+
     // 1. Tree side: the labeled nodes of every file published with the dataset
     Optional<List<PhylogenyFile>> published = registry.getPhylogenyFiles(datasetKey);
     if (published.isEmpty()) {
@@ -171,8 +168,6 @@ public final class PhylogeneticTreePipeline {
             .sorted(Comparator.comparing(PhylogenyFile::getFileName))
             .map(file -> download(registry, datasetKey, file))
             .toList();
-    FileSystem outputFs =
-        PhylogenyOutputWriter.fileSystem(outputPath, spark.sparkContext().hadoopConfiguration());
     if (files.isEmpty()) {
       log.info("No phylogenetic trees published with {}", datasetKey);
       PhylogenyOutputWriter.deleteAllTrees(outputFs, outputPath, datasetKey);
