@@ -101,22 +101,6 @@ public abstract class ValidatorCallback<
   /** The gbif-api step type, for the validator-ws path (status updates and the next message). */
   protected abstract StepType getStepType();
 
-  /**
-   * The step's name, as in the message's step list and the orchestrator's step header. The
-   * orchestrator's step names are the same as gbif-api's.
-   */
-  protected String stepName() {
-    return getStepType().name();
-  }
-
-  /**
-   * Whether the step only runs when the flow-orchestrator dispatches it. Such a step has no
-   * validator-ws path: a message without a step header is ignored.
-   */
-  protected boolean orchestratedOnly() {
-    return false;
-  }
-
   protected abstract String getMetaFileName();
 
   public abstract O createOutgoingMessage(I message);
@@ -178,15 +162,6 @@ public abstract class ValidatorCallback<
           runForOrchestrator(message, header.get());
           return;
         }
-      }
-
-      if (orchestratedOnly()) {
-        log.warn(
-            "Step {} only runs for the flow-orchestrator; ignored a message without a step header"
-                + " for {}",
-            stepName(),
-            message.getDatasetUuid());
-        return;
       }
 
       if (!isMessageCorrect(message) || isProcessingStopped(message)) {
@@ -265,7 +240,7 @@ public abstract class ValidatorCallback<
   private void runForOrchestrator(I message, StepHeader header) {
     ThreadContext.put("datasetKey", message.getDatasetUuid().toString());
     ThreadContext.put("attempt", message.getAttempt().toString());
-    ThreadContext.put("step", stepName());
+    ThreadContext.put("step", getStepType().name());
     ThreadContext.put("workflowId", header.workflowId().toString());
     Instant started = Instant.now();
     StepCompleted completed;
@@ -273,7 +248,7 @@ public abstract class ValidatorCallback<
     try {
       log.info(
           "Processing step {} for the orchestrator, step attempt {}",
-          stepName(),
+          getStepType().name(),
           header.stepAttempt());
       prepareForOrchestrator(message);
       runPipeline(message);
@@ -290,7 +265,7 @@ public abstract class ValidatorCallback<
               started,
               Instant.now());
     } catch (Exception ex) {
-      log.error("Step {} failed for the orchestrator", stepName(), ex);
+      log.error("Step {} failed for the orchestrator", getStepType().name(), ex);
       DATASETS_ERRORED_COUNT.inc();
       LAST_DATASETS_ERROR.set(System.currentTimeMillis());
       completed =
@@ -321,10 +296,10 @@ public abstract class ValidatorCallback<
   }
 
   protected boolean isMessageCorrect(I message) {
-    if (!message.getPipelineSteps().contains(stepName())) {
+    if (!message.getPipelineSteps().contains(getStepType().name())) {
       log.error(
           "The message doesn't contain {} type, found [size:{}, types: [{}]]",
-          stepName(),
+          getStepType().name(),
           message.getPipelineSteps().size(),
           message.getPipelineSteps().stream().limit(10).collect(Collectors.joining(", ")));
       return false;

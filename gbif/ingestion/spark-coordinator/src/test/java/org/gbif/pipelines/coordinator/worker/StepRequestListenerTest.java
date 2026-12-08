@@ -1,12 +1,9 @@
-package org.gbif.pipelines.coordinator;
+package org.gbif.pipelines.coordinator.worker;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -27,15 +24,14 @@ import org.gbif.orchestrator.api.step.OutputKeys;
 import org.gbif.orchestrator.api.step.StepCompleted;
 import org.gbif.orchestrator.api.step.StepHeader;
 import org.gbif.orchestrator.api.step.StepType;
-import org.gbif.orchestrator.client.OrchestratorReplies;
 import org.gbif.pipelines.common.PipelinesVariables.Metrics;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.utils.MetricsUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** A validator step dispatched by the flow-orchestrator replies with a StepCompleted. */
-class OrchestratedValidatorStepTest {
+/** A step the flow-orchestrator dispatches runs its worker and replies with a StepCompleted. */
+class StepRequestListenerTest {
 
   private static final UUID WORKFLOW = UUID.fromString("0b6c1b5e-6a4c-4d7e-9a43-6a0f4c1f7d10");
   private static final int ATTEMPT = 2;
@@ -60,18 +56,11 @@ class OrchestratedValidatorStepTest {
           dir + "/archive-to-verbatim.yml");
       write(fs, dir + "/dwcdp-to-verbatim-report/compact.json", "{\"targets\":[\"occurrence\"]}");
 
-      ValidatorDwcDpToVerbatimCallback callback =
-          new ValidatorDwcDpToVerbatimCallback(config(tempDir), publisher, null) {
-            @Override
-            protected void runPipeline(DwcDpToVerbatimMessage message) {
-              ran.add(message);
-            }
-          };
-      callback.fileSystem = fs;
+      StepRequestListener<DwcDpToVerbatimMessage> listener = listener(tempDir, publisher, ran);
 
       // flags deliberately wrong: the staged counts decide
       DwcDpToVerbatimMessage message = message(dataset, true, false);
-      callback.handleMessage(message);
+      listener.handleMessage(message);
 
       assertEquals(1, ran.size());
       assertFalse(ran.get(0).isContainsEvents());
@@ -103,11 +92,12 @@ class OrchestratedValidatorStepTest {
 
     try (FileSystem fs = FileSystem.getLocal(new Configuration())) {
       // no dwcdp-stage.yml: the staged shape cannot be read
-      ValidatorDwcDpToVerbatimCallback callback =
-          new ValidatorDwcDpToVerbatimCallback(config(tempDir), publisher, null);
-      callback.fileSystem = fs;
+      List<DwcDpToVerbatimMessage> ran = new ArrayList<>();
+      StepRequestListener<DwcDpToVerbatimMessage> listener = listener(tempDir, publisher, ran);
 
-      callback.handleMessage(message(dataset, false, true));
+      listener.handleMessage(message(dataset, false, true));
+
+      assertTrue(ran.isEmpty());
 
       StepCompleted completed = publisher.onlyCompletion();
       assertEquals(Outcome.FAILED, completed.outcome());
@@ -117,64 +107,59 @@ class OrchestratedValidatorStepTest {
   }
 
   @Test
-  void withoutAHeaderTheOrchestratedOnlyStepIsIgnored(@TempDir Path tempDir) {
+  void withoutAHeaderTheMessageIsDropped(@TempDir Path tempDir) throws Exception {
     RecordingPublisher publisher = new RecordingPublisher();
     List<DwcDpToVerbatimMessage> ran = new ArrayList<>();
-    ValidatorDwcDpToVerbatimCallback callback =
-        new ValidatorDwcDpToVerbatimCallback(config(tempDir), publisher, null) {
-          @Override
-          protected void runPipeline(DwcDpToVerbatimMessage message) {
-            ran.add(message);
-          }
-        };
+    StepRequestListener<DwcDpToVerbatimMessage> listener = listener(tempDir, publisher, ran);
 
     DwcDpToVerbatimMessage plain = message(UUID.randomUUID(), true, true);
     plain.setStepHeader(null);
-    callback.handleMessage(plain);
+    listener.handleMessage(plain);
 
-    // not run, no reply, no next message, no validator-ws call
+    // not run, no reply, no next message
     assertTrue(ran.isEmpty());
     assertTrue(publisher.sent.isEmpty());
   }
 
   @Test
-  void headerIsReadFromTheMessage() {
+  void aHeaderForAnotherStepFailsTheStep(@TempDir Path tempDir) throws Exception {
     UUID dataset = UUID.randomUUID();
-    DwcDpToVerbatimMessage plain = message(dataset, true, true);
-    plain.setStepHeader(null);
-    assertTrue(OrchestratorReplies.header(plain).isEmpty());
+    RecordingPublisher publisher = new RecordingPublisher();
+    List<DwcDpToVerbatimMessage> ran = new ArrayList<>();
+    StepRequestListener<DwcDpToVerbatimMessage> listener = listener(tempDir, publisher, ran);
 
-    assertEquals(header(dataset), OrchestratorReplies.header(message(dataset, true, true)).get());
+    DwcDpToVerbatimMessage message = message(dataset, true, true);
+    message.setStepHeader(
+        OrchestratorJson.mapper()
+            .convertValue(
+                new StepHeader(WORKFLOW, dataset, ATTEMPT, StepType.VALIDATOR_DWCDP_STAGE, 1),
+                Map.class));
+    listener.handleMessage(message);
 
-    DwcDpToVerbatimMessage broken = message(dataset, true, true);
-    broken.setStepHeader(Map.of("workflowId", WORKFLOW.toString()));
-    assertThrows(IllegalArgumentException.class, () -> OrchestratorReplies.header(broken));
+    assertTrue(ran.isEmpty());
+    StepCompleted completed = publisher.onlyCompletion();
+    assertEquals(Outcome.FAILED, completed.outcome());
+    assertTrue(completed.diagnostic().contains("VALIDATOR_DWCDP_STAGE"), completed.diagnostic());
   }
 
-  @Test
-  void completionsUseIsoTimestamps() throws Exception {
-    RecordingPublisher publisher = new RecordingPublisher();
-    OrchestratorReplies replies =
-        new OrchestratorReplies(
-            publisher,
-            config(Path.of("/tmp")).getOrchestrator().getExchange(),
-            config(Path.of("/tmp")).getOrchestrator().getCompletionRoutingKey());
-    StepCompleted completed =
-        new StepCompleted(
-            UUID.randomUUID(),
-            header(UUID.randomUUID()),
-            Outcome.SUCCEEDED,
+  /** A listener whose worker records the run instead of starting Spark. */
+  private static StepRequestListener<DwcDpToVerbatimMessage> listener(
+      Path tempDir, RecordingPublisher publisher, List<DwcDpToVerbatimMessage> ran)
+      throws Exception {
+    PipelinesConfig config = config(tempDir);
+    StepRequestListener<DwcDpToVerbatimMessage> listener =
+        new StepRequestListener<>(
+            new DwcDpToVerbatimWorker() {
+              @Override
+              public void run(DwcDpToVerbatimMessage message, WorkerContext context) {
+                ran.add(message);
+              }
+            },
+            config,
             null,
-            null,
-            null,
-            java.time.Instant.parse("2026-11-18T10:00:00Z"),
-            java.time.Instant.parse("2026-11-18T10:01:00Z"));
-
-    replies.send(completed);
-
-    JsonNode body = (JsonNode) publisher.sent.get(0);
-    assertEquals("2026-11-18T10:00:00Z", body.get("startedAt").asText());
-    assertNull(body.get("diagnostic"));
+            publisher);
+    listener.init(new WorkerContext(config, null, FileSystem.getLocal(new Configuration())));
+    return listener;
   }
 
   private static DwcDpToVerbatimMessage message(UUID dataset, boolean events, boolean occurrences) {
