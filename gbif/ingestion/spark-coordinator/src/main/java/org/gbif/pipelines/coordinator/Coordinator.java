@@ -20,9 +20,13 @@ import org.gbif.common.messaging.ConnectionParameters;
 import org.gbif.common.messaging.DefaultMessagePublisher;
 import org.gbif.common.messaging.MessageListener;
 import org.gbif.common.messaging.api.MessagePublisher;
+import org.gbif.orchestrator.api.step.StepType;
+import org.gbif.pipelines.coordinator.worker.DwcDpStageStandaloneRunner;
 import org.gbif.pipelines.coordinator.worker.DwcDpStageWorker;
-import org.gbif.pipelines.coordinator.worker.DwcDpToVerbatimDistributedWorker;
+import org.gbif.pipelines.coordinator.worker.DwcDpToVerbatimDistributedRunner;
+import org.gbif.pipelines.coordinator.worker.DwcDpToVerbatimStandaloneRunner;
 import org.gbif.pipelines.coordinator.worker.DwcDpToVerbatimWorker;
+import org.gbif.pipelines.coordinator.worker.SparkSessions;
 import org.gbif.pipelines.coordinator.worker.StepRequestListener;
 import org.gbif.pipelines.core.config.model.MessagingConfig;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
@@ -205,13 +209,26 @@ public class Coordinator {
           case EVENT_DELETION -> (messagePublisher ->
               new DatasetDeleteCallback(config, master, DatasetType.SAMPLING_EVENT));
           case VALIDATOR_DWCDP_STAGE -> (messagePublisher ->
-              new StepRequestListener<>(new DwcDpStageWorker(), config, master, messagePublisher));
+              new StepRequestListener<>(
+                  StepType.VALIDATOR_DWCDP_STAGE,
+                  new DwcDpStageWorker(),
+                  new DwcDpStageStandaloneRunner(SparkSessions.create(master, config)),
+                  config,
+                  messagePublisher));
           case VALIDATOR_DWCDP_TO_VERBATIM_STANDALONE -> (messagePublisher ->
               new StepRequestListener<>(
-                  new DwcDpToVerbatimWorker(), config, master, messagePublisher));
+                  StepType.VALIDATOR_DWCDP_TO_VERBATIM,
+                  new DwcDpToVerbatimWorker(),
+                  new DwcDpToVerbatimStandaloneRunner(SparkSessions.create(master, config)),
+                  config,
+                  messagePublisher));
           case VALIDATOR_DWCDP_TO_VERBATIM_DISTRIBUTED -> (messagePublisher ->
               new StepRequestListener<>(
-                  new DwcDpToVerbatimDistributedWorker(), config, master, messagePublisher));
+                  StepType.VALIDATOR_DWCDP_TO_VERBATIM,
+                  new DwcDpToVerbatimWorker(),
+                  new DwcDpToVerbatimDistributedRunner(),
+                  config,
+                  messagePublisher));
           case DWCDP_STAGE_STANDALONE -> (messagePublisher ->
               new DwcDpStageCallback(config, messagePublisher, master));
           case DWCDP_TO_VERBATIM_STANDALONE -> (messagePublisher ->

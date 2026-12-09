@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
 import org.gbif.common.messaging.api.Message;
@@ -142,24 +143,71 @@ class StepRequestListenerTest {
     assertTrue(completed.diagnostic().contains("VALIDATOR_DWCDP_STAGE"), completed.diagnostic());
   }
 
-  /** A listener whose worker records the run instead of starting Spark. */
+  @Test
+  void hooksRunInOrderAndAfterRunCanFailTheStep(@TempDir Path tempDir) throws Exception {
+    UUID dataset = UUID.randomUUID();
+    RecordingPublisher publisher = new RecordingPublisher();
+    List<String> calls = new ArrayList<>();
+    StepWorker<DwcDpToVerbatimMessage> worker =
+        new StepWorker<>() {
+          @Override
+          public Class<DwcDpToVerbatimMessage> messageClass() {
+            return DwcDpToVerbatimMessage.class;
+          }
+
+          @Override
+          public void prepare(DwcDpToVerbatimMessage message, WorkerContext context) {
+            calls.add("prepare");
+          }
+
+          @Override
+          public void afterRun(DwcDpToVerbatimMessage message, WorkerContext context) {
+            calls.add("afterRun");
+            throw new IllegalStateException("output not valid");
+          }
+
+          @Override
+          public StepResult result(DwcDpToVerbatimMessage message, WorkerContext context) {
+            calls.add("result");
+            return StepResult.none();
+          }
+        };
+    StepRequestListener<DwcDpToVerbatimMessage> listener =
+        listener(tempDir, publisher, worker, recordingRunner(m -> calls.add("run")));
+
+    listener.handleMessage(message(dataset, true, true));
+
+    assertEquals(List.of("prepare", "run", "afterRun"), calls);
+    StepCompleted completed = publisher.onlyCompletion();
+    assertEquals(Outcome.FAILED, completed.outcome());
+    assertEquals("IllegalStateException: output not valid", completed.diagnostic());
+  }
+
+  /** A listener for the DwC-DP to-verbatim worker whose run records the message. */
   private static StepRequestListener<DwcDpToVerbatimMessage> listener(
       Path tempDir, RecordingPublisher publisher, List<DwcDpToVerbatimMessage> ran)
+      throws Exception {
+    return listener(tempDir, publisher, new DwcDpToVerbatimWorker(), recordingRunner(ran::add));
+  }
+
+  private static StepRequestListener<DwcDpToVerbatimMessage> listener(
+      Path tempDir,
+      RecordingPublisher publisher,
+      StepWorker<DwcDpToVerbatimMessage> worker,
+      StepRunner<DwcDpToVerbatimMessage> runner)
       throws Exception {
     PipelinesConfig config = config(tempDir);
     StepRequestListener<DwcDpToVerbatimMessage> listener =
         new StepRequestListener<>(
-            new DwcDpToVerbatimWorker() {
-              @Override
-              public void run(DwcDpToVerbatimMessage message, WorkerContext context) {
-                ran.add(message);
-              }
-            },
-            config,
-            null,
-            publisher);
-    listener.init(new WorkerContext(config, null, FileSystem.getLocal(new Configuration())));
+            StepType.VALIDATOR_DWCDP_TO_VERBATIM, worker, runner, config, publisher);
+    listener.init(new WorkerContext(config, FileSystem.getLocal(new Configuration())));
     return listener;
+  }
+
+  /** A runner that only records the message. */
+  private static StepRunner<DwcDpToVerbatimMessage> recordingRunner(
+      Consumer<DwcDpToVerbatimMessage> onRun) {
+    return (message, context) -> onRun.accept(message);
   }
 
   private static DwcDpToVerbatimMessage message(UUID dataset, boolean events, boolean occurrences) {

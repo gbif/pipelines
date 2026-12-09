@@ -6,15 +6,10 @@ import org.gbif.common.messaging.api.messages.DwcDpToVerbatimMessage;
 import org.gbif.pipelines.util.DistributedUtil;
 
 /**
- * {@link DwcDpToVerbatimWorker} for large data: the conversion runs as the Airflow DAG configured
- * as {@code airflowConfig.validatordwcDpToVerbatimDag}, not in this process.
+ * Converts staged DwC-DP data to verbatim records on the cluster: the conversion runs as the
+ * Airflow DAG configured as {@code airflowConfig.validatordwcDpToVerbatimDag}, not in this process.
  */
-public class DwcDpToVerbatimDistributedWorker extends DwcDpToVerbatimWorker {
-
-  @Override
-  public boolean needsSparkSession() {
-    return false;
-  }
+public class DwcDpToVerbatimDistributedRunner implements StepRunner<DwcDpToVerbatimMessage> {
 
   @Override
   public void run(DwcDpToVerbatimMessage message, WorkerContext context) throws Exception {

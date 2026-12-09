@@ -17,26 +17,22 @@ import org.gbif.orchestrator.api.json.OrchestratorJson;
 import org.gbif.orchestrator.api.report.ReportTypes;
 import org.gbif.orchestrator.api.step.OutputKeys;
 import org.gbif.orchestrator.api.step.Report;
-import org.gbif.orchestrator.api.step.StepType;
 import org.gbif.pipelines.common.PipelinesException;
 import org.gbif.pipelines.common.PipelinesVariables.Metrics;
 import org.gbif.pipelines.common.PipelinesVariables.Pipeline;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.utils.MetricsUtil;
-import org.gbif.pipelines.spark.DwcDpToVerbatimPipeline;
 import org.gbif.pipelines.spark.dwcdp.DwcDpVerbatimConverter;
 import org.gbif.pipelines.spark.util.PathUtil;
 
-/** Converts staged DwC-DP data to verbatim records, in this process. */
+/**
+ * Converts staged DwC-DP data to verbatim records; see {@link DwcDpToVerbatimStandaloneRunner} and
+ * {@link DwcDpToVerbatimDistributedRunner}.
+ */
 @Slf4j
 public class DwcDpToVerbatimWorker implements StepWorker<DwcDpToVerbatimMessage> {
 
   private static final ObjectMapper JSON = OrchestratorJson.mapper();
-
-  @Override
-  public StepType stepType() {
-    return StepType.VALIDATOR_DWCDP_TO_VERBATIM;
-  }
 
   @Override
   public Class<DwcDpToVerbatimMessage> messageClass() {
@@ -45,8 +41,7 @@ public class DwcDpToVerbatimWorker implements StepWorker<DwcDpToVerbatimMessage>
 
   /**
    * The data shape comes from the staged tables, not from message flags: a table with rows is
-   * converted. The flags are set on the message because both the standalone and the distributed run
-   * read them from there.
+   * converted. The flags are set on the message because every run reads them from there.
    */
   @Override
   public void prepare(DwcDpToVerbatimMessage message, WorkerContext context) {
@@ -64,18 +59,6 @@ public class DwcDpToVerbatimWorker implements StepWorker<DwcDpToVerbatimMessage>
     log.info(
         "Staged data of {} attempt {}: events={}, occurrences={}",
         message.getDatasetUuid(),
-        message.getAttempt(),
-        message.isContainsEvents(),
-        message.isContainsOccurrences());
-  }
-
-  @Override
-  public void run(DwcDpToVerbatimMessage message, WorkerContext context) throws Exception {
-    DwcDpToVerbatimPipeline.run(
-        context.sparkSession(),
-        context.fileSystem(),
-        context.config(),
-        message.getDatasetUuid().toString(),
         message.getAttempt(),
         message.isContainsEvents(),
         message.isContainsOccurrences());
