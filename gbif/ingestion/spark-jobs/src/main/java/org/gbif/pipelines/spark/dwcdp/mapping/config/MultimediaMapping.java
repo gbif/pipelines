@@ -49,7 +49,7 @@ public final class MultimediaMapping {
     List<ExtensionFragment> fragments = new ArrayList<>(List.of(direct));
     addGeologicalContextMedia(graph, eventCore, fragments);
     addInteractionMedia(graph, eventCore, fragments);
-    if (graph.hasResource(MaterialMediaOwnership.RESOURCE)) {
+    if (graph.hasResource(MaterialOwnership.RESOURCE)) {
       fragments.add(inferredMaterialMedia(graph, eventCore, false));
       fragments.add(inferredMaterialMedia(graph, eventCore, true));
     }
@@ -61,9 +61,9 @@ public final class MultimediaMapping {
 
   private static ExtensionFragment inferredMaterialMedia(
       SchemaGraph graph, boolean eventCore, boolean geologicalContext) {
-    MappingPath owner = MappingPath.root(graph, MaterialMediaOwnership.RESOURCE);
+    MappingPath owner = MappingPath.root(graph, MaterialOwnership.RESOURCE);
     MappingPath material =
-        owner.join("material").via(MaterialMediaOwnership.MATERIAL_KEY).optional().exactlyOne();
+        owner.join("material").via(MaterialOwnership.MATERIAL_KEY).optional().exactlyOne();
     MappingPath media =
         geologicalContext ? materialContextMedia(material) : materialMedia(material);
     ExtensionFragmentBuilder builder =
@@ -74,17 +74,14 @@ public final class MultimediaMapping {
                     + (eventCore ? "-for-event" : "-for-occurrence"),
                 ROW_TYPE_MULTIMEDIA,
                 media)
-            .scopeKey(
-                eventCore
-                    ? MaterialMediaOwnership.EVENT_KEY
-                    : MaterialMediaOwnership.OCCURRENCE_KEY)
+            .scopeKey(eventCore ? MaterialOwnership.EVENT_KEY : MaterialOwnership.OCCURRENCE_KEY)
             .rowIdentity(media.field("media_pk"));
     DirectFieldMappings.from(graph, "media", media).addTo(builder);
     if (eventCore) {
       OccurrenceExtensionRouting.addOccurrenceId(
           builder,
-          owner.field(MaterialMediaOwnership.OCCURRENCE_ID),
-          owner.field(MaterialMediaOwnership.OCCURRENCE_KEY));
+          owner.field(MaterialOwnership.OCCURRENCE_ID),
+          owner.field(MaterialOwnership.OCCURRENCE_KEY));
     }
     return builder.build();
   }

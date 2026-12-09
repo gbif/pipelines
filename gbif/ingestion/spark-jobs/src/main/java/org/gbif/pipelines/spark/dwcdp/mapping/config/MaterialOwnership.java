@@ -12,9 +12,9 @@ import org.gbif.pipelines.spark.dwcdp.mapping.schema.SchemaGraph;
 import org.gbif.pipelines.spark.dwcdp.mapping.schema.SchemaRelation;
 import org.gbif.pipelines.spark.dwcdp.mapping.schema.SchemaResource;
 
-/** Schema of the computed owner of a photographed material. */
-final class MaterialMediaOwnership {
-  static final String RESOURCE = "__material-media-owner";
+/** Schema of the computed owner of material-derived extension rows. */
+final class MaterialOwnership {
+  static final String RESOURCE = "__material-owner";
   static final String MATERIAL_KEY = "materialEntity_fk";
   static final String EVENT_KEY = "event_fk";
   static final String OCCURRENCE_KEY = "occurrence_fk";
@@ -42,6 +42,8 @@ final class MaterialMediaOwnership {
           List.of(MATERIAL_KEY, "geologicalContext_fk"),
           "geological-context-media",
           List.of("geologicalContext_fk", "media_fk"),
+          "geological-material",
+          List.of(MATERIAL_KEY),
           "identification",
           List.of(MATERIAL_KEY, OCCURRENCE_KEY),
           "occurrence",
@@ -60,15 +62,15 @@ final class MaterialMediaOwnership {
           Optional.of(MATERIAL_KEY),
           Optional.empty());
 
-  private MaterialMediaOwnership() {}
+  private MaterialOwnership() {}
 
   static ComputedResource resource(SchemaGraph graph, boolean eventCore) {
     return new ComputedResource(
         RESOURCE,
         COLUMNS,
         INPUTS,
-        MaterialMediaOwnership::withOwnership,
-        loader -> SparkMaterialMediaOwnership.resolve(loader, graph, eventCore));
+        MaterialOwnership::withOwnership,
+        loader -> SparkMaterialOwnership.resolve(loader, graph, eventCore));
   }
 
   /** Add the internal resource to the mapping graph. */

@@ -8,48 +8,49 @@ import static org.apache.spark.sql.functions.max;
 import static org.apache.spark.sql.functions.min;
 import static org.apache.spark.sql.functions.trim;
 import static org.apache.spark.sql.functions.when;
-import static org.gbif.pipelines.spark.dwcdp.mapping.config.MaterialMediaOwnership.EVENT_KEY;
-import static org.gbif.pipelines.spark.dwcdp.mapping.config.MaterialMediaOwnership.MATERIAL_KEY;
-import static org.gbif.pipelines.spark.dwcdp.mapping.config.MaterialMediaOwnership.OCCURRENCE_ID;
-import static org.gbif.pipelines.spark.dwcdp.mapping.config.MaterialMediaOwnership.OCCURRENCE_KEY;
+import static org.gbif.pipelines.spark.dwcdp.mapping.config.MaterialOwnership.EVENT_KEY;
+import static org.gbif.pipelines.spark.dwcdp.mapping.config.MaterialOwnership.MATERIAL_KEY;
+import static org.gbif.pipelines.spark.dwcdp.mapping.config.MaterialOwnership.OCCURRENCE_ID;
+import static org.gbif.pipelines.spark.dwcdp.mapping.config.MaterialOwnership.OCCURRENCE_KEY;
 
 import java.util.Arrays;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.gbif.pipelines.spark.dwcdp.mapping.schema.SchemaGraph;
 import org.gbif.pipelines.spark.util.TableLoader;
 
-/** Resolve material media owners before expanding individual media links. */
-final class SparkMaterialMediaOwnership {
+/** Resolve material owners before expanding media or geological facts. */
+final class SparkMaterialOwnership {
   private static final String PARENT = "parent_material_pk";
   private static final String DESCENDANT = "descendant_material_pk";
   private static final String FRONTIER = "frontier";
   private static final String IDENTIFIED_EVENT = "identified_event_fk";
 
-  private SparkMaterialMediaOwnership() {}
+  private SparkMaterialOwnership() {}
 
   static Optional<Dataset<Row>> resolve(TableLoader loader, SchemaGraph graph, boolean eventCore) {
     Optional<Dataset<Row>> materialTable = loader.load("material");
-    Optional<Dataset<Row>> mediaMaterials = mediaMaterials(loader);
+    Optional<Dataset<Row>> candidates = materialCandidates(loader);
     if (materialTable.isEmpty()
-        || mediaMaterials.isEmpty()
+        || candidates.isEmpty()
         || !hasColumns(materialTable.get(), "materialEntity_pk")) {
       return Optional.empty();
     }
     Dataset<Row> material = materialTable.get();
-    Dataset<Row> photographed =
+    Dataset<Row> selectedMaterials =
         material
             .withColumn(MATERIAL_KEY, value(material, "materialEntity_pk"))
-            .join(mediaMaterials.get(), new String[] {MATERIAL_KEY}, "left_semi");
+            .join(candidates.get(), new String[] {MATERIAL_KEY}, "left_semi");
 
     Optional<Dataset<Row>> occurrences =
         loader.load("occurrence").filter(rows -> hasColumns(rows, "occurrence_pk"));
     if (occurrences.isPresent()) {
-      // The explicit evidence fragment already emits this media when it finds exactly one material.
-      photographed =
-          withoutExplicitOwners(photographed, material, occurrences.get(), graph, eventCore);
+      // The explicit evidence fragments already cover occurrences with one evidence material.
+      selectedMaterials =
+          withoutExplicitOwners(selectedMaterials, material, occurrences.get(), graph, eventCore);
     }
 
     Optional<Dataset<Row>> identifications =
@@ -57,11 +58,12 @@ final class SparkMaterialMediaOwnership {
             .load("identification")
             .filter(rows -> hasColumns(rows, MATERIAL_KEY, OCCURRENCE_KEY));
     if (occurrences.isPresent() && identifications.isPresent()) {
-      photographed =
-          withIdentifiedOwners(photographed, material, identifications.get(), occurrences.get());
+      selectedMaterials =
+          withIdentifiedOwners(
+              selectedMaterials, material, identifications.get(), occurrences.get());
     } else {
-      photographed =
-          photographed
+      selectedMaterials =
+          selectedMaterials
               .withColumn(OCCURRENCE_KEY, lit(null).cast("string"))
               .withColumn(OCCURRENCE_ID, lit(null).cast("string"))
               .withColumn(IDENTIFIED_EVENT, lit(null).cast("string"));
@@ -69,7 +71,7 @@ final class SparkMaterialMediaOwnership {
 
     if (!eventCore) {
       return Optional.of(
-          photographed
+          selectedMaterials
               .filter(col(OCCURRENCE_KEY).isNotNull())
               .select(
                   col(MATERIAL_KEY),
@@ -81,10 +83,10 @@ final class SparkMaterialMediaOwnership {
     Optional<Dataset<Row>> events = loader.load("event");
     if (events.isPresent()
         && hasColumns(events.get(), "event_pk", "eventID")
-        && hasColumns(photographed, "derivationEventID")) {
-      photographed =
-          photographed
-              .withColumn("derivationEventID", value(photographed, "derivationEventID"))
+        && hasColumns(selectedMaterials, "derivationEventID")) {
+      selectedMaterials =
+          selectedMaterials
+              .withColumn("derivationEventID", value(selectedMaterials, "derivationEventID"))
               .join(
                   uniqueIdentifiers(
                       events.get(),
@@ -97,13 +99,13 @@ final class SparkMaterialMediaOwnership {
     }
     Column declaredEvent =
         coalesce(
-            value(photographed, "collectionEvent_fk"),
-            value(photographed, "derivationEvent_fk"),
-            value(photographed, "weak_derivation_event"));
+            value(selectedMaterials, "collectionEvent_fk"),
+            value(selectedMaterials, "derivationEvent_fk"),
+            value(selectedMaterials, "weak_derivation_event"));
     Column identifiedEvent = col(IDENTIFIED_EVENT);
     Column useOccurrence = col(OCCURRENCE_KEY).isNotNull().and(identifiedEvent.isNotNull());
     Dataset<Row> owners =
-        photographed
+        selectedMaterials
             .select(
                 col(MATERIAL_KEY),
                 when(useOccurrence, identifiedEvent)
@@ -115,7 +117,7 @@ final class SparkMaterialMediaOwnership {
     return Optional.of(owners);
   }
 
-  private static Optional<Dataset<Row>> mediaMaterials(TableLoader loader) {
+  private static Optional<Dataset<Row>> materialCandidates(TableLoader loader) {
     Optional<Dataset<Row>> direct =
         loader
             .load("material-media")
@@ -145,11 +147,18 @@ final class SparkMaterialMediaOwnership {
                                     new String[] {"geologicalContext_fk"},
                                     "left_semi")
                                 .select(MATERIAL_KEY)));
-    return direct.map(rows -> contextual.map(rows::unionByName).orElse(rows)).or(() -> contextual);
+    Optional<Dataset<Row>> geology =
+        loader
+            .load("geological-material")
+            .filter(rows -> hasColumns(rows, MATERIAL_KEY))
+            .map(rows -> rows.select(value(rows, MATERIAL_KEY).as(MATERIAL_KEY)));
+    return Stream.of(direct, contextual, geology)
+        .flatMap(Optional::stream)
+        .reduce(Dataset::unionByName);
   }
 
   private static Dataset<Row> withoutExplicitOwners(
-      Dataset<Row> photographed,
+      Dataset<Row> selectedMaterials,
       Dataset<Row> material,
       Dataset<Row> occurrences,
       SchemaGraph graph,
@@ -157,7 +166,7 @@ final class SparkMaterialMediaOwnership {
     String materialLink = OccurrenceEnrichment.evidenceMaterialColumn(graph);
     String occurrenceLink = graph.resolve("material", "occurrence", materialLink).targetColumn();
     if (!hasColumns(material, materialLink) || !hasColumns(occurrences, occurrenceLink)) {
-      return photographed;
+      return selectedMaterials;
     }
 
     Dataset<Row> evidence =
@@ -181,15 +190,16 @@ final class SparkMaterialMediaOwnership {
                 min(MATERIAL_KEY).as(MATERIAL_KEY))
             .filter(col("material_count").equalTo(1))
             .select(MATERIAL_KEY);
-    return photographed.join(explicitOwners, new String[] {MATERIAL_KEY}, "left_anti");
+    return selectedMaterials.join(explicitOwners, new String[] {MATERIAL_KEY}, "left_anti");
   }
 
   private static Dataset<Row> withIdentifiedOwners(
-      Dataset<Row> photographed,
+      Dataset<Row> selectedMaterials,
       Dataset<Row> material,
       Dataset<Row> identifications,
       Dataset<Row> occurrences) {
-    Dataset<Row> descendants = descendants(photographed.select(MATERIAL_KEY).distinct(), material);
+    Dataset<Row> descendants =
+        descendants(selectedMaterials.select(MATERIAL_KEY).distinct(), material);
     Dataset<Row> identified =
         identifications.select(
             value(identifications, MATERIAL_KEY).as(DESCENDANT),
@@ -221,7 +231,7 @@ final class SparkMaterialMediaOwnership {
                             .and(col("first_event").notEqual("")),
                         col("first_event"))
                     .as(IDENTIFIED_EVENT));
-    return photographed.join(owners, new String[] {MATERIAL_KEY}, "left");
+    return selectedMaterials.join(owners, new String[] {MATERIAL_KEY}, "left");
   }
 
   private static Dataset<Row> descendants(Dataset<Row> roots, Dataset<Row> material) {
