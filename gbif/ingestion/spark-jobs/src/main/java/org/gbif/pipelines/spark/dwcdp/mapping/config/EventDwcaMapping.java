@@ -50,6 +50,7 @@ public final class EventDwcaMapping {
             .importCoreFragment(EventCoreMapping.eventProvenance(graph));
 
     builder
+        .computedResource(MaterialMediaOwnership.resource(graph, true))
         .nestedExtensionContext(EventOccurrenceNestedContextMapping.context(graph))
         .extension(OccurrenceMapping.ROW_TYPE_OCCURRENCE)
         .mergeTarget(DwcTerm.recordedBy.qualifiedName(), ValueAggregation.firstNonNull())
@@ -106,7 +107,8 @@ public final class EventDwcaMapping {
         .extension(MultimediaMapping.ROW_TYPE_MULTIMEDIA)
         .unionRows()
         .limitRowsPerParent(50)
-        .importFragments(MultimediaMapping.eventFragments(graph))
+        .importFragments(
+            MultimediaMapping.eventFragments(MaterialMediaOwnership.withOwnership(graph)))
         .endExtension()
         .extension(AssertionMapping.ROW_TYPE_EXTENDED_MEASUREMENT_OR_FACT)
         .unionRows()

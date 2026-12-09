@@ -23,10 +23,12 @@ public final class OccurrenceDwcaMapping {
   public static MappingPlan current(SchemaGraph graph) {
     MappingPlanBuilder builder = currentCoreBase(graph, "occurrence-core:current");
     builder
+        .computedResource(MaterialMediaOwnership.resource(graph, false))
         .extension(MultimediaMapping.ROW_TYPE_MULTIMEDIA)
         .unionRows()
         .limitRowsPerParent(50)
-        .importFragments(MultimediaMapping.occurrenceFragments(graph))
+        .importFragments(
+            MultimediaMapping.occurrenceFragments(MaterialMediaOwnership.withOwnership(graph)))
         .endExtension()
         .extension(AssertionMapping.ROW_TYPE_EXTENDED_MEASUREMENT_OR_FACT)
         .unionRows()

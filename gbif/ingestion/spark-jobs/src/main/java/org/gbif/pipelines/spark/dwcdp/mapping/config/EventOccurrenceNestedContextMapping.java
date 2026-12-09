@@ -19,7 +19,8 @@ public final class EventOccurrenceNestedContextMapping {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
     MappingPath material = MappingPath.root(graph, "material");
 
-    var evidence = graph.resolve("occurrence", "material", "evidenceForOccurrenceID");
+    var evidence =
+        graph.resolve("occurrence", "material", OccurrenceEnrichment.evidenceMaterialColumn(graph));
     return new NestedExtensionContext(
         OccurrenceMapping.ROW_TYPE_OCCURRENCE,
         "event",
@@ -56,7 +57,11 @@ public final class EventOccurrenceNestedContextMapping {
 
     MappingPath directOccurrence = event.join("occurrence").via("event_fk").optional().fanOut();
     MappingPath evidenceMaterial =
-        directOccurrence.join("material").via("evidenceForOccurrenceID").optional().fanOut();
+        directOccurrence
+            .join("material")
+            .via(OccurrenceEnrichment.evidenceMaterialColumn(graph))
+            .optional()
+            .fanOut();
 
     MappingPath material = event.join("material").via("collectionEvent_fk").optional().fanOut();
     MappingPath materialIdentification =
