@@ -158,11 +158,7 @@ public class FullIndexBuildPipeline {
     // Without it, Spark uses the schema of a single file and silently drops fields
     // missing from that file for all datasets.
     Dataset<Row> hdfs =
-        spark
-            .read()
-            .option("mergeSchema", "true")
-            .parquet(scanResult.successfulPaths().toArray(new String[0]))
-            .coalesce(args.numberOfShards);
+        readJsonParquet(spark, scanResult.successfulPaths()).coalesce(args.numberOfShards);
 
     spark
         .udf()
@@ -331,6 +327,11 @@ public class FullIndexBuildPipeline {
     }
 
     log.info("Full index build completed");
+  }
+
+  /** Reads the json parquet of all the datasets, merging their schemas. */
+  static Dataset<Row> readJsonParquet(SparkSession spark, List<String> paths) {
+    return spark.read().option("mergeSchema", "true").parquet(paths.toArray(new String[0]));
   }
 
   private static Integer getIndexNumberShards(
