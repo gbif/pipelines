@@ -158,3 +158,22 @@ phylogenyNodesMatchedByTaxonomyCount: 406
 phylogenyNodesUnmatchedCount: 24
 phylogenyConflictsCount: 2
 ```
+
+## Batch
+
+`PhylogeneticTreeBatchPipeline` builds the trees of every dataset whose occurrences reference a
+tree: the datasets of the Phylogenetic Material Citation verbatim table,
+`{hiveDB}.occurrence_ext_gbif_phylogeneticmaterialcitation`. It runs outside the coordinator, with
+the usual `--config`:
+
+- For each dataset, the step runs on the latest attempt with `simple_occurrence/_SUCCESS`, and
+  writes its `phylogeny.yml` there. Datasets without one are skipped.
+- A dataset that fails is logged and the others still run; the counts of built, skipped and failed
+  datasets are logged at the end. The keys of the failed datasets are written, one per line, to
+  `{rebuildPath}/failed-phylogeny-datasets.txt` in HDFS, like the unsuccessful datasets of the full
+  index build (`--failedDumpFilename` to change the name), empty if none failed.
+- Unlike a coordinator run, there is no attempt cleanup, pipeline history or message.
+
+Datasets that publish trees without using the extension aren't in the table, so the batch doesn't
+build their trees; the `PHYLOGENY` interpret type does. A batch shouldn't overlap with an on-demand
+run of the same dataset, see [Layout](#layout).

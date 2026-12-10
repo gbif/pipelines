@@ -115,6 +115,29 @@ public final class PhylogeneticTreePipeline {
       log.info("Registry bypassed, skip phylogenetic trees for {}", datasetKey);
       return;
     }
+    run(
+        spark,
+        fs,
+        config,
+        datasetKey,
+        attempt,
+        MetadataServiceClient.create(config.getGbifApi()),
+        labelMatcher(MultiTaxonomyTransform.create(config)));
+  }
+
+  /**
+   * As {@link #run(SparkSession, FileSystem, PipelinesConfig, String, int)}, with the caller's
+   * registry client and label matcher, e.g. created once for many datasets.
+   */
+  static void run(
+      SparkSession spark,
+      FileSystem fs,
+      PipelinesConfig config,
+      String datasetKey,
+      int attempt,
+      MetadataServiceClient registry,
+      MapFunction<String, PhylogenyTaxonomy> matchLabel)
+      throws IOException {
     Map<String, Long> metrics =
         run(
             spark,
@@ -122,8 +145,8 @@ public final class PhylogeneticTreePipeline {
             datasetKey,
             attempt,
             () -> readOccurrences(spark, config, datasetKey, attempt),
-            MetadataServiceClient.create(config.getGbifApi()),
-            labelMatcher(MultiTaxonomyTransform.create(config)));
+            registry,
+            matchLabel);
 
     writeMetricsYaml(
         fs,
