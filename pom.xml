@@ -10,7 +10,7 @@
 
   <groupId>org.gbif.pipelines</groupId>
   <artifactId>pipelines-parent</artifactId>
-  <version>4.0.59-SNAPSHOT</version>
+  <version>4.0.60-SNAPSHOT</version>
   <packaging>pom</packaging>
 
   <modules>
@@ -105,7 +105,7 @@
     <!-- GBIF libraries -->
     <gbif-parsers.version>0.69</gbif-parsers.version>
     <dwca-io.version>3.0.1</dwca-io.version>
-    <gbif-api.version>2.4.31-SNAPSHOT</gbif-api.version>
+    <gbif-api.version>2.4.32-SNAPSHOT</gbif-api.version>
 
     <gbif-common.version>0.60</gbif-common.version>
     <dwc-api.version>2.1.16</dwc-api.version>
