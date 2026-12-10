@@ -4,7 +4,6 @@ import static org.gbif.pipelines.common.utils.PathUtil.buildDwcaInputPath;
 
 import java.nio.file.Path;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.gbif.pipelines.validator.checklist.ChecklistValidator;
 
@@ -17,18 +16,12 @@ import org.gbif.pipelines.validator.checklist.ChecklistValidator;
 @Slf4j
 final class ChecklistbankSubmission {
 
-  /** How long ChecklistBank may take to accept the upload (not to import it). */
-  static final long SUBMIT_TIMEOUT_MINUTES = 30;
-
   private ChecklistbankSubmission() {}
 
   static int submit(ChecklistValidator checklistValidator, String archiveRepository, UUID key)
       throws Exception {
     Path archive = UploadedArchive.find(buildDwcaInputPath(archiveRepository, key));
-    Integer datasetKey =
-        checklistValidator
-            .submitValidation(archive, key)
-            .get(SUBMIT_TIMEOUT_MINUTES, TimeUnit.MINUTES);
+    Integer datasetKey = checklistValidator.submitValidation(archive, key).get();
     if (datasetKey == null || datasetKey == 0) {
       throw new IllegalStateException("ChecklistBank returned no dataset key for " + archive);
     }
