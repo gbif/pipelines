@@ -3,26 +3,24 @@
 When `phylogenyConfig.enabled` is set, occurrence interpretation builds each phylogenetic tree
 published with the dataset (Newick or Nexus, from the registry's
 `/v1/experimental/dataset/{datasetKey}/phylogeny`), every node, with the taxonomy of each labelled
-node, and writes it as plain files in a `phylogenetics` folder of the attempt, next to
-`simple_occurrence` and the rest of the interpretation's output, for the registry to serve. It can
-be rerun alone with the `PHYLOGENY` interpret type.
+node, and writes it as plain files in a `phylogenetics` folder of the dataset, for the registry to
+serve. It can also be run alone with the `PHYLOGENY` interpret type, or in a batch.
 
 The files are written from the Spark driver through Hadoop's file system, so to HDFS in the
-cluster, under the interpretation's `outputPath`. Being part of the attempt, they are deleted with
-the rest of its output.
+cluster, under the interpretation's `outputPath`. The folder is the dataset's, not an attempt's:
+the trees are kept while attempts come and go, and each run replaces them, whichever attempt it
+reads the occurrences from.
 
 ## Layout
 
 ```
-{outputPath}/{datasetKey}/{attempt}/
-  simple_occurrence/      and the rest of the interpretation's output
-  phylogeny.yml           counts, see Metrics
-  phylogenetics/
-    _SUCCESS              written once all the files are
+{outputPath}/{datasetKey}/
+  {attempt}/              the interpretation's output, simple_occurrence and phylogeny.yml
+  phylogenetics/          complete trees, only ever renamed into place
     global_tree.nex/      one folder per published tree file
       0.csv               one CSV per tree in the file, named by its position
       1.csv
-      metadata.json       status, warnings and counts of the file
+      metadata.json       status, warnings and counts of the file, and the attempt it comes from
 ```
 
 A CSV is named by the tree's 0-based position in the file, the `index` of the registry's
@@ -31,28 +29,26 @@ tree. Folder names are the file names with any character other than `A-Za-z0-9._
 made unique with `_2`, `_3`... (`my tree.nex` and `my_tree.nex` become `my_tree.nex` and
 `my_tree.nex_2`); the `directory` field of `metadata.json` has it.
 
-Only `phylogenetics` folders are written or deleted, never an attempt folder, which has the rest of
-the interpretation's output.
+The trees are written to `phylogenetics_tmp` and renamed to `phylogenetics` once all the files are
+written, so a run doesn't remove the trees being served until the new ones are ready. It renames
+the previous trees to `phylogenetics_old`, renames the new ones in and then deletes `_old`, so
+`phylogenetics` is never half deleted (a folder rename is atomic on HDFS); a run that stops in
+between is recovered at the start of the next run, before anything else. The registry serves
+`phylogenetics` whenever it exists: it's only ever complete, so there's no `_SUCCESS` marker. Two
+runs of the same dataset at the same time, e.g. a batch and an on-demand run, would share
+`phylogenetics_tmp`, so they shouldn't overlap.
 
-The trees are written to `phylogenetics_tmp` and renamed to `phylogenetics`, with a `_SUCCESS`
-file, once all the files are written, so a rerun of an attempt doesn't remove the trees being
-served until the new ones are ready. A rerun renames the previous trees to `phylogenetics_old`,
-renames the new ones in and then deletes `_old`, so `phylogenetics` is never half deleted (a folder
-rename is atomic on HDFS); a run that stops in between is recovered at the start of the next run of the attempt, before anything else. The registry
-serves the trees of the latest attempt with `phylogenetics/_SUCCESS`.
+The coordinator's cleanup of old attempts (`CleanupUtil`, after `deleteAfterDays`) deletes the
+subfolders of the dataset folder, but leaves `phylogenetics` and its `_tmp` and `_old` alone. If a
+run fails, the registry keeps serving the previous trees. Registry calls are retried on connection
+errors, responses that can't be parsed, 5xx, 408 and 429 (`gbifApi.retryConfig`, 3 attempts by
+default); a file that still can't be downloaded fails the run, so an outage doesn't replace good
+trees. A file that can't be parsed is written as not valid.
 
-The trees of older attempts aren't deleted by this step: the registry serves the newest, and the
-older attempts are deleted with the rest of their output by the coordinator's cleanup
-(`CleanupUtil`, after `deleteAfterDays`). If a run fails, the registry keeps serving the previous
-trees. Registry calls are retried on connection errors, responses that can't be parsed, 5xx, 408
-and 429 (`gbifApi.retryConfig`, 3 attempts by default); a file that still can't be downloaded
-fails the run, so an outage doesn't replace good trees. A file that can't be parsed is written as
-not valid.
-
-A run without trees writes no trees and deletes the trees of every attempt of the dataset, so a
-dataset that stops publishing its trees doesn't keep serving the old CSVs. When the registry has no
-archive of the dataset (404), no trees are written or deleted, so the trees of earlier attempts are
-kept. In both cases `phylogeny.yml` is still written, with all counts 0, see [Metrics](#metrics).
+A run without trees writes no trees and deletes the dataset's `phylogenetics` folder, so a dataset
+that stops publishing its trees doesn't keep serving the old CSVs. When the registry has no archive
+of the dataset (404), no trees are written or deleted, so the previous ones are kept. In both cases
+`phylogeny.yml` is still written to the attempt, with all counts 0, see [Metrics](#metrics).
 
 Files are parsed as published, without repairs, so a file is valid here when the registry can parse
 it too. Trees are named as the registry lists them: the name written in the file, exactly (Nexus

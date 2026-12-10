@@ -37,9 +37,9 @@ import org.junit.jupiter.api.Test;
  *   <li>{@code phylogeny_datasetKey}: {@code f1aa8c50-3c61-4046-acac-9564ee26c323} by default
  *   <li>{@code phylogeny_attempt}: 1 by default
  *   <li>{@code phylogeny_input}: the copied folders, {@code src/test/resources/phylogenetics} by
- *       default. The output is written there, as in the cluster, next to {@code simple_occurrence}:
- *       the CSVs and metadata.json to {@code <datasetKey>/<attempt>/phylogenetics} and the metrics
- *       to {@code <datasetKey>/<attempt>/phylogeny.yml}
+ *       default. The output is written there, as in the cluster: the CSVs and metadata.json to
+ *       {@code <datasetKey>/phylogenetics} and the metrics to {@code
+ *       <datasetKey>/<attempt>/phylogeny.yml}
  *   <li>{@code phylogeny_api}: {@code https://api.gbif-test.org/} by default
  * </ul>
  */
@@ -67,7 +67,7 @@ class PhylogeneticTreePipelineHarness {
           spark, FileSystem.getLocal(new Configuration()), config, datasetKey, attempt);
     }
     log.info("Metrics: {}", input.resolve(datasetKey + "/" + attempt + "/phylogeny.yml"));
-    log.info("Trees: {}", input.resolve(datasetKey + "/" + attempt + "/" + PHYLOGENETICS));
+    log.info("Trees: {}", input.resolve(datasetKey + "/" + PHYLOGENETICS));
   }
 
   /** The environment variable {@code phylogeny_<name>}, or the default if it isn't set. */

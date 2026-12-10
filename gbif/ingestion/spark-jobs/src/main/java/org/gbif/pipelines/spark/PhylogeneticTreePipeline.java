@@ -133,8 +133,8 @@ public final class PhylogeneticTreePipeline {
   }
 
   /**
-   * @param outputPath the interpretation's, the trees are written next to the rest of its output,
-   *     see {@link PhylogenyOutputWriter}
+   * @param outputPath the interpretation's, the trees are written to the dataset folder, next to
+   *     its attempts, see {@link PhylogenyOutputWriter}
    * @param occurrences only read if the dataset has trees: reading a path checks it exists, and a
    *     dataset without trees needs no occurrences
    * @param matchLabel taxonomy of a node label, run on the executors, see {@link #matchLabels}
@@ -153,7 +153,7 @@ public final class PhylogeneticTreePipeline {
     // the trees of a run that stopped while replacing them are served again, whatever this run does
     FileSystem outputFs =
         PhylogenyOutputWriter.fileSystem(outputPath, spark.sparkContext().hadoopConfiguration());
-    PhylogenyOutputWriter.recover(outputFs, outputPath, datasetKey, attempt);
+    PhylogenyOutputWriter.recover(outputFs, outputPath, datasetKey);
 
     // 1. Tree side: the labeled nodes of every file published with the dataset
     Optional<List<PhylogenyFile>> published = registry.getPhylogenyFiles(datasetKey);

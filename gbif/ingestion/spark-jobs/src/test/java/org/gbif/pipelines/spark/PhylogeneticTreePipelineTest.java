@@ -15,7 +15,6 @@ import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerm
 import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerms.PHYLOGENETIC_TREE_TIP_ID;
 import static org.gbif.pipelines.spark.Directories.PHYLOGENETICS;
 import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
-import static org.gbif.pipelines.spark.PhylogenyOutputWriter.SUCCESS_FILENAME;
 import static org.gbif.pipelines.spark.util.MapperUtil.MAPPER;
 import static org.gbif.pipelines.spark.util.MapperUtil.MAPPER_NON_EMPTY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -125,11 +124,10 @@ class PhylogeneticTreePipelineTest {
             registry(Map.of(NEXUS_FILE, NEXUS, NEWICK_FILE, NEWICK)),
             PhylogeneticTreePipelineTest::matchLabel);
 
-    Path base = dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/" + PHYLOGENETICS);
+    Path base = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS);
     // exactly one CSV per tree and a metadata.json per published file, and the attempt complete
     assertEquals(
         List.of(
-            "_SUCCESS",
             NEXUS_FILE + "/0.csv",
             NEXUS_FILE + "/metadata.json",
             NEWICK_FILE + "/0.csv",
@@ -211,9 +209,9 @@ class PhylogeneticTreePipelineTest {
         registry(Map.of("broken.nwk", "((A:0.1,B:0.2):0.3,C:0.4;(((")),
         PhylogeneticTreePipelineTest::matchLabel);
 
-    Path base = dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/" + PHYLOGENETICS);
+    Path base = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS);
     // no CSV, only the metadata
-    assertEquals(List.of("_SUCCESS", "broken.nwk/metadata.json"), files(base));
+    assertEquals(List.of("broken.nwk/metadata.json"), files(base));
     PhylogenyFileMetadata broken = metadata(base.resolve("broken.nwk"));
     assertFalse(broken.isValid());
     assertTrue(broken.getWarnings().get(0).startsWith("File skipped: "));
@@ -234,7 +232,7 @@ class PhylogeneticTreePipelineTest {
         PhylogeneticTreePipelineTest::matchLabel);
 
     PhylogenyFileMetadata xml =
-        metadata(dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/" + PHYLOGENETICS + "/tree.xml"));
+        metadata(dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS + "/tree.xml"));
     assertFalse(xml.isValid());
     assertEquals(List.of("File skipped: Unsupported format: PHYLOXML"), xml.getWarnings());
     assertEquals("PHYLOXML", xml.getFormat());
@@ -274,8 +272,7 @@ class PhylogeneticTreePipelineTest {
 
     // as if it had been parsed here: skipped with the registry's error
     PhylogenyFileMetadata metadata =
-        metadata(
-            dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/" + PHYLOGENETICS + "/global_tree.nex"));
+        metadata(dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS + "/global_tree.nex"));
     assertFalse(metadata.isValid());
     assertEquals("NEXUS", metadata.getFormat());
     assertEquals(
@@ -295,9 +292,7 @@ class PhylogeneticTreePipelineTest {
         PhylogeneticTreePipelineTest::matchLabel);
 
     // the tree is still written, every node gets the taxonomy of its label
-    Path csv =
-        dir.resolve(
-            DATASET_KEY + "/" + ATTEMPT + "/" + PHYLOGENETICS + "/" + NEWICK_FILE + "/0.csv");
+    Path csv = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS + "/" + NEWICK_FILE + "/0.csv");
     assertEquals(
         List.of(
             "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
@@ -320,10 +315,9 @@ class PhylogeneticTreePipelineTest {
         PhylogeneticTreePipelineTest::matchLabel);
 
     // written in name order, so "my tree.nwk" gets the folder name first
-    Path base = dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/" + PHYLOGENETICS);
+    Path base = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS);
     assertEquals(
         List.of(
-            "_SUCCESS",
             "my_tree.nwk/0.csv",
             "my_tree.nwk/metadata.json",
             "my_tree.nwk_2/0.csv",
@@ -358,7 +352,7 @@ class PhylogeneticTreePipelineTest {
             PhylogeneticTreePipelineTest::matchLabel);
 
     // the tree without labelled nodes is still listed, with its nodes and no taxonomy
-    Path base = dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/" + PHYLOGENETICS + "/cats.nex");
+    Path base = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS + "/cats.nex");
     assertEquals(
         List.of(
             "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
@@ -382,9 +376,9 @@ class PhylogeneticTreePipelineTest {
 
   @Test
   void noTreesTest(@TempDir Path dir) throws Exception {
-    // trees of earlier attempts, a failed run and a newer one, from when the dataset published them
-    Path datasetDir = attempts(dir, "1", "2", String.valueOf(ATTEMPT), String.valueOf(ATTEMPT + 1));
-    Files.createDirectories(datasetDir.resolve("2/" + PhylogenyOutputWriter.PHYLOGENETICS_TMP));
+    // trees from when the dataset published them, and what a failed run left
+    Path datasetDir = attempts(dir, "1", String.valueOf(ATTEMPT));
+    Files.createDirectories(datasetDir.resolve(PhylogenyOutputWriter.PHYLOGENETICS_TMP));
 
     Map<String, Long> metrics =
         PhylogeneticTreePipeline.run(
@@ -396,10 +390,9 @@ class PhylogeneticTreePipelineTest {
             registry(Map.of()),
             PhylogeneticTreePipelineTest::matchLabel);
 
-    // only the trees are deleted, the rest of each attempt is kept
-    for (String attempt : names(datasetDir)) {
-      assertEquals(List.of(SIMPLE_OCCURRENCE), names(datasetDir.resolve(attempt)));
-    }
+    // only the trees are deleted, the attempts are kept
+    assertEquals(List.of("1", String.valueOf(ATTEMPT)), names(datasetDir));
+    assertEquals(List.of(SIMPLE_OCCURRENCE), names(datasetDir.resolve("1")));
     assertEquals(0L, metrics.get(PHYLOGENY_FILES_COUNT));
     assertTrue(metrics.values().stream().allMatch(count -> count == 0));
   }
@@ -424,17 +417,16 @@ class PhylogeneticTreePipelineTest {
             },
             PhylogeneticTreePipelineTest::matchLabel);
 
-    assertEquals(List.of(PHYLOGENETICS, SIMPLE_OCCURRENCE), names(datasetDir.resolve("1")));
+    assertEquals(List.of("1", PHYLOGENETICS), names(datasetDir));
     assertTrue(metrics.values().stream().allMatch(count -> count == 0));
   }
 
   @Test
   void interruptedCompleteIsRecoveredBeforeTheRegistryTest(@TempDir Path dir) throws Exception {
     // a run stopped between moving the previous trees away and moving the new ones in
-    Path attemptDir = dir.resolve(DATASET_KEY + "/" + ATTEMPT);
-    Path old = attemptDir.resolve(PhylogenyOutputWriter.PHYLOGENETICS_OLD);
+    Path datasetDir = dir.resolve(DATASET_KEY);
+    Path old = datasetDir.resolve(PhylogenyOutputWriter.PHYLOGENETICS_OLD);
     Files.createDirectories(old.resolve("tree.nex"));
-    Files.createFile(old.resolve(SUCCESS_FILENAME));
 
     // the next run ends early, the registry answers 404
     PhylogeneticTreePipeline.run(
@@ -452,25 +444,24 @@ class PhylogeneticTreePipelineTest {
         PhylogeneticTreePipelineTest::matchLabel);
 
     // the previous trees are served again
-    assertEquals(List.of(PHYLOGENETICS), names(attemptDir));
-    assertEquals(List.of(SUCCESS_FILENAME, "tree.nex"), names(attemptDir.resolve(PHYLOGENETICS)));
+    assertEquals(List.of(PHYLOGENETICS), names(datasetDir));
+    assertEquals(List.of("tree.nex"), names(datasetDir.resolve(PHYLOGENETICS)));
   }
 
   @Test
   void failedDeleteIsAnErrorTest(@TempDir Path dir) throws Exception {
     Path datasetDir = attempts(dir, "1");
     // the trees can't be deleted from a folder that can't be written
-    Path attemptDir = datasetDir.resolve("1");
-    Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(attemptDir);
-    Files.setPosixFilePermissions(attemptDir, Set.of(OWNER_READ, OWNER_EXECUTE));
+    Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(datasetDir);
+    Files.setPosixFilePermissions(datasetDir, Set.of(OWNER_READ, OWNER_EXECUTE));
     try {
       assertThrows(
           IOException.class,
           () -> PhylogenyOutputWriter.deleteAllTrees(local(dir), dir.toString(), DATASET_KEY));
     } finally {
-      Files.setPosixFilePermissions(attemptDir, permissions);
+      Files.setPosixFilePermissions(datasetDir, permissions);
     }
-    assertEquals(List.of(PHYLOGENETICS, SIMPLE_OCCURRENCE), names(attemptDir));
+    assertEquals(List.of("1", PHYLOGENETICS), names(datasetDir));
   }
 
   @Test
@@ -503,7 +494,7 @@ class PhylogeneticTreePipelineTest {
                 registry,
                 PhylogeneticTreePipelineTest::matchLabel));
 
-    assertEquals(List.of(PHYLOGENETICS, SIMPLE_OCCURRENCE), names(datasetDir.resolve("1")));
+    assertEquals(List.of("1", PHYLOGENETICS), names(datasetDir));
   }
 
   @Test
@@ -542,7 +533,7 @@ class PhylogeneticTreePipelineTest {
 
   @Test
   void rerunKeepsAttemptUntilCompleteTest(@TempDir Path dir) throws Exception {
-    Path attemptDir = dir.resolve(DATASET_KEY + "/" + ATTEMPT + "/" + PHYLOGENETICS);
+    Path attemptDir = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS);
     TreeParseResult file = TreeParseResult.builder().fileName("tree.nex").valid(true).build();
     PhylogenyOutputWriter first =
         new PhylogenyOutputWriter(local(dir), dir.toString(), DATASET_KEY, ATTEMPT);
@@ -555,44 +546,43 @@ class PhylogeneticTreePipelineTest {
     rerun.write(TreeParseResult.builder().fileName("new.nex").valid(true).build(), List.of());
 
     // the complete attempt is still there
-    assertEquals(List.of("_SUCCESS", "tree.nex/metadata.json"), files(attemptDir));
+    assertEquals(List.of("tree.nex/metadata.json"), files(attemptDir));
 
     // and is replaced by the next run that completes
     PhylogenyOutputWriter next =
         new PhylogenyOutputWriter(local(dir), dir.toString(), DATASET_KEY, ATTEMPT);
     next.write(TreeParseResult.builder().fileName("new.nex").valid(true).build(), List.of());
     next.complete();
-    assertEquals(List.of("_SUCCESS", "new.nex/metadata.json"), files(attemptDir));
+    assertEquals(List.of("new.nex/metadata.json"), files(attemptDir));
     // no phylogenetics_tmp or phylogenetics_old left
-    assertEquals(List.of(PHYLOGENETICS), names(dir.resolve(DATASET_KEY + "/" + ATTEMPT)));
+    assertEquals(List.of(PHYLOGENETICS), names(dir.resolve(DATASET_KEY)));
   }
 
   @Test
   void interruptedCompleteIsRecoveredTest(@TempDir Path dir) throws Exception {
     // a run stopped between moving the previous trees away and moving the new ones in
-    Path attemptDir = dir.resolve(DATASET_KEY + "/" + ATTEMPT);
-    Path old = attemptDir.resolve(PhylogenyOutputWriter.PHYLOGENETICS_OLD);
+    Path datasetDir = dir.resolve(DATASET_KEY);
+    Path old = datasetDir.resolve(PhylogenyOutputWriter.PHYLOGENETICS_OLD);
     Files.createDirectories(old.resolve("tree.nex"));
-    Files.createFile(old.resolve(SUCCESS_FILENAME));
-    Files.createDirectories(attemptDir.resolve(PhylogenyOutputWriter.PHYLOGENETICS_TMP));
+    Files.createDirectories(datasetDir.resolve(PhylogenyOutputWriter.PHYLOGENETICS_TMP));
 
     new PhylogenyOutputWriter(local(dir), dir.toString(), DATASET_KEY, ATTEMPT);
 
     // the previous trees are served again while the rerun writes
-    assertEquals(List.of(PHYLOGENETICS), names(attemptDir));
-    assertEquals(List.of(SUCCESS_FILENAME, "tree.nex"), names(attemptDir.resolve(PHYLOGENETICS)));
+    assertEquals(List.of(PHYLOGENETICS), names(datasetDir));
+    assertEquals(List.of("tree.nex"), names(datasetDir.resolve(PHYLOGENETICS)));
   }
 
   /**
-   * Attempt folders of the dataset, each with the interpretation's simple_occurrence and the trees
-   * of a file
+   * Attempt folders of the dataset, each with the interpretation's simple_occurrence, and the trees
+   * of a file in the dataset folder
    */
   private static Path attempts(Path dir, String... names) throws IOException {
     Path datasetDir = dir.resolve(DATASET_KEY);
     for (String name : names) {
       Files.createDirectories(datasetDir.resolve(name).resolve(SIMPLE_OCCURRENCE));
-      Files.createDirectories(datasetDir.resolve(name).resolve(PHYLOGENETICS).resolve("tree.nex"));
     }
+    Files.createDirectories(datasetDir.resolve(PHYLOGENETICS).resolve("tree.nex"));
     return datasetDir;
   }
 
