@@ -14,6 +14,7 @@ import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
+import org.gbif.pipelines.spark.Directories;
 
 @Slf4j
 public class CleanupUtil {
@@ -38,6 +39,7 @@ public class CleanupUtil {
 
       getSubDirList(fileSystem, pathToDelete).stream()
           .filter(x -> !exclude.contains(x.getPath().getName()))
+          .filter(x -> !isPhylogenetics(x.getPath().getName()))
           .filter(
               fileStatus ->
                   LocalDateTime.ofInstant(
@@ -53,6 +55,15 @@ public class CleanupUtil {
     } catch (IOException ex) {
       log.error("Failed to delete old attempts", ex);
     }
+  }
+
+  /**
+   * The phylogenetic trees of the dataset aren't an attempt: they are kept while attempts come and
+   * go, and only replaced or deleted by the phylogeny step. Also their _tmp and _old folders, which
+   * that step uses while it replaces them.
+   */
+  static boolean isPhylogenetics(String directoryName) {
+    return directoryName.startsWith(Directories.PHYLOGENETICS);
   }
 
   public static boolean deleteDirectory(FileSystem fs, String filePath) {

@@ -153,6 +153,17 @@ public class PipelinesVariables {
     public static final String SEEDBANK_RECORDS_COUNT = "seedbankRecordsCount";
     public static final String DNA_DERIVED_DATA_RECORDS_COUNT = "dnaDerivedDataRecordsCount";
     public static final String HUMBOLDT_RECORDS_COUNT = "humboldtRecordsCount";
+    // Phylogenetic trees
+    public static final String PHYLOGENY_FILES_COUNT = "phylogenyFilesCount";
+    public static final String PHYLOGENY_INVALID_FILES_COUNT = "phylogenyInvalidFilesCount";
+    public static final String PHYLOGENY_TREES_COUNT = "phylogenyTreesCount";
+    public static final String PHYLOGENY_NODES_COUNT = "phylogenyNodesCount";
+    public static final String PHYLOGENY_NODES_MATCHED_BY_OCCURRENCE_COUNT =
+        "phylogenyNodesMatchedByOccurrenceCount";
+    public static final String PHYLOGENY_NODES_MATCHED_BY_TAXONOMY_COUNT =
+        "phylogenyNodesMatchedByTaxonomyCount";
+    public static final String PHYLOGENY_NODES_UNMATCHED_COUNT = "phylogenyNodesUnmatchedCount";
+    public static final String PHYLOGENY_CONFLICTS_COUNT = "phylogenyConflictsCount";
     // HDFS Tables
     public static final String MEASUREMENT_OR_FACT_TABLE_RECORDS_COUNT =
         "measurementOrFactTableRecordsCount";
