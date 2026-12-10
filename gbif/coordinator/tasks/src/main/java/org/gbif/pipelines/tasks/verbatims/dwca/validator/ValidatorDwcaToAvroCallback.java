@@ -16,16 +16,27 @@ package org.gbif.pipelines.tasks.verbatims.dwca.validator;
 import static org.gbif.api.model.pipelines.InterpretationType.RecordType.getAllValidatorInterpretationAsString;
 import static org.gbif.pipelines.common.utils.PathUtil.buildDwcaInputPath;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.Builder;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.avro.file.CodecFactory;
+import org.apache.hadoop.fs.FSDataOutputStream;
+import org.apache.hadoop.fs.FileSystem;
 import org.gbif.api.model.crawler.DwcaValidationReport;
 import org.gbif.api.model.crawler.OccurrenceValidationReport;
 import org.gbif.api.model.pipelines.PipelinesWorkflow;
@@ -38,11 +49,19 @@ import org.gbif.common.messaging.api.messages.PipelinesVerbatimMessage;
 import org.gbif.converters.DwcaToAvroConverter;
 import org.gbif.dwc.Archive;
 import org.gbif.dwc.UnsupportedArchiveException;
+import org.gbif.dwc.terms.DwcTerm;
+import org.gbif.dwc.terms.Term;
+import org.gbif.orchestrator.api.step.OutputKeys;
+import org.gbif.orchestrator.api.step.StepCompleted;
+import org.gbif.orchestrator.api.step.StepHeader;
+import org.gbif.orchestrator.client.OrchestratorReplies;
 import org.gbif.pipelines.common.PipelinesVariables;
+import org.gbif.pipelines.common.configs.OrchestratorConfiguration;
 import org.gbif.pipelines.common.process.RecordCountReader;
 import org.gbif.pipelines.common.utils.HdfsUtils;
 import org.gbif.pipelines.core.pojo.HdfsConfigs;
 import org.gbif.pipelines.core.utils.DwcaUtils;
+import org.gbif.pipelines.core.utils.FsUtils;
 import org.gbif.pipelines.tasks.StepHandler;
 import org.gbif.pipelines.tasks.ValidatorCallback;
 import org.gbif.registry.ws.client.DatasetClient;
@@ -64,6 +83,11 @@ public class ValidatorDwcaToAvroCallback extends AbstractMessageCallback<Pipelin
   @Override
   public void handleMessage(PipelinesDwcaMessage message) {
     log.debug("Handling DwcaToAvroValidatorCallback for message: {}", message);
+    Optional<StepHeader> header = OrchestratorReplies.header(message);
+    if (header.isPresent()) {
+      handleForOrchestrator(message, header.get());
+      return;
+    }
     ValidatorCallback.<PipelinesDwcaMessage, PipelinesVerbatimMessage>builder()
         .datasetClient(datasetClient)
         .validationClient(validationClient)
@@ -74,6 +98,143 @@ public class ValidatorDwcaToAvroCallback extends AbstractMessageCallback<Pipelin
         .handler(this)
         .build()
         .handleMessage();
+  }
+
+  /**
+   * Orchestrator mode: converts the archive (as for validator-ws), then replies with what the
+   * shared steps need instead of sending the next message: the record counts, the dataset type, the
+   * interpretation types, and the identifier flags. The orchestrator built the message from the
+   * archive check, so only its dataset type is required (no crawler report).
+   */
+  void handleForOrchestrator(PipelinesDwcaMessage message, StepHeader header) {
+    Instant started = Instant.now();
+    StepCompleted completed;
+    try {
+      if (message.getDatasetType() == null) {
+        throw new IllegalArgumentException("No dataset type in " + message);
+      }
+      createRunnable(message).run();
+      writeOccurrenceTerms(message);
+      completed =
+          OrchestratorReplies.succeeded(header, started, orchestratorOutputs(message), List.of());
+    } catch (Exception e) {
+      log.error("DwC-A to verbatim of {} failed", message.getDatasetUuid(), e);
+      completed = OrchestratorReplies.failed(header, started, e);
+    }
+    try {
+      OrchestratorConfiguration orchestrator = config.stepConfig.orchestrator;
+      new OrchestratorReplies(publisher, orchestrator.exchange, orchestrator.completionRoutingKey)
+          .send(completed);
+    } catch (Exception e) {
+      // The step stays dispatched until the orchestrator's timeout handling.
+      log.error("Could not reply to the orchestrator for {}", header, e);
+    }
+  }
+
+  /**
+   * As {@link #createOutgoingMessage} puts them in the next message: occurrence (and for sampling
+   * events, event) counts from the conversion's meta file, the archive's extensions plus the
+   * validator interpretation types, and the identifier flags. The legacy message carried a fixed
+   * crawler report, which made both identifier flags true; they stay true.
+   */
+  private Map<String, String> orchestratorOutputs(PipelinesDwcaMessage message) throws IOException {
+    long occurrences = recordCount(message, PipelinesVariables.Metrics.ARCHIVE_TO_OCC_COUNT);
+    long events =
+        message.getDatasetType() == DatasetType.SAMPLING_EVENT
+            ? recordCount(message, PipelinesVariables.Metrics.ARCHIVE_TO_ER_COUNT)
+            : 0L;
+    Map<String, String> outputs = new LinkedHashMap<>();
+    outputs.put(OutputKeys.DATASET_TYPE, message.getDatasetType().name());
+    outputs.put(OutputKeys.OCCURRENCE_RECORDS, String.valueOf(occurrences));
+    outputs.put(OutputKeys.EVENT_RECORDS, String.valueOf(events));
+    outputs.put(OutputKeys.INTERPRET_TYPES, String.join(",", interpretTypes(message)));
+    outputs.put(OutputKeys.TRIPLET_VALID, "true");
+    outputs.put(OutputKeys.OCCURRENCE_ID_VALID, "true");
+    return outputs;
+  }
+
+  /**
+   * Writes the terms the archive declares for its occurrence file next to verbatim.avro, for the
+   * validator metrics job. validator-ws had them from the archive check: the metrics count
+   * interpreted values for each declared term, so a column empty in every record still shows 0. Not
+   * fatal: without the file the metrics job uses the terms present in the data.
+   */
+  private void writeOccurrenceTerms(PipelinesDwcaMessage message) {
+    org.apache.hadoop.fs.Path path =
+        HdfsUtils.buildOutputPath(
+            config.stepConfig.repositoryPath,
+            message.getDatasetUuid().toString(),
+            message.getAttempt().toString(),
+            PipelinesVariables.Pipeline.OCCURRENCE_TERMS_FILENAME);
+    try {
+      Archive archive =
+          DwcaUtils.fromLocationSkipValidation(
+              buildDwcaInputPath(config.archiveRepository, message.getDatasetUuid()));
+      byte[] json = new ObjectMapper().writeValueAsBytes(occurrenceTerms(archive));
+      HdfsConfigs hdfsConfigs =
+          HdfsConfigs.create(config.stepConfig.hdfsSiteConfig, config.stepConfig.coreSiteConfig);
+      FileSystem fs = FsUtils.createParentDirectories(hdfsConfigs, path);
+      try (FSDataOutputStream out = fs.create(path, true)) {
+        out.write(json);
+      }
+    } catch (Exception e) {
+      log.warn("Could not write the occurrence terms to {}", path, e);
+    }
+  }
+
+  /**
+   * The terms declared for the archive's occurrence data: the core if it holds occurrences, and any
+   * occurrence extension (an event archive), as validator-ws took them from the archive check.
+   */
+  static List<String> occurrenceTerms(Archive archive) {
+    return Stream.concat(Stream.of(archive.getCore()), archive.getExtensions().stream())
+        .filter(file -> file != null && DwcTerm.Occurrence.equals(file.getRowType()))
+        .flatMap(file -> file.getTerms().stream())
+        .map(Term::qualifiedName)
+        .distinct()
+        .sorted()
+        .toList();
+  }
+
+  private long recordCount(PipelinesDwcaMessage message, String metric) throws IOException {
+    return RecordCountReader.builder()
+        .stepConfig(config.stepConfig)
+        .datasetKey(message.getDatasetUuid().toString())
+        .attempt(message.getAttempt().toString())
+        .metaFileName(config.metaFileName)
+        .metricName(metric)
+        .build()
+        .get();
+  }
+
+  /**
+   * The archive's extensions and all validator interpretation types; the configured ones if the
+   * archive can't be read.
+   */
+  private Set<String> interpretTypes(PipelinesDwcaMessage message) {
+    try {
+      Archive archive =
+          DwcaUtils.fromLocationSkipValidation(
+              buildDwcaInputPath(config.archiveRepository, message.getDatasetUuid()));
+      return interpretTypes(DwcaUtils.getExtensionAsTerms(archive));
+    } catch (IllegalStateException | UnsupportedArchiveException ex) {
+      log.warn(ex.getMessage(), ex);
+      return new TreeSet<>(config.interpretTypes);
+    }
+  }
+
+  /**
+   * The archive's extension types (unknown extensions map to null and are dropped) and all
+   * validator interpretation types, sorted. Nulls are filtered before the TreeSet, which rejects
+   * them (even in remove).
+   */
+  static Set<String> interpretTypes(Set<String> extensionTypes) {
+    Set<String> types =
+        extensionTypes.stream()
+            .filter(Objects::nonNull)
+            .collect(Collectors.toCollection(TreeSet::new));
+    types.addAll(getAllValidatorInterpretationAsString());
+    return types;
   }
 
   @Override

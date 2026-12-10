@@ -9,13 +9,18 @@ import static org.gbif.pipelines.spark.util.SparkUtil.getSparkSession;
 
 import com.beust.jcommander.JCommander;
 import com.beust.jcommander.Parameters;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.hadoop.fs.FSDataOutputStream;
 import org.apache.hadoop.fs.FileSystem;
+import org.apache.hadoop.fs.Path;
 import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoders;
@@ -29,12 +34,11 @@ import org.apache.spark.sql.types.StructField;
 import org.gbif.api.vocabulary.OccurrenceIssue;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.dwc.terms.Term;
+import org.gbif.pipelines.common.PipelinesVariables;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.utils.FsUtils;
 import org.gbif.pipelines.io.avro.json.OccurrenceJsonRecord;
 import org.gbif.pipelines.spark.util.SingleDatasetPipelineArgs;
-import org.gbif.pipelines.spark.util.ValidationClient;
-import org.gbif.pipelines.spark.util.ValidationUtil;
 import org.gbif.validator.api.DwcFileType;
 import org.gbif.validator.api.EvaluationCategory;
 import org.gbif.validator.api.Metrics;
@@ -42,7 +46,6 @@ import org.gbif.validator.api.Metrics.FileInfo;
 import org.gbif.validator.api.Metrics.IssueInfo;
 import org.gbif.validator.api.Metrics.IssueSample;
 import org.gbif.validator.api.Metrics.TermInfo;
-import org.gbif.validator.api.Validation;
 import org.jspecify.annotations.NonNull;
 import scala.collection.JavaConverters;
 import scala.collection.mutable.WrappedArray;
@@ -131,7 +134,9 @@ public class ValidatorMetricsPipeline {
 
   /**
    * Runs the pipeline: reads interpreted occurrence JSON Parquet from {@code outputPath/json},
-   * computes metrics, and writes them as JSON to {@code outputPath/collect-metrics.json}.
+   * computes metrics, and writes them as JSON to {@code outputPath/collect-metrics.json}, which the
+   * step reports to the flow-orchestrator. The supplied terms come from the archive's term list
+   * (see {@link #suppliedTermsFromArchive}), or from the verbatim data when there is none.
    */
   public static void run(
       SparkSession spark, FileSystem fs, PipelinesConfig config, String datasetId, Integer attempt)
@@ -139,9 +144,6 @@ public class ValidatorMetricsPipeline {
 
     String outputPath = String.format("%s/%s/%d", config.getOutputPath(), datasetId, attempt);
     log.info("Running ValidatorMetricsPipeline for {}", outputPath);
-
-    ValidationClient client = ValidationUtil.createValidationClient(config);
-    Validation validation = client.get(UUID.fromString(datasetId));
 
     Dataset<OccurrenceJsonRecord> records =
         spark
@@ -157,7 +159,10 @@ public class ValidatorMetricsPipeline {
       List<IssueInfo> issues = computeIssues(records);
       log.info("Computed {} distinct issues", issues.size());
 
-      List<TermInfo> termInfos = computeInterpretedFieldCounts(records, validation);
+      List<String> suppliedTerms =
+          suppliedTermsFromArchive(fs, config, datasetId, attempt)
+              .orElseGet(() -> suppliedTermsFromData(records));
+      List<TermInfo> termInfos = computeInterpretedFieldCounts(records, suppliedTerms);
       log.info("Computed interpreted counts for {} terms", termInfos.size());
 
       // add extensions
@@ -180,14 +185,21 @@ public class ValidatorMetricsPipeline {
           Metrics.builder().indexeable(indexedCount > 0).fileInfos(all).build();
 
       String json = MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(generatedMetrics);
-      FsUtils.createFile(fs, outputPath + "/" + METRICS_FILENAME, json);
+      writeMetricsJson(fs, outputPath + "/" + METRICS_FILENAME, json);
       log.info("Written validator metrics to {}/{}", outputPath, METRICS_FILENAME);
-
-      // update the stored validation via the API
-      ValidationUtil.updateMetrics(client, UUID.fromString(datasetId), generatedMetrics);
-
     } finally {
       records.unpersist();
+    }
+  }
+
+  /**
+   * Writes the metrics as UTF-8. Not {@link FsUtils#createFile}: it writes one byte per char
+   * (writeBytes), which breaks any name outside ASCII (for example "ø" becomes the invalid UTF-8
+   * byte 0xf8) for the coordinator's JSON reader.
+   */
+  static void writeMetricsJson(FileSystem fs, String path, String json) throws IOException {
+    try (FSDataOutputStream out = fs.create(new Path(FsUtils.convertLocalHdfsPath(path)), true)) {
+      out.write(json.getBytes(StandardCharsets.UTF_8));
     }
   }
 
@@ -342,23 +354,56 @@ public class ValidatorMetricsPipeline {
    * {@link TermInfo} per term with only {@code interpretedIndexed} set; {@code rawIndexed} is left
    * null and filled in by {@code SparkMetricsCollector} from the archive.
    */
+  /**
+   * The terms the archive declares for its occurrence file, written next to verbatim.avro by the
+   * orchestrated DwC-A to verbatim step; the same terms validator-ws had from the archive check.
+   * Empty if there is no such file (for example DwC-DP) or it can't be read.
+   */
+  static Optional<List<String>> suppliedTermsFromArchive(
+      FileSystem fs, PipelinesConfig config, String datasetId, Integer attempt) {
+    Path path =
+        new Path(
+            FsUtils.convertLocalHdfsPath(
+                String.format(
+                    "%s/%s/%d/%s",
+                    config.getInputPath(),
+                    datasetId,
+                    attempt,
+                    PipelinesVariables.Pipeline.OCCURRENCE_TERMS_FILENAME)));
+    try {
+      if (!fs.exists(path)) {
+        log.info("No {}, taking the supplied terms from the data", path);
+        return Optional.empty();
+      }
+      try (InputStream in = fs.open(path)) {
+        List<String> terms = MAPPER.readValue(in, new TypeReference<List<String>>() {});
+        log.info("Read {} supplied terms from {}", terms.size(), path);
+        return Optional.of(terms);
+      }
+    } catch (IOException e) {
+      log.warn("Could not read {}, taking the supplied terms from the data", path, e);
+      return Optional.empty();
+    }
+  }
+
+  /** The verbatim terms that occur in the data (the keys of the verbatim core records). */
+  static List<String> suppliedTermsFromData(Dataset<OccurrenceJsonRecord> records) {
+    return records
+        .select(explode(map_keys(col("verbatim.core"))).as("term"))
+        .distinct()
+        .collectAsList()
+        .stream()
+        .map(row -> row.getString(0))
+        .sorted()
+        .toList();
+  }
+
   private static List<TermInfo> computeInterpretedFieldCounts(
-      Dataset<OccurrenceJsonRecord> records, Validation validation) {
+      Dataset<OccurrenceJsonRecord> records, List<String> suppliedTermsURIs) {
 
     List<String> columnNames =
         Arrays.asList(records.schema().fieldNames()); // force schema evaluation
     log.info("Interpreted fields: {}", columnNames);
-
-    // find the occurrence CORE or EXTENSION which is rowType == occurrence
-    List<String> suppliedTermsURIs =
-        validation.getMetrics().getFileInfos().stream()
-            .filter(
-                fileInfo ->
-                    fileInfo.getRowType() != null
-                        && fileInfo.getRowType().equals(DwcTerm.Occurrence.qualifiedName()))
-            .flatMap(fileInfo -> fileInfo.getTerms().stream())
-            .map(TermInfo::getTerm)
-            .toList();
 
     // build a list of expected columns
     List<String> termURIsToCheck = new ArrayList<>();
