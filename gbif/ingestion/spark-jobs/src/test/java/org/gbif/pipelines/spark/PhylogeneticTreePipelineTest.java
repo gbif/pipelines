@@ -524,6 +524,30 @@ class PhylogeneticTreePipelineTest {
   }
 
   @Test
+  void mayUseExtensionTest(@TempDir Path dir) throws IOException {
+    Path metrics = dir.resolve("archive-to-verbatim.yml");
+    // not a DwC-A, or an attempt without the file: the occurrences are read
+    assertTrue(PhylogeneticTreePipeline.mayUseExtension(local(dir), metrics.toString()));
+
+    Files.writeString(
+        metrics,
+        "archiveToErCount: 10\nextension_rs_PhylogeneticMaterialCitation: 3\n"
+            + "extension_rs_Multimedia: 5\n");
+    assertTrue(PhylogeneticTreePipeline.mayUseExtension(local(dir), metrics.toString()));
+
+    // other extensions only, or none of the records
+    Files.writeString(metrics, "archiveToErCount: 10\nextension_rs_Multimedia: 5\n");
+    assertFalse(PhylogeneticTreePipeline.mayUseExtension(local(dir), metrics.toString()));
+    Files.writeString(
+        metrics, "archiveToErCount: 10\nextension_rs_PhylogeneticMaterialCitation: 0\n");
+    assertFalse(PhylogeneticTreePipeline.mayUseExtension(local(dir), metrics.toString()));
+
+    // can't be read
+    Files.writeString(metrics, "");
+    assertTrue(PhylogeneticTreePipeline.mayUseExtension(local(dir), metrics.toString()));
+  }
+
+  @Test
   void csvValueTest() {
     assertEquals("", PhylogenyOutputWriter.csvValue(null));
     assertEquals("Puma", PhylogenyOutputWriter.csvValue("Puma"));

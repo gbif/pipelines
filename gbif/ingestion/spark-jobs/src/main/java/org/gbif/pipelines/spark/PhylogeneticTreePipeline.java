@@ -14,6 +14,7 @@
 package org.gbif.pipelines.spark;
 
 import static org.apache.spark.sql.functions.col;
+import static org.gbif.pipelines.common.PipelinesVariables.Metrics.EXTENSION_PREFIX;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_CONFLICTS_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_FILES_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_INVALID_FILES_COUNT;
@@ -40,6 +41,7 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.hadoop.fs.FileSystem;
+import org.apache.hadoop.fs.Path;
 import org.apache.spark.api.java.function.FlatMapFunction;
 import org.apache.spark.api.java.function.MapFunction;
 import org.apache.spark.sql.Column;
@@ -61,6 +63,7 @@ import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTre
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeReader;
 import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult;
+import org.gbif.pipelines.core.utils.MetricsUtil;
 import org.gbif.pipelines.core.ws.metadata.MetadataServiceClient;
 import org.gbif.pipelines.core.ws.metadata.response.PhylogenyFile;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
@@ -97,6 +100,15 @@ public final class PhylogeneticTreePipeline {
 
   /** Counts of the step, in the attempt directory like the metrics of the other steps */
   public static final String METRICS_FILENAME = "phylogeny.yml";
+
+  /** Records per DwC-A extension of the archive, written by the conversion to verbatim */
+  static final String ARCHIVE_TO_VERBATIM_FILENAME = "archive-to-verbatim.yml";
+
+  /**
+   * The extension's count in {@value #ARCHIVE_TO_VERBATIM_FILENAME}, named after its row type as
+   * the conversion names it (ConverterToVerbatim.toNamespacedYamlKey)
+   */
+  static final String EXTENSION_METRIC = EXTENSION_PREFIX + "rs_PhylogeneticMaterialCitation";
 
   /** Warning of a file the registry lists as valid but can't be parsed here */
   static final String VALID_IN_REGISTRY = "The registry reads the file as valid";
@@ -138,15 +150,20 @@ public final class PhylogeneticTreePipeline {
       MetadataServiceClient registry,
       MapFunction<String, PhylogenyTaxonomy> matchLabel)
       throws IOException {
+    Supplier<Dataset<Occurrence>> occurrences =
+        () -> readOccurrences(spark, config, datasetKey, attempt);
+    String archiveMetrics =
+        String.format(
+            "%s/%s/%d/%s",
+            config.getInputPath(), datasetKey, attempt, ARCHIVE_TO_VERBATIM_FILENAME);
+    if (!mayUseExtension(fs, archiveMetrics)) {
+      // no record can reference a node, the labels are all matched by name
+      log.info(
+          "No record of {} uses {}, its occurrences aren't read", datasetKey, EXTENSION_METRIC);
+      occurrences = () -> spark.emptyDataset(Encoders.bean(Occurrence.class));
+    }
     Map<String, Long> metrics =
-        run(
-            spark,
-            config.getOutputPath(),
-            datasetKey,
-            attempt,
-            () -> readOccurrences(spark, config, datasetKey, attempt),
-            registry,
-            matchLabel);
+        run(spark, config.getOutputPath(), datasetKey, attempt, occurrences, registry, matchLabel);
 
     writeMetricsYaml(
         fs,
@@ -211,6 +228,22 @@ public final class PhylogeneticTreePipeline {
     }
     writer.complete();
     return metrics(files, trees);
+  }
+
+  /**
+   * Whether the records of the attempt may use the extension, from the record counts per extension
+   * of the archive. If they can't be read, e.g. the dataset isn't a DwC-A, they may, so the
+   * occurrences are read: skipping them would lose the links to the occurrences.
+   *
+   * @param archiveMetrics path of the attempt's {@value #ARCHIVE_TO_VERBATIM_FILENAME}
+   */
+  static boolean mayUseExtension(FileSystem fs, String archiveMetrics) throws IOException {
+    if (!fs.exists(new Path(archiveMetrics))) {
+      return true;
+    }
+    Map<String, Long> metrics = MetricsUtil.readMetricsYaml(fs, archiveMetrics);
+    // empty if it can't be read
+    return metrics.isEmpty() || metrics.getOrDefault(EXTENSION_METRIC, 0L) > 0;
   }
 
   /** Counts of the files and the nodes of their trees, all 0 for a dataset without trees. */
