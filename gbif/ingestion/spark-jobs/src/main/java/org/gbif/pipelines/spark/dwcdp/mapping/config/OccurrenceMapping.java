@@ -147,7 +147,7 @@ public final class OccurrenceMapping {
    */
   public static ExtensionFragment material(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(occurrence);
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     MappingPath usagePolicy = OccurrenceEnrichment.usagePolicyPath(material);
     ExtensionFragmentBuilder builder =
         extensionFragment("occurrence-material", ROW_TYPE_OCCURRENCE, usagePolicy)
@@ -161,7 +161,7 @@ public final class OccurrenceMapping {
   /** Material-derived basisOfRecord contribution for one unambiguous Material context. */
   public static ExtensionFragment materialBasisOfRecord(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(occurrence);
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     return extensionFragment("occurrence-basis-of-record-material", ROW_TYPE_OCCURRENCE, material)
         .scopeKey("event_fk")
         .rowMatch(occurrence.field("occurrence_pk"))
@@ -202,7 +202,7 @@ public final class OccurrenceMapping {
   /** Direct material.provenance_fk contributions for an unambiguous evidence material. */
   public static ExtensionFragment materialDirectProvenance(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(occurrence);
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     MappingPath provenance = OccurrenceEnrichment.directProvenancePath(material);
 
     ExtensionFragmentBuilder builder =
@@ -216,7 +216,7 @@ public final class OccurrenceMapping {
   /** material -> material-provenance -> provenance contributions for one evidence material. */
   public static ExtensionFragment materialProvenance(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(occurrence);
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     MappingPath provenance = OccurrenceEnrichment.linkedProvenancePath(material);
 
     ExtensionFragmentBuilder builder =
@@ -289,7 +289,7 @@ public final class OccurrenceMapping {
             "occurrence-material-collector-roles",
             "occurrence",
             "material",
-            "evidenceForOccurrenceID",
+            OccurrenceEnrichment.evidenceMaterialColumn(graph),
             "material-agent-role",
             "materialEntity_fk",
             "collector",
@@ -312,7 +312,7 @@ public final class OccurrenceMapping {
             fragmentName,
             "occurrence",
             "material",
-            "evidenceForOccurrenceID",
+            OccurrenceEnrichment.evidenceMaterialColumn(graph),
             idColumn,
             valueColumn,
             targetTerm),
@@ -323,7 +323,7 @@ public final class OccurrenceMapping {
   /** Geological-context fields from one context on one unambiguous evidence material. */
   public static ExtensionFragment materialGeologicalContext(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(occurrence);
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     MappingPath geologicalContext = OccurrenceEnrichment.geologicalContextPath(material);
     ExtensionFragmentBuilder builder =
         extensionFragment(
@@ -337,7 +337,7 @@ public final class OccurrenceMapping {
   /** Material-linked protocols contribute to samplingProtocol on an Event-nested Occurrence row. */
   public static ExtensionFragment materialProtocols(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(occurrence);
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     MappingPath protocol = OccurrenceEnrichment.materialProtocolPath(material);
     ExtensionFragmentBuilder builder =
         extensionFragment("occurrence-material-protocols", ROW_TYPE_OCCURRENCE, protocol)

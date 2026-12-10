@@ -39,6 +39,10 @@ public record MappingInputRequirements(Map<String, ResourceRequirement> resource
   static final class Builder {
     private final Map<String, MutableRequirement> resources = new LinkedHashMap<>();
 
+    boolean usesResource(String resource) {
+      return resources.containsKey(resource);
+    }
+
     void use(String resource) {
       resources.computeIfAbsent(resource, ignored -> new MutableRequirement());
     }

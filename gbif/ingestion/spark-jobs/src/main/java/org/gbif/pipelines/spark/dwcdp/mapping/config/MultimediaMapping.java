@@ -2,6 +2,7 @@ package org.gbif.pipelines.spark.dwcdp.mapping.config;
 
 import static org.gbif.pipelines.spark.dwcdp.mapping.definition.ExtensionFragmentBuilder.extensionFragment;
 
+import java.util.ArrayList;
 import java.util.List;
 import org.gbif.api.vocabulary.Extension;
 import org.gbif.dwc.terms.DcTerm;
@@ -9,8 +10,10 @@ import org.gbif.pipelines.spark.dwcdp.mapping.definition.ExtensionFragment;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.ExtensionFragmentBuilder;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.FilterExpression;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.MappingPath;
+import org.gbif.pipelines.spark.dwcdp.mapping.definition.PredicateExpression;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.TargetFieldMapping;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.ValueAggregation;
+import org.gbif.pipelines.spark.dwcdp.mapping.definition.ValueExpression;
 import org.gbif.pipelines.spark.dwcdp.mapping.schema.SchemaGraph;
 
 /** Declarative mappings for the Simple Multimedia extension. */
@@ -22,23 +25,229 @@ public final class MultimediaMapping {
 
   /** All Event-core Multimedia row producers plus media-owned metadata enrichments. */
   public static List<ExtensionFragment> eventFragments(SchemaGraph graph) {
-    return List.of(
+    return fragments(
+        graph,
+        true,
         eventMedia(graph),
         occurrenceMediaForEvent(graph),
         materialMediaForEvent(graph),
-        chronometricAgeMediaForEvent(graph),
-        usagePolicy(graph),
-        creators(graph));
+        chronometricAgeMediaForEvent(graph));
   }
 
   /** All Occurrence-core Multimedia row producers plus media-owned metadata enrichments. */
   public static List<ExtensionFragment> occurrenceFragments(SchemaGraph graph) {
-    return List.of(
+    return fragments(
+        graph,
+        false,
         occurrenceMedia(graph),
         materialMediaForOccurrence(graph),
-        chronometricAgeMediaForOccurrence(graph),
-        usagePolicy(graph),
-        creators(graph));
+        chronometricAgeMediaForOccurrence(graph));
+  }
+
+  private static List<ExtensionFragment> fragments(
+      SchemaGraph graph, boolean eventCore, ExtensionFragment... direct) {
+    List<ExtensionFragment> fragments = new ArrayList<>(List.of(direct));
+    addGeologicalContextMedia(graph, eventCore, fragments);
+    addInteractionMedia(graph, eventCore, fragments);
+    if (graph.hasResource(MaterialOwnership.RESOURCE)) {
+      fragments.add(inferredMaterialMedia(graph, eventCore, false));
+      fragments.add(inferredMaterialMedia(graph, eventCore, true));
+    }
+    fragments.add(identificationMedia(graph, eventCore));
+    fragments.add(usagePolicy(graph));
+    fragments.add(creators(graph));
+    return List.copyOf(fragments);
+  }
+
+  private static ExtensionFragment inferredMaterialMedia(
+      SchemaGraph graph, boolean eventCore, boolean geologicalContext) {
+    MappingPath owner = MappingPath.root(graph, MaterialOwnership.RESOURCE);
+    MappingPath material =
+        owner.join("material").via(MaterialOwnership.MATERIAL_KEY).optional().exactlyOne();
+    MappingPath media =
+        geologicalContext ? materialContextMedia(material) : materialMedia(material);
+    ExtensionFragmentBuilder builder =
+        extensionFragment(
+                (geologicalContext
+                        ? "inferred-material-geological-context-media"
+                        : "inferred-material-media")
+                    + (eventCore ? "-for-event" : "-for-occurrence"),
+                ROW_TYPE_MULTIMEDIA,
+                media)
+            .scopeKey(eventCore ? MaterialOwnership.EVENT_KEY : MaterialOwnership.OCCURRENCE_KEY)
+            .rowIdentity(media.field("media_pk"));
+    DirectFieldMappings.from(graph, "media", media).addTo(builder);
+    if (eventCore) {
+      OccurrenceExtensionRouting.addOccurrenceId(
+          builder,
+          owner.field(MaterialOwnership.OCCURRENCE_ID),
+          owner.field(MaterialOwnership.OCCURRENCE_KEY));
+    }
+    return builder.build();
+  }
+
+  private static void addGeologicalContextMedia(
+      SchemaGraph graph, boolean eventCore, List<ExtensionFragment> fragments) {
+    MappingPath core = MappingPath.root(graph, eventCore ? "event" : "occurrence");
+    MappingPath event =
+        eventCore ? core : core.join("event").via("event_fk").optional().exactlyOne();
+    boolean strongLink = graph.hasColumn("event", "geologicalContext_fk");
+    if (strongLink) {
+      MappingPath context =
+          event.join("geological-context").via("geologicalContext_fk").optional().exactlyOne();
+      fragments.add(
+          multimediaRow(
+                  "event-geological-context-media-by-key",
+                  graph,
+                  contextMedia(context),
+                  eventCore ? "event_pk" : "occurrence_pk")
+              .build());
+    }
+    if (graph.hasColumn("event", "geologicalContextID")) {
+      MappingPath context =
+          event.join("geological-context").via("geologicalContextID").optional().exactlyOne();
+      if (strongLink) {
+        context = context.andOn(noKey(event, "geologicalContext_fk"));
+      }
+      fragments.add(
+          multimediaRow(
+                  "event-geological-context-media-by-id",
+                  graph,
+                  contextMedia(context),
+                  eventCore ? "event_pk" : "occurrence_pk")
+              .build());
+    }
+
+    MappingPath occurrence = MappingPath.root(graph, "occurrence");
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
+    ExtensionFragmentBuilder materialContext =
+        multimediaRow(
+            "evidence-material-geological-context-media",
+            graph,
+            materialContextMedia(material),
+            eventCore ? "event_fk" : "occurrence_pk");
+    if (eventCore) {
+      OccurrenceExtensionRouting.addOccurrenceId(materialContext, occurrence);
+    }
+    fragments.add(materialContext.build());
+  }
+
+  private static MappingPath materialContextMedia(MappingPath material) {
+    MappingPath junction =
+        material.join("material-geological-context").via("materialEntity_fk").optional().fanOut();
+    MappingPath context =
+        junction.join("geological-context").via("geologicalContext_fk").optional().exactlyOne();
+    return contextMedia(context);
+  }
+
+  private static MappingPath contextMedia(MappingPath context) {
+    MappingPath link =
+        context.join("geological-context-media").via("geologicalContext_fk").optional().fanOut();
+    return link.join("media").via("media_fk").optional().exactlyOne();
+  }
+
+  private static MappingPath materialMedia(MappingPath material) {
+    MappingPath link = material.join("material-media").via("materialEntity_fk").optional().fanOut();
+    return link.join("media").via("media_fk").optional().exactlyOne();
+  }
+
+  private static void addInteractionMedia(
+      SchemaGraph graph, boolean eventCore, List<ExtensionFragment> fragments) {
+    if (eventCore) {
+      MappingPath interaction = MappingPath.root(graph, "organism-interaction");
+      fragments.add(
+          multimediaRow("event-interaction-media", graph, interactionMedia(interaction), "event_fk")
+              .build());
+    }
+
+    MappingPath occurrence = MappingPath.root(graph, "occurrence");
+    MappingPath subject =
+        occurrence.join("organism-interaction").via("subjectOccurrence_fk").optional().fanOut();
+    fragments.add(
+        participantMedia("subject-interaction-media", graph, eventCore, occurrence, subject));
+    boolean strongLink = graph.hasColumn("organism-interaction", "relatedOccurrence_fk");
+    if (strongLink) {
+      MappingPath related =
+          occurrence.join("organism-interaction").via("relatedOccurrence_fk").optional().fanOut();
+      fragments.add(
+          participantMedia(
+              "related-interaction-media-by-key", graph, eventCore, occurrence, related));
+    }
+    if (graph.hasColumn("organism-interaction", "relatedOccurrenceID")) {
+      MappingPath related =
+          occurrence.join("organism-interaction").via("relatedOccurrenceID").optional().fanOut();
+      if (strongLink) {
+        related = related.andOn(noKey(related, "relatedOccurrence_fk"));
+      }
+      fragments.add(
+          participantMedia(
+              "related-interaction-media-by-id", graph, eventCore, occurrence, related));
+    }
+  }
+
+  private static ExtensionFragment participantMedia(
+      String name,
+      SchemaGraph graph,
+      boolean eventCore,
+      MappingPath occurrence,
+      MappingPath interaction) {
+    ExtensionFragmentBuilder builder =
+        multimediaRow(
+            name, graph, interactionMedia(interaction), eventCore ? "event_fk" : "occurrence_pk");
+    if (eventCore) {
+      OccurrenceExtensionRouting.addOccurrenceId(builder, occurrence);
+    }
+    return builder.build();
+  }
+
+  private static MappingPath interactionMedia(MappingPath interaction) {
+    MappingPath link =
+        interaction
+            .join("organism-interaction-media")
+            .via("organismInteraction_fk")
+            .optional()
+            .fanOut();
+    return link.join("media").via("media_fk").optional().exactlyOne();
+  }
+
+  /** Missing columns in older packages also count as an absent strong link. */
+  private static PredicateExpression noKey(MappingPath path, String column) {
+    ValueExpression key = ValueExpression.field(path.field(column));
+    return PredicateExpression.any(
+        PredicateExpression.isNull(key),
+        PredicateExpression.equals(key, ValueExpression.literal("")));
+  }
+
+  private static ExtensionFragmentBuilder multimediaRow(
+      String name, SchemaGraph graph, MappingPath media, String scope) {
+    ExtensionFragmentBuilder builder =
+        extensionFragment(name, ROW_TYPE_MULTIMEDIA, media)
+            .scopeKey(scope)
+            .rowIdentity(media.field("media_pk"));
+    DirectFieldMappings.from(graph, "media", media).addTo(builder);
+    return builder;
+  }
+
+  /** Media explicitly used as evidence for an identification of an occurrence. */
+  private static ExtensionFragment identificationMedia(SchemaGraph graph, boolean eventCore) {
+    MappingPath occurrence = MappingPath.root(graph, "occurrence");
+    MappingPath identification =
+        occurrence.join("identification").via("occurrence_fk").optional().fanOut();
+    MappingPath media = identification.join("media").via("media_fk").optional().exactlyOne();
+    ExtensionFragmentBuilder builder =
+        extensionFragment(
+                eventCore
+                    ? "identification-media-for-event"
+                    : "identification-media-for-occurrence",
+                ROW_TYPE_MULTIMEDIA,
+                media)
+            .scopeKey(eventCore ? "event_fk" : "occurrence_pk")
+            .rowIdentity(media.field("media_pk"));
+    DirectFieldMappings.from(graph, "media", media).addTo(builder);
+    if (eventCore) {
+      OccurrenceExtensionRouting.addOccurrenceId(builder, occurrence);
+    }
+    return builder.build();
   }
 
   /** Direct event-media rows. */
@@ -75,10 +284,8 @@ public final class MultimediaMapping {
    */
   public static ExtensionFragment materialMediaForOccurrence(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material =
-        occurrence.join("material").via("evidenceForOccurrenceID").optional().exactlyOne();
-    MappingPath link = material.join("material-media").via("materialEntity_fk").optional().fanOut();
-    MappingPath media = link.join("media").via("media_fk").optional().exactlyOne();
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
+    MappingPath media = materialMedia(material);
 
     ExtensionFragmentBuilder builder =
         extensionFragment("material-media-for-occurrence", ROW_TYPE_MULTIMEDIA, media)
@@ -112,10 +319,8 @@ public final class MultimediaMapping {
    */
   public static ExtensionFragment materialMediaForEvent(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material =
-        occurrence.join("material").via("evidenceForOccurrenceID").optional().exactlyOne();
-    MappingPath link = material.join("material-media").via("materialEntity_fk").optional().fanOut();
-    MappingPath media = link.join("media").via("media_fk").optional().exactlyOne();
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
+    MappingPath media = materialMedia(material);
 
     ExtensionFragmentBuilder builder =
         extensionFragment("material-media-promoted-to-event", ROW_TYPE_MULTIMEDIA, media)

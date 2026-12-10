@@ -37,7 +37,7 @@ class ClasspathSchemaGraphTest {
     SchemaRelation evidence =
         loader
             .forPackage(dataPackage, () -> release)
-            .resolve("occurrence", "material", "evidenceForOccurrenceID");
+            .resolve("occurrence", "material", "evidenceForOccurrence_fk");
     assertEquals("occurrence_pk", evidence.sourceColumn());
     assertEquals("evidenceForOccurrence_fk", evidence.targetColumn());
     assertFalse(evidence.weak());

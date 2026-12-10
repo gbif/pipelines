@@ -1,7 +1,9 @@
 package org.gbif.pipelines.spark.dwcdp.mapping.compilation;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import org.gbif.pipelines.spark.dwcdp.mapping.definition.ComputedResource;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.FieldRef;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.NestedExtensionContext;
 import org.gbif.pipelines.spark.dwcdp.mapping.schema.SchemaGraph;
@@ -27,6 +29,11 @@ public final class MappingInputRequirementsAnalyzer {
   }
 
   public MappingInputRequirements analyze(CompiledMapping mapping) {
+    return analyze(mapping, List.of());
+  }
+
+  public MappingInputRequirements analyze(
+      CompiledMapping mapping, List<ComputedResource> computedResources) {
     Objects.requireNonNull(mapping, "mapping");
     MappingInputRequirements.Builder out = new MappingInputRequirements.Builder();
 
@@ -53,6 +60,14 @@ public final class MappingInputRequirementsAnalyzer {
             });
 
     mapping.nestedExtensionContexts().forEach(context -> addNestedContext(out, context));
+
+    for (ComputedResource resource : computedResources) {
+      if (out.usesResource(resource.name())) {
+        resource
+            .inputs()
+            .forEach((input, columns) -> columns.forEach(name -> column(out, input, name)));
+      }
+    }
 
     return out.build();
   }

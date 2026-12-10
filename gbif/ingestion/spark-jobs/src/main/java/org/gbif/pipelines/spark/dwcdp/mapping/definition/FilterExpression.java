@@ -1,6 +1,7 @@
 package org.gbif.pipelines.spark.dwcdp.mapping.definition;
 
 import static org.apache.spark.sql.functions.lit;
+import static org.apache.spark.sql.functions.trim;
 
 import java.io.Serializable;
 import java.util.Arrays;
@@ -55,6 +56,10 @@ public interface FilterExpression extends Serializable {
 
   static FilterExpression isNotNull(String field) {
     return declared(Set.of(field), columns -> columns.col(field).isNotNull());
+  }
+
+  static FilterExpression isNotBlank(String field) {
+    return declared(Set.of(field), columns -> trim(columns.col(field)).notEqual(""));
   }
 
   static FilterExpression in(String field, Object... values) {

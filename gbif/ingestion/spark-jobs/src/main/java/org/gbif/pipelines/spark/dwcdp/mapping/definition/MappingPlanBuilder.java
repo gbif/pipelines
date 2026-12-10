@@ -20,6 +20,7 @@ public final class MappingPlanBuilder {
   private final Map<String, Integer> extensionRowLimits = new LinkedHashMap<>();
   private final Map<String, Map<String, TargetMerge>> extensionTargetMerges = new LinkedHashMap<>();
   private final List<NestedExtensionContext> nestedExtensionContexts = new ArrayList<>();
+  private final List<ComputedResource> computedResources = new ArrayList<>();
 
   private MappingPlanBuilder(String name, CoreType coreType, String coreSourceResource) {
     this.name = name;
@@ -68,6 +69,11 @@ public final class MappingPlanBuilder {
     return this;
   }
 
+  public MappingPlanBuilder computedResource(ComputedResource resource) {
+    computedResources.add(resource);
+    return this;
+  }
+
   public ExtensionBuilder extension(String rowType) {
     return new ExtensionBuilder(this, rowType);
   }
@@ -95,7 +101,8 @@ public final class MappingPlanBuilder {
         coreFragments,
         new ArrayList<>(coreTargetMerges.values()),
         builtExtensions,
-        nestedExtensionContexts);
+        nestedExtensionContexts,
+        computedResources);
   }
 
   public static final class ExtensionBuilder {
