@@ -86,8 +86,14 @@ final class OccurrenceEnrichment {
         .exactlyOne();
   }
 
-  static MappingPath evidenceMaterialPath(MappingPath occurrence) {
-    return occurrence.join("material").via("evidenceForOccurrenceID").optional().exactlyOne();
+  static String evidenceMaterialColumn(SchemaGraph graph) {
+    return graph.hasColumn("material", "evidenceForOccurrence_fk")
+        ? "evidenceForOccurrence_fk"
+        : "evidenceForOccurrenceID";
+  }
+
+  static MappingPath evidenceMaterialPath(SchemaGraph graph, MappingPath occurrence) {
+    return occurrence.join("material").via(evidenceMaterialColumn(graph)).optional().exactlyOne();
   }
 
   static List<TargetFieldMapping> organismTargets(

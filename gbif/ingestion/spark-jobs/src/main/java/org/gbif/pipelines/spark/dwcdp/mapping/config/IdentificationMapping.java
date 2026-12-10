@@ -105,7 +105,8 @@ public final class IdentificationMapping {
             "occurrence",
             "occurrence_pk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("nucleotide-analysis", "materialEntity_fk"),
                 OwnershipPathStep.fanOut(IDENTIFICATION, "nucleotideAnalysis_fk")
                     .filter(FilterExpression.isNull("occurrence_fk")))));
@@ -123,7 +124,8 @@ public final class IdentificationMapping {
             "occurrence",
             "occurrence_pk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("nucleotide-analysis", "materialEntity_fk"),
                 OwnershipPathStep.exactlyOne("nucleotide-sequence", "nucleotideSequence_fk"),
                 OwnershipPathStep.fanOut(IDENTIFICATION, "nucleotideSequence_fk")
@@ -142,7 +144,8 @@ public final class IdentificationMapping {
             "occurrence",
             "event_fk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("nucleotide-analysis", "materialEntity_fk"),
                 OwnershipPathStep.fanOut(IDENTIFICATION, "nucleotideAnalysis_fk")
                     .filter(FilterExpression.isNull("occurrence_fk")))));
@@ -157,7 +160,8 @@ public final class IdentificationMapping {
             "occurrence",
             "event_fk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("nucleotide-analysis", "materialEntity_fk"),
                 OwnershipPathStep.exactlyOne("nucleotide-sequence", "nucleotideSequence_fk"),
                 OwnershipPathStep.fanOut(IDENTIFICATION, "nucleotideSequence_fk")

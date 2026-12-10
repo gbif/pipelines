@@ -70,7 +70,9 @@ class MappingInputRequirementsTest {
     MappingInputRequirements requirements =
         engine.inputRequirements(EventDwcaMapping.current(engine.schemaGraph()));
 
-    assertFalse(requirements.usesResource("organism-interaction"));
+    assertTrue(requirements.usesResource("organism-interaction-media"));
+    assertTrue(requirements.usesResource("geological-context-media"));
+    assertFalse(requirements.usesResource("organism-interaction-assertion"));
   }
 
   @Test

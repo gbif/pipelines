@@ -5,7 +5,7 @@
   <parent>
     <groupId>org.gbif.pipelines</groupId>
     <artifactId>pipelines-parent</artifactId>
-    <version>4.0.58-SNAPSHOT</version>
+    <version>4.0.59-SNAPSHOT</version>
     <relativePath>../pom.xml</relativePath>
   </parent>
 
@@ -13,6 +13,10 @@
   <packaging>pom</packaging>
 
   <name>Pipelines :: GBIF</name>
+
+  <properties>
+    <prometheus-metrics.version>1.4.3</prometheus-metrics.version>
+  </properties>
 
   <modules>
     <module>identifiers</module>
