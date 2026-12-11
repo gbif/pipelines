@@ -88,7 +88,10 @@ public class PhylogeneticTreeBatchPipeline {
     SparkSession spark = null;
     FileSystem fileSystem = null;
     try {
-      spark = getSparkSession(args.master, args.appName, config, (builder, cfg) -> {});
+      // with the Hive metastore, where the Iceberg tables are, as the table build
+      spark =
+          getSparkSession(
+              args.master, args.appName, config, TableBuildPipeline::configSparkSession);
       fileSystem = getFileSystem(spark, config);
       Result result = run(spark, fileSystem, config);
       writeFailed(
