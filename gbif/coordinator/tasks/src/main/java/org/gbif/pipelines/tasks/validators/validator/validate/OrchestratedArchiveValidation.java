@@ -37,16 +37,16 @@ public record OrchestratedArchiveValidation(List<FileInfo> files, Map<String, St
   public Optional<String> firstFatal() {
     for (FileInfo file : files) {
       for (IssueInfo issue : file.getIssues()) {
-        Optional<String> message =
+        // The FATAL entry is found first: its message may be null.
+        Optional<Map<String, String>> fatal =
             issue.getSamples().stream()
                 .map(sample -> sample.getRelatedData())
                 .filter(Objects::nonNull)
                 .filter(data -> data.containsKey(Level.FATAL.name()))
-                .map(data -> data.get(Level.FATAL.name()))
                 .findFirst();
-        if (message.isPresent()) {
-          return Optional.of(
-              issue.getIssue() + (message.get() == null ? "" : ": " + message.get()));
+        if (fatal.isPresent()) {
+          String message = fatal.get().get(Level.FATAL.name());
+          return Optional.of(issue.getIssue() + (message == null ? "" : ": " + message));
         }
       }
     }

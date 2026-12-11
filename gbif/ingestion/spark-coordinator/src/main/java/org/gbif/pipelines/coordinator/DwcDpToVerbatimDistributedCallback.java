@@ -5,6 +5,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.gbif.api.model.pipelines.StepType;
 import org.gbif.common.messaging.api.MessagePublisher;
 import org.gbif.common.messaging.api.messages.DwcDpToVerbatimMessage;
+import org.gbif.pipelines.coordinator.worker.DwcDpToVerbatimWorker;
+import org.gbif.pipelines.coordinator.worker.WorkerContext;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.util.DistributedUtil;
 
@@ -24,13 +26,16 @@ public class DwcDpToVerbatimDistributedCallback extends DwcDpToVerbatimCallback 
   protected void runPipeline(DwcDpToVerbatimMessage message) throws Exception {
     String jobname = "dwcdp-to-verbatim";
     String dagName = getDagName(pipelinesConfig);
-    DistributedUtil.runPipeline(
+    long recordsNumber =
+        DwcDpToVerbatimWorker.stageCounts(message, new WorkerContext(pipelinesConfig, fileSystem))
+            .getOrDefault("COUNT_MAX", 0L);
+    DistributedUtil.runSparkDag(
         pipelinesConfig,
         message,
         jobname,
-        fileSystem,
         dagName,
         StepType.DWCDP_TO_VERBATIM,
+        recordsNumber,
         List.of(
             "--containsEvents=" + message.isContainsEvents(),
             "--containsOccurrences=" + message.isContainsOccurrences()));

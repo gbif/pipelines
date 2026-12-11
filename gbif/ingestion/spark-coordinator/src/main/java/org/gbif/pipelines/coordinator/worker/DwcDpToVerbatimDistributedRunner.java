@@ -13,14 +13,16 @@ public class DwcDpToVerbatimDistributedRunner implements StepRunner<DwcDpToVerba
 
   @Override
   public void run(DwcDpToVerbatimMessage message, WorkerContext context) throws Exception {
-    DistributedUtil.runPipeline(
+    long recordsNumber =
+        DwcDpToVerbatimWorker.stageCounts(message, context).getOrDefault("COUNT_MAX", 0L);
+    DistributedUtil.runSparkDag(
         context.config(),
         message,
         "validator-dwcdp-to-verbatim",
-        context.fileSystem(),
         context.config().getAirflowConfig().getValidatordwcDpToVerbatimDag(),
         // Only names the Spark application.
         StepType.DWCDP_TO_VERBATIM,
+        recordsNumber,
         List.of(
             "--containsEvents=" + message.isContainsEvents(),
             "--containsOccurrences=" + message.isContainsOccurrences()));
