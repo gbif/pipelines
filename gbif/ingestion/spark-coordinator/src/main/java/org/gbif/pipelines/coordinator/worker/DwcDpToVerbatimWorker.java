@@ -45,15 +45,7 @@ public class DwcDpToVerbatimWorker implements StepWorker<DwcDpToVerbatimMessage>
    */
   @Override
   public void prepare(DwcDpToVerbatimMessage message, WorkerContext context) {
-    String stagePath =
-        PathUtil.interpretedAttemptPath(
-                context.config().getOutputPath(),
-                message.getDatasetUuid().toString(),
-                message.getAttempt())
-            + "/"
-            + Pipeline.DWCDP_STAGE
-            + ".yml";
-    Map<String, Long> counts = MetricsUtil.readMetricsYaml(context.fileSystem(), stagePath);
+    Map<String, Long> counts = stageCounts(message, context);
     message.setContainsEvents(counts.getOrDefault("COUNT_EVENT", 0L) > 0);
     message.setContainsOccurrences(counts.getOrDefault("COUNT_OCCURRENCE", 0L) > 0);
     log.info(
@@ -62,6 +54,20 @@ public class DwcDpToVerbatimWorker implements StepWorker<DwcDpToVerbatimMessage>
         message.getAttempt(),
         message.isContainsEvents(),
         message.isContainsOccurrences());
+  }
+
+  /** The row counts the staging step wrote to {@code dwcdp-stage.yml}. */
+  public static Map<String, Long> stageCounts(
+      DwcDpToVerbatimMessage message, WorkerContext context) {
+    String stagePath =
+        PathUtil.interpretedAttemptPath(
+                context.config().getOutputPath(),
+                message.getDatasetUuid().toString(),
+                message.getAttempt())
+            + "/"
+            + Pipeline.DWCDP_STAGE
+            + ".yml";
+    return MetricsUtil.readMetricsYaml(context.fileSystem(), stagePath);
   }
 
   /** What the conversion produced, for the next requests, and the conversion report. */

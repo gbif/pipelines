@@ -44,6 +44,21 @@ public class OrchestratedArchiveValidationTest {
   }
 
   @Test
+  public void aFatalIssueWithoutAMessageMakesTheArchiveInvalid() {
+    FileInfo eml =
+        FileInfo.builder()
+            .fileName("eml.xml")
+            .issues(
+                List.of(IssueInfo.create(EvaluationType.EML_GBIF_SCHEMA, Level.FATAL.name(), null)))
+            .build();
+    OrchestratedArchiveValidation result =
+        new OrchestratedArchiveValidation(List.of(eml), Map.of());
+
+    assertFalse(result.valid());
+    assertEquals("EML_GBIF_SCHEMA", result.firstFatal().orElseThrow());
+  }
+
+  @Test
   public void warningsKeepTheArchiveValid() {
     FileInfo core =
         FileInfo.builder()

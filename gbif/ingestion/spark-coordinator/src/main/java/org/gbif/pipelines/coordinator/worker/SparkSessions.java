@@ -4,6 +4,8 @@ import java.util.function.BiConsumer;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.Path;
 import org.apache.spark.sql.SparkSession;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 
@@ -32,6 +34,13 @@ public final class SparkSessions {
             .config("spark.driver.extraClassPath", "/etc/hadoop/conf")
             .config("spark.executor.extraClassPath", "/etc/hadoop/conf");
     configure.accept(builder, config);
-    return builder.getOrCreate();
+    SparkSession spark = builder.getOrCreate();
+
+    if (config.getHdfsSiteConfig() != null && config.getCoreSiteConfig() != null) {
+      Configuration hadoopConf = spark.sparkContext().hadoopConfiguration();
+      hadoopConf.addResource(new Path(config.getHdfsSiteConfig()));
+      hadoopConf.addResource(new Path(config.getCoreSiteConfig()));
+    }
+    return spark;
   }
 }
