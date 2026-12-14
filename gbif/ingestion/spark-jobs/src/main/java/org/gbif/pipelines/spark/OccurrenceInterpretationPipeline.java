@@ -35,6 +35,7 @@ import org.apache.hadoop.fs.Path;
 import org.apache.logging.log4j.ThreadContext;
 import org.apache.spark.api.java.function.FilterFunction;
 import org.apache.spark.api.java.function.MapFunction;
+import org.apache.spark.api.java.function.MapPartitionsFunction;
 import org.apache.spark.sql.*;
 import org.apache.spark.sql.types.ArrayType;
 import org.apache.spark.sql.types.StructType;
@@ -53,12 +54,15 @@ import org.gbif.pipelines.io.avro.*;
 import org.gbif.pipelines.io.avro.grscicoll.GrscicollRecord;
 import org.gbif.pipelines.io.avro.json.OccurrenceJsonRecord;
 import org.gbif.pipelines.keygen.HBaseLockingKey;
+import org.gbif.pipelines.spark.pojo.JsResult;
 import org.gbif.pipelines.spark.pojo.Occurrence;
 import org.gbif.pipelines.spark.pojo.OccurrenceInterpretType;
+import org.gbif.pipelines.spark.util.JsRunner;
 import org.gbif.pipelines.spark.util.MapperUtil;
 import org.gbif.pipelines.spark.util.SingleDatasetPipelineArgs;
 import org.gbif.pipelines.transform.*;
 import org.gbif.pipelines.transform.factory.KeygenServiceFactory;
+import org.graalvm.polyglot.Value;
 import scala.Tuple2;
 
 /**
@@ -79,6 +83,9 @@ public class OccurrenceInterpretationPipeline {
   static final ObjectMapper MAPPER = MapperUtil.MAPPER_NON_EMPTY;
 
   public static final String METRICS_FILENAME = "verbatim-to-occurrence.yml";
+
+  static final String JS_SCRIPT = "/js/test.js";
+  static final String JS_FUNCTION = "describeRecord";
 
   @Parameters(separators = "=")
   private static class Args extends SingleDatasetPipelineArgs {
@@ -169,6 +176,10 @@ public class OccurrenceInterpretationPipeline {
             log.info("Running only the phylogenetic trees");
             PhylogeneticTreePipeline.run(spark, fileSystem, config, datasetId, attempt);
             break;
+          case JS_TEST:
+            log.info("Running JavaScript test");
+            runJsTest(spark, config, datasetId, attempt);
+            break;
           default:
             throw new IllegalArgumentException("Unsupported interpretation type: " + it);
         }
@@ -253,6 +264,60 @@ public class OccurrenceInterpretationPipeline {
         .write()
         .mode(SaveMode.Overwrite)
         .parquet(outputPath + "/" + OCCURRENCE_HDFS);
+  }
+
+  /**
+   * Quick test of running JavaScript with GraalJS: calls {@link #JS_FUNCTION} from {@link
+   * #JS_SCRIPT} for every interpreted occurrence, passing its verbatim record as JSON, and converts
+   * the returned JS object into a {@link JsResult}.
+   *
+   * @return the converted results
+   */
+  public static Dataset<JsResult> runJsTest(
+      SparkSession spark, PipelinesConfig config, String datasetId, int attempt) {
+
+    String outputPath = String.format("%s/%s/%d", config.getOutputPath(), datasetId, attempt);
+
+    // fail fast on the driver if the script is missing, invalid or lacks the function
+    try (JsRunner ignored = JsRunner.create(JS_SCRIPT, JS_FUNCTION)) {
+      log.info("JavaScript function {} loaded from {}", JS_FUNCTION, JS_SCRIPT);
+    }
+
+    sparkLog(spark, "jsTest", "Running JavaScript function " + JS_FUNCTION);
+    Dataset<JsResult> results =
+        loadSimpleInterpreted(spark, outputPath)
+            .mapPartitions(
+                (MapPartitionsFunction<Occurrence, JsResult>)
+                    occurrences -> {
+                      // one context per partition: contexts are neither thread-safe nor
+                      // serializable, and values must be copied before the context closes
+                      List<JsResult> out = new ArrayList<>();
+                      try (JsRunner js = JsRunner.create(JS_SCRIPT, JS_FUNCTION)) {
+                        while (occurrences.hasNext()) {
+                          Value value = js.execute(occurrences.next().getVerbatim());
+                          out.add(JsResult.fromValue(value));
+                        }
+                      }
+                      return out.iterator();
+                    },
+                Encoders.bean(JsResult.class))
+            .cache();
+
+    Row stats =
+        results
+            .agg(
+                count(lit(1)),
+                coalesce(sum("coreTermsCount"), lit(0L)),
+                coalesce(sum(when(col("hasCoordinates"), 1).otherwise(0)), lit(0L)))
+            .first();
+    log.info(
+        "JavaScript test for dataset {}: {} records, {} core terms, {} with coordinates",
+        datasetId,
+        stats.getLong(0),
+        stats.getLong(1),
+        stats.getLong(2));
+    results.limit(3).collectAsList().forEach(r -> log.info("JavaScript result sample: {}", r));
+    return results;
   }
 
   /** Helper to load the simple interpreted occurrences from disk. */
@@ -342,6 +407,10 @@ public class OccurrenceInterpretationPipeline {
         case PHYLOGENY:
           log.info("Running only the phylogenetic trees");
           PhylogeneticTreePipeline.run(spark, fs, config, datasetId, attempt);
+          return;
+        case JS_TEST:
+          log.info("Running JavaScript test");
+          runJsTest(spark, config, datasetId, attempt);
           return;
         default:
           // no-op

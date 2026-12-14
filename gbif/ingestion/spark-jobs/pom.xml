@@ -17,6 +17,8 @@
         <maven.compiler.release>17</maven.compiler.release>
         <!-- ensure scala binary is present if parent doesn't define it -->
         <scala.binary.version>2.12</scala.binary.version>
+        <!-- 23.1.x is the last GraalVM polyglot line supporting JDK 17 -->
+        <graalvm.polyglot.version>23.1.13</graalvm.polyglot.version>
     </properties>
     <packaging>jar</packaging>
     <name>Pipelines :: GBIF :: Ingestion :: Spark pipelines</name>
@@ -36,6 +38,18 @@
         </snapshotRepository>
     </distributionManagement>
     <dependencies>
+        <!-- GraalJS: embedded JavaScript engine -->
+        <dependency>
+            <groupId>org.graalvm.polyglot</groupId>
+            <artifactId>polyglot</artifactId>
+            <version>${graalvm.polyglot.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.graalvm.polyglot</groupId>
+            <artifactId>js-community</artifactId>
+            <version>${graalvm.polyglot.version}</version>
+            <type>pom</type>
+        </dependency>
         <dependency>
             <groupId>org.gbif</groupId>
             <artifactId>gbif-wrangler</artifactId>
@@ -738,6 +752,12 @@
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer" />
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer">
                                     <resource>reference.conf</resource>
+                                </transformer>
+                                <!-- Truffle/GraalJS jars are multi-release jars -->
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <manifestEntries>
+                                        <Multi-Release>true</Multi-Release>
+                                    </manifestEntries>
                                 </transformer>
                             </transformers>
                             <filters>

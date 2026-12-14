@@ -36,6 +36,7 @@ import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.IdentifierRecord;
 import org.gbif.pipelines.io.avro.json.OccurrenceJsonRecord;
+import org.gbif.pipelines.spark.pojo.JsResult;
 import org.gbif.pipelines.spark.util.SparkTestSession;
 import org.junit.*;
 
@@ -95,6 +96,20 @@ public class OccurrenceInterpretationTest extends MockedServicesTest {
     // check hdfs outputs in detail
     checkHdfsTableOutputs(basePath, testUuid, attempt);
     checkJsonOutputs(basePath, testUuid, attempt);
+
+    // run the JavaScript test over the interpreted occurrences
+    List<JsResult> jsResults =
+        OccurrenceInterpretationPipeline.runJsTest(spark, config, testUuid, attempt)
+            .collectAsList();
+    assertEquals(1, jsResults.size());
+    JsResult jsResult = jsResults.get(0);
+    assertEquals("1", jsResult.getId());
+    assertEquals("Panthera leo", jsResult.getScientificName());
+    assertTrue(jsResult.isHasCoordinates());
+    assertEquals(jsResult.getTerms().size(), jsResult.getCoreTermsCount());
+    assertTrue(jsResult.getTerms().contains("scientificName"));
+    assertEquals("KE", jsResult.getLocation().get("country"));
+    assertEquals("Maasai Mara National Reserve", jsResult.getLocation().get("locality"));
   }
 
   private void checkJsonOutputs(String outputFile, String testUuid, int attempt) throws Exception {
