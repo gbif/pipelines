@@ -165,6 +165,10 @@ public class OccurrenceInterpretationPipeline {
             log.info("Running HDFS output regeneration");
             regenHdfsOutput(spark, config, datasetId, attempt, args.numberOfShards);
             break;
+          case PHYLOGENY:
+            log.info("Running only the phylogenetic trees");
+            PhylogeneticTreePipeline.run(spark, fileSystem, config, datasetId, attempt);
+            break;
           default:
             throw new IllegalArgumentException("Unsupported interpretation type: " + it);
         }
@@ -335,6 +339,10 @@ public class OccurrenceInterpretationPipeline {
           log.info("Running only json output regeneration");
           regenJsonOutput(spark, config, datasetId, attempt, numberOfShards);
           return;
+        case PHYLOGENY:
+          log.info("Running only the phylogenetic trees");
+          PhylogeneticTreePipeline.run(spark, fs, config, datasetId, attempt);
+          return;
         default:
           // no-op
       }
@@ -384,6 +392,12 @@ public class OccurrenceInterpretationPipeline {
     sparkLog(spark, "runTransforms", "Running transforms");
     Dataset<Occurrence> interpreted =
         runTransforms(spark, config, simpleRecords, metadata, outputPath);
+
+    // build the dataset's phylogenetic trees with the taxonomy of their nodes
+    if (config.getPhylogenyConfig().isEnabled()) {
+      sparkLog(spark, "phylogeny", "Building phylogenetic trees");
+      PhylogeneticTreePipeline.run(spark, fs, config, datasetId, attempt);
+    }
 
     // FIXME move to configuration
     Integer numberOfOutputShards = numberOfShards;

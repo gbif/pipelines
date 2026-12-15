@@ -204,6 +204,8 @@ public class EventHdfsRecordConverter {
             });
     eventHdfsRecord.setDistancefromcentroidinmeters(
         locationRecord.getDistanceFromCentroidInMeters());
+    eventHdfsRecord.setMarineregionid(locationRecord.getMarineRegionID());
+    eventHdfsRecord.setKbasiteid(locationRecord.getKbaSiteID());
     eventHdfsRecord.setGbifregion(locationRecord.getGbifRegion());
     eventHdfsRecord.setPublishedbygbifregion(locationRecord.getPublishedByGbifRegion());
     eventHdfsRecord.setHighergeography(locationRecord.getHigherGeography());

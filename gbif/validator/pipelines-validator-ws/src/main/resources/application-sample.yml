@@ -85,5 +85,5 @@ management:
   endpoints:
     web:
       exposure:
-        # other endpoints are for admins only, see RegistrySecurityConfiguration
+        # Exposed endpoints on a separate management port are accessible without credentials.
         include: health

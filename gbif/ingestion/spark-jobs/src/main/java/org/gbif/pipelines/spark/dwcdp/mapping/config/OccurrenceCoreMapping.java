@@ -88,7 +88,7 @@ public final class OccurrenceCoreMapping {
    */
   public static CoreFragment material(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(occurrence);
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     MappingPath usagePolicy = OccurrenceEnrichment.usagePolicyPath(material);
     CoreFragmentBuilder builder = coreFragment("occurrence-core-material", usagePolicy);
     OccurrenceEnrichment.materialTargets(graph, material).forEach(builder::field);
@@ -99,7 +99,7 @@ public final class OccurrenceCoreMapping {
   /** Material-derived basisOfRecord contribution from one unambiguous evidence material. */
   public static CoreFragment materialBasisOfRecord(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(occurrence);
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     return coreFragment("occurrence-core-basis-of-record-material", material)
         .field(
             TargetFieldMapping.expression(
@@ -157,7 +157,7 @@ public final class OccurrenceCoreMapping {
             "occurrence-core-material-collector-roles",
             "occurrence",
             "material",
-            "evidenceForOccurrenceID",
+            OccurrenceEnrichment.evidenceMaterialColumn(graph),
             "material-agent-role",
             "materialEntity_fk",
             "collector",
@@ -176,7 +176,7 @@ public final class OccurrenceCoreMapping {
             fragmentName,
             "occurrence",
             "material",
-            "evidenceForOccurrenceID",
+            OccurrenceEnrichment.evidenceMaterialColumn(graph),
             idColumn,
             valueColumn,
             targetTerm));
@@ -185,7 +185,7 @@ public final class OccurrenceCoreMapping {
   /** Geological-context fields from one unambiguous context on one evidence material. */
   public static CoreFragment materialGeologicalContext(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(occurrence);
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     MappingPath geologicalContext = OccurrenceEnrichment.geologicalContextPath(material);
     CoreFragmentBuilder builder =
         coreFragment("occurrence-core-material-geological-context", geologicalContext);
@@ -198,7 +198,7 @@ public final class OccurrenceCoreMapping {
    */
   public static CoreFragment materialProtocols(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(occurrence);
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     MappingPath protocol = OccurrenceEnrichment.materialProtocolPath(material);
     CoreFragmentBuilder builder = coreFragment("occurrence-core-material-protocols", protocol);
     OccurrenceEnrichment.materialProtocolTargets(protocol).forEach(builder::field);
@@ -208,7 +208,7 @@ public final class OccurrenceCoreMapping {
   /** Direct material.provenance_fk contributions for an unambiguous evidence material. */
   public static CoreFragment materialDirectProvenance(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(occurrence);
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     MappingPath provenance = OccurrenceEnrichment.directProvenancePath(material);
 
     CoreFragmentBuilder builder =
@@ -220,7 +220,7 @@ public final class OccurrenceCoreMapping {
   /** material -> material-provenance -> provenance contributions for one evidence material. */
   public static CoreFragment materialProvenance(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(occurrence);
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     MappingPath provenance = OccurrenceEnrichment.linkedProvenancePath(material);
 
     CoreFragmentBuilder builder = coreFragment("occurrence-core-material-provenance", provenance);

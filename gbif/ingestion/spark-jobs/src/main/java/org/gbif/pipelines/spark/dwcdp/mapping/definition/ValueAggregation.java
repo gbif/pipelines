@@ -9,6 +9,9 @@ public interface ValueAggregation {
 
   record ExactlyOne() implements ValueAggregation {}
 
+  /** Keeps a value only when all nonblank row contributions agree. */
+  record Consensus() implements ValueAggregation {}
+
   record Delimited(String delimiter, boolean distinct) implements ValueAggregation {
     public Delimited {
       Objects.requireNonNull(delimiter, "delimiter");
@@ -41,6 +44,10 @@ public interface ValueAggregation {
 
   static ValueAggregation exactlyOne() {
     return new ExactlyOne();
+  }
+
+  static ValueAggregation consensus() {
+    return new Consensus();
   }
 
   static ValueAggregation pipeDelimited() {

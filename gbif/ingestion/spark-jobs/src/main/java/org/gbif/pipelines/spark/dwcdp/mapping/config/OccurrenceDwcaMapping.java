@@ -23,15 +23,19 @@ public final class OccurrenceDwcaMapping {
   public static MappingPlan current(SchemaGraph graph) {
     MappingPlanBuilder builder = currentCoreBase(graph, "occurrence-core:current");
     builder
+        .computedResource(MaterialOwnership.resource(graph, false))
         .extension(MultimediaMapping.ROW_TYPE_MULTIMEDIA)
         .unionRows()
         .limitRowsPerParent(50)
-        .importFragments(MultimediaMapping.occurrenceFragments(graph))
+        .importFragments(
+            MultimediaMapping.occurrenceFragments(MaterialOwnership.withOwnership(graph)))
         .endExtension()
         .extension(AssertionMapping.ROW_TYPE_EXTENDED_MEASUREMENT_OR_FACT)
         .unionRows()
         .importFragment(AssertionMapping.occurrenceAssertions(graph))
         .importFragment(AssertionMapping.materialAssertionsForOccurrence(graph))
+        .importFragments(
+            GeologicalMaterialMapping.fragments(MaterialOwnership.withOwnership(graph), false))
         .importFragment(AssertionMapping.nucleotideAnalysisAssertionsForOccurrence(graph))
         .importFragment(AssertionMapping.molecularProtocolAssertionsForOccurrence(graph))
         .importFragment(AssertionMapping.chronometricAgeAssertionsForOccurrence(graph))
@@ -63,9 +67,11 @@ public final class OccurrenceDwcaMapping {
         .importFragment(ReferenceMapping.dnaSequenceIdentificationReferencesForOccurrence(graph))
         .endExtension()
         .extension(NucleotideMapping.ROW_TYPE_DNA_DERIVED_DATA)
+        .unionRows()
         .importFragment(NucleotideMapping.materialAnalysesForOccurrence(graph))
         .importFragment(NucleotideMapping.materialAnalysisSequenceForOccurrence(graph))
         .importFragment(NucleotideMapping.materialAnalysisProtocolForOccurrence(graph))
+        .importFragment(NucleotideMapping.identificationSequencesForOccurrence(graph))
         .endExtension()
         .extension(ChronometricMapping.ROW_TYPE_CHRONOMETRIC_AGE)
         .importFragment(ChronometricMapping.agesForOccurrence(graph))
@@ -99,8 +105,10 @@ public final class OccurrenceDwcaMapping {
                         ValueExpression.literal("gbif:dwcdp:occurrence:occurrence_pk:"),
                         ValueExpression.field(occurrence.field("occurrence_pk")))));
     DirectFieldMappings.from(graph, "occurrence", occurrence).addTo(builder);
+    if (graph.hasColumn("occurrence", "recordedByID")) {
+      builder.importCoreFragment(OccurrenceCoreMapping.recordedBy(graph));
+    }
     return builder
-        .importCoreFragment(OccurrenceCoreMapping.recordedBy(graph))
         .importCoreFragment(OccurrenceCoreMapping.identifiedBy(graph))
         .importCoreFragment(OccurrenceCoreMapping.organism(graph))
         .importCoreFragment(OccurrenceCoreMapping.acceptedIdentification(graph))

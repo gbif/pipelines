@@ -2,6 +2,7 @@ package org.gbif.pipelines.spark.dwcdp.mapping.config;
 
 import static org.gbif.pipelines.spark.dwcdp.mapping.definition.MappingPlanBuilder.mappingPlan;
 
+import java.util.List;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.CoreType;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.MappingPlan;
@@ -32,6 +33,9 @@ public final class EventDwcaMapping {
                 TargetTerms.resolve("fundingAttributionID"), ValueAggregation.pipeDelimited())
             .mergeCoreTarget(TargetTerms.resolve("projectID"), ValueAggregation.pipeDelimited())
             .mergeCoreTarget(TargetTerms.resolve("projectTitle"), ValueAggregation.pipeDelimited())
+            .mergeCoreTarget(
+                NucleotideMapping.EVENT_READ_TOTALS, ValueAggregation.pipeDelimitedDistinct())
+            .importCoreFragment(NucleotideMapping.eventReadTotals(graph))
             .importCoreFragment(EventCoreMapping.parentEvent(graph))
             .importCoreFragment(EventCoreMapping.geologicalContext(graph))
             .importCoreFragment(EventCoreMapping.eventConductedBy(graph))
@@ -44,8 +48,10 @@ public final class EventDwcaMapping {
             .importCoreFragment(EventCoreMapping.surveyGeoreferenceProtocols(graph))
             .importCoreFragment(EventCoreMapping.directProvenance(graph))
             .importCoreFragment(EventCoreMapping.eventProvenance(graph));
+    EventUsagePolicyMapping.addTo(builder, graph);
 
     builder
+        .computedResource(MaterialOwnership.resource(graph, true))
         .nestedExtensionContext(EventOccurrenceNestedContextMapping.context(graph))
         .extension(OccurrenceMapping.ROW_TYPE_OCCURRENCE)
         .mergeTarget(DwcTerm.recordedBy.qualifiedName(), ValueAggregation.firstNonNull())
@@ -77,7 +83,10 @@ public final class EventDwcaMapping {
         .mergeTarget(DwcTerm.basisOfRecord.qualifiedName(), ValueAggregation.firstNonNull())
         .importFragment(OccurrenceMapping.directOccurrence(graph))
         .importFragment(OccurrenceMapping.eventIdentity(graph))
-        .importFragment(OccurrenceMapping.recordedBy(graph))
+        .importFragments(
+            graph.hasColumn("occurrence", "recordedByID")
+                ? List.of(OccurrenceMapping.recordedBy(graph))
+                : List.of())
         .importFragment(OccurrenceMapping.identifiedBy(graph))
         .importFragment(OccurrenceMapping.organism(graph))
         .importFragment(OccurrenceMapping.acceptedIdentification(graph))
@@ -99,13 +108,15 @@ public final class EventDwcaMapping {
         .extension(MultimediaMapping.ROW_TYPE_MULTIMEDIA)
         .unionRows()
         .limitRowsPerParent(50)
-        .importFragments(MultimediaMapping.eventFragments(graph))
+        .importFragments(MultimediaMapping.eventFragments(MaterialOwnership.withOwnership(graph)))
         .endExtension()
         .extension(AssertionMapping.ROW_TYPE_EXTENDED_MEASUREMENT_OR_FACT)
         .unionRows()
         .importFragment(AssertionMapping.eventAssertions(graph))
         .importFragment(AssertionMapping.occurrenceAssertionsForEvent(graph))
         .importFragment(AssertionMapping.materialAssertionsForEvent(graph))
+        .importFragments(
+            GeologicalMaterialMapping.fragments(MaterialOwnership.withOwnership(graph), true))
         .importFragment(AssertionMapping.occurrenceNucleotideAnalysisAssertionsForEvent(graph))
         .importFragment(AssertionMapping.occurrenceMolecularProtocolAssertionsForEvent(graph))
         .importFragment(AssertionMapping.surveyAssertionsForEvent(graph))
@@ -164,9 +175,11 @@ public final class EventDwcaMapping {
         .importFragment(HumboldtMapping.samplingEffortProtocol(graph))
         .endExtension()
         .extension(NucleotideMapping.ROW_TYPE_DNA_DERIVED_DATA)
+        .unionRows()
         .importFragment(NucleotideMapping.eventAnalyses(graph))
         .importFragment(NucleotideMapping.eventAnalysisSequence(graph))
         .importFragment(NucleotideMapping.eventAnalysisProtocol(graph))
+        .importFragment(NucleotideMapping.identificationSequencesForEventOccurrence(graph))
         .endExtension()
         .extension(ChronometricMapping.ROW_TYPE_CHRONOMETRIC_AGE)
         .importFragment(ChronometricMapping.eventAges(graph))

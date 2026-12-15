@@ -4,6 +4,7 @@ import static org.gbif.ws.security.UserRoles.ADMIN_ROLE;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.Arrays;
+import java.util.Objects;
 import org.gbif.ws.remoteauth.RemoteAuthWebSecurityConfigurer;
 import org.gbif.ws.remoteauth.app.GbifAppRequestFilter;
 import org.gbif.ws.remoteauth.basic.BasicAuthRequestFilter;
@@ -13,12 +14,19 @@ import org.gbif.ws.security.SecurityUtils;
 import org.gbif.ws.server.filter.HttpServletRequestWrapperFilter;
 import org.gbif.ws.server.filter.RequestHeaderParamUpdateFilter;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
+import org.springframework.boot.actuate.autoconfigure.web.server.ConditionalOnManagementPort;
+import org.springframework.boot.actuate.autoconfigure.web.server.ManagementPortType;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.annotation.Order;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.AndRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
 /**
@@ -48,10 +56,24 @@ public class ValidatorWebSecurityConfigurer extends RemoteAuthWebSecurityConfigu
   /** ChecklistBank callbacks, authenticated by their token. */
   static final String CLB_CALLBACK_PATH = "/validation/clbValidationCallback/**";
 
-  /**
-   * Same as the gbif-common-ws chain, but requests are denied unless authenticated or to a public
-   * path, and actuator endpoints other than health are for admins only.
-   */
+  @Bean
+  @Order(1)
+  @ConditionalOnManagementPort(ManagementPortType.DIFFERENT)
+  public SecurityFilterChain managementFilterChain(HttpSecurity http, Environment environment)
+      throws Exception {
+    RequestMatcher managementPort =
+        request ->
+            Objects.equals(
+                request.getLocalPort(),
+                environment.getProperty("local.management.port", Integer.class));
+    return http.securityMatcher(
+            new AndRequestMatcher(managementPort, EndpointRequest.toAnyEndpoint()))
+        .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
+        .csrf(AbstractHttpConfigurer::disable)
+        .build();
+  }
+
+  /** Requires authentication for validator routes outside the public allowlist. */
   @Bean
   @Override
   public SecurityFilterChain filterChain(

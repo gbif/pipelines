@@ -222,7 +222,8 @@ public final class ReferenceMapping {
             "occurrence",
             "event_fk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("material-protocol", "materialEntity_fk"),
                 OwnershipPathStep.exactlyOne("protocol", "protocol_fk"),
                 OwnershipPathStep.fanOut("protocol-reference", "protocol_fk"))));
@@ -246,7 +247,8 @@ public final class ReferenceMapping {
             "occurrence",
             "event_fk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("material-reference", "materialEntity_fk"))));
   }
 
@@ -270,7 +272,8 @@ public final class ReferenceMapping {
             "occurrence",
             "event_fk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("nucleotide-analysis", "materialEntity_fk"),
                 OwnershipPathStep.exactlyOne("molecular-protocol", "molecularProtocol_fk"),
                 OwnershipPathStep.fanOut("molecular-protocol-reference", "molecularProtocol_fk"))));
@@ -285,7 +288,8 @@ public final class ReferenceMapping {
             "occurrence",
             "event_fk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("nucleotide-analysis", "materialEntity_fk"),
                 OwnershipPathStep.fanOut("identification", "nucleotideAnalysis_fk")
                     .filter(FilterExpression.isNull("occurrence_fk")),
@@ -301,7 +305,8 @@ public final class ReferenceMapping {
             "occurrence",
             "event_fk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("nucleotide-analysis", "materialEntity_fk"),
                 OwnershipPathStep.exactlyOne("nucleotide-sequence", "nucleotideSequence_fk"),
                 OwnershipPathStep.fanOut("identification", "nucleotideSequence_fk")
@@ -332,7 +337,8 @@ public final class ReferenceMapping {
             "occurrence",
             "occurrence_pk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("material-protocol", "materialEntity_fk"),
                 OwnershipPathStep.exactlyOne("protocol", "protocol_fk"),
                 OwnershipPathStep.fanOut("protocol-reference", "protocol_fk"))));
@@ -382,7 +388,8 @@ public final class ReferenceMapping {
             "occurrence",
             "occurrence_pk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("material-reference", "materialEntity_fk"))));
   }
 
@@ -419,7 +426,8 @@ public final class ReferenceMapping {
             "occurrence",
             "occurrence_pk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("nucleotide-analysis", "materialEntity_fk"),
                 OwnershipPathStep.exactlyOne("molecular-protocol", "molecularProtocol_fk"),
                 OwnershipPathStep.fanOut("molecular-protocol-reference", "molecularProtocol_fk"))));
@@ -434,7 +442,8 @@ public final class ReferenceMapping {
             "occurrence",
             "occurrence_pk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("nucleotide-analysis", "materialEntity_fk"),
                 OwnershipPathStep.fanOut("identification", "nucleotideAnalysis_fk")
                     .filter(FilterExpression.isNull("occurrence_fk")),
@@ -450,7 +459,8 @@ public final class ReferenceMapping {
             "occurrence",
             "occurrence_pk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("nucleotide-analysis", "materialEntity_fk"),
                 OwnershipPathStep.exactlyOne("nucleotide-sequence", "nucleotideSequence_fk"),
                 OwnershipPathStep.fanOut("identification", "nucleotideSequence_fk")

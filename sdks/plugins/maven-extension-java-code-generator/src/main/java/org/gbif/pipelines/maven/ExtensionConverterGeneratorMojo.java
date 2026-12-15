@@ -124,7 +124,9 @@ public class ExtensionConverterGeneratorMojo extends AbstractMojo {
             .collect(Collectors.toList());
 
     String[] extraNamespace =
-        url.toString().replaceAll("https?://rs.gbif.org/(extension|core)/", "").split("/");
+        url.toString()
+            .replaceAll("https?://rs.gbif.org/(sandbox/)?(extension|core)/", "")
+            .split("/");
 
     ExtensionPojo extPojo =
         new ExtensionPojo(

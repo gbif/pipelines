@@ -2,15 +2,17 @@ package org.gbif.pipelines.spark.dwcdp.mapping.compilation;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.gbif.pipelines.spark.dwcdp.mapping.definition.ComputedResource;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.FieldRef;
 import org.gbif.pipelines.spark.dwcdp.mapping.schema.SchemaRelation;
 import org.gbif.pipelines.spark.dwcdp.model.DataPackage;
 import org.gbif.pipelines.spark.dwcdp.model.DataPackageResource;
 
-/** Physical resource/column availability derived from one dataset's datapackage.json. */
+/** Resource and column availability for a dataset-scoped mapping. */
 public record MappingDatasetScope(Map<String, Set<String>> columnsByResource) {
 
   public MappingDatasetScope {
@@ -21,6 +23,11 @@ public record MappingDatasetScope(Map<String, Set<String>> columnsByResource) {
   }
 
   public static MappingDatasetScope from(DataPackage dataPackage) {
+    return from(dataPackage, List.of());
+  }
+
+  public static MappingDatasetScope from(
+      DataPackage dataPackage, List<ComputedResource> computedResources) {
     Objects.requireNonNull(dataPackage, "dataPackage");
     Map<String, Set<String>> resources = new LinkedHashMap<>();
     for (DataPackageResource resource : dataPackage.getResources()) {
@@ -29,6 +36,11 @@ public record MappingDatasetScope(Map<String, Set<String>> columnsByResource) {
         resource.getSchema().getFields().forEach(field -> fields.add(field.getName()));
       }
       resources.put(resource.getName(), Set.copyOf(fields));
+    }
+    for (ComputedResource resource : computedResources) {
+      if (resources.putIfAbsent(resource.name(), resource.columns()) != null) {
+        throw new IllegalArgumentException("Duplicate mapping resource: " + resource.name());
+      }
     }
     return new MappingDatasetScope(resources);
   }

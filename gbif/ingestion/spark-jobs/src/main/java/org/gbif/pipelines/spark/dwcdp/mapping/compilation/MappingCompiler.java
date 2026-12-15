@@ -35,7 +35,13 @@ public final class MappingCompiler {
 
   public CompiledMapping compile(MappingPlan plan) {
     Objects.requireNonNull(plan, "plan");
+    SchemaGraph planGraph = plan.schemaGraph(graph);
+    return planGraph == graph
+        ? compilePlan(plan)
+        : new MappingCompiler(planGraph).compilePlan(plan);
+  }
 
+  private CompiledMapping compilePlan(MappingPlan plan) {
     List<MappingDecision> structuralProblems = validateFragmentScopes(plan.extensions());
     if (!structuralProblems.isEmpty()) {
       throw new MappingCompilationException(structuralProblems);
@@ -335,7 +341,8 @@ public final class MappingCompiler {
               step.explicitColumns(),
               step.requirement(),
               step.cardinalityStrategy(),
-              step.filter()));
+              step.filter(),
+              step.joinPredicate()));
       path = path.append(relation);
     }
     List<CompiledTargetProducer> targets =
@@ -357,7 +364,8 @@ public final class MappingCompiler {
               step.explicitColumns(),
               step.requirement(),
               step.cardinalityStrategy(),
-              step.filter()));
+              step.filter(),
+              step.joinPredicate()));
       path = path.append(relation);
     }
 

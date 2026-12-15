@@ -69,11 +69,12 @@ public interface SchemaGraph {
       String sourceResource, String targetResource, String viaColumn, String predicate) {
     List<SchemaRelation> candidates = relations(sourceResource, targetResource);
     if (viaColumn != null) {
+      String joinColumn = viaColumn;
       List<SchemaRelation> sourceMatches =
-          candidates.stream().filter(r -> r.sourceColumn().equals(viaColumn)).toList();
+          candidates.stream().filter(r -> r.sourceColumn().equals(joinColumn)).toList();
       candidates =
           sourceMatches.isEmpty()
-              ? candidates.stream().filter(r -> r.usesColumn(viaColumn)).toList()
+              ? candidates.stream().filter(r -> r.usesColumn(joinColumn)).toList()
               : sourceMatches;
     }
     if (predicate != null) {
