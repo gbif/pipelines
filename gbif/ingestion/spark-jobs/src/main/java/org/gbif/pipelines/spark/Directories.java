@@ -48,6 +48,15 @@ public interface Directories {
    * Directory for the phylogenetic trees of the dataset, a CSV per tree, see PhylogenyOutputWriter
    */
   String PHYLOGENETICS = "phylogenetics";
+  /**
+   * Directory for simple occurrence parquet files split by country, one subdirectory per uppercased
+   * country code, written for large datasets
+   */
+  String COUNTRY_SPLITS_OCCURRENCE = "country_splits/occurrence";
+
+  /** Temp directory for the country splits, while they are written */
+  String COUNTRY_SPLITS_OCCURRENCE_TEMP = "country_splits/_occurrence_tmp";
+
   /** Temp directory for simple occurrence parquet files used for taxonomy refresh */
   String SIMPLE_OCCURRENCE_REFRESH_TEMP = "simple_occurrence_refresh_temp";
   /** Directory for extended verbatim files after filtering out records with missing core ID */

@@ -55,6 +55,7 @@ import org.gbif.pipelines.keygen.HBaseLockingKey;
 import org.gbif.pipelines.spark.pojo.Occurrence;
 import org.gbif.pipelines.spark.pojo.OccurrenceInterpretType;
 import org.gbif.pipelines.spark.schema.ParquetSchemas;
+import org.gbif.pipelines.spark.util.CountrySplitUtil;
 import org.gbif.pipelines.spark.util.SimpleRecordLoader;
 import org.gbif.pipelines.spark.util.SingleDatasetPipelineArgs;
 import org.gbif.pipelines.transform.*;
@@ -405,6 +406,10 @@ public class OccurrenceInterpretationPipeline {
 
     // write parquet for elastic
     generateOutputs(spark, config, numberOfOutputShards, interpreted, metadata, outputPath);
+
+    // large datasets are also written split by country, alongside the complete simple_occurrence
+    sparkLog(spark, "countrySplits", "Writing country splits");
+    CountrySplitUtil.writeIfOverThreshold(spark, config, outputPath);
 
     // cleanup intermediate parquet outputs
     HdfsConfigs hdfsConfigs =

@@ -140,6 +140,12 @@ public class PipelinesConfig implements Serializable {
   private S3Config s3Config;
 
   /**
+   * Optional country splits of simple_occurrence for large datasets. When not set (the default), no
+   * splits are written.
+   */
+  private CountrySplitConfig countrySplitConfig;
+
+  /**
    * GitHub API token, used by the metrics report to read ingestion-management issues without the
    * unauthenticated rate limit (60 requests an hour).
    */

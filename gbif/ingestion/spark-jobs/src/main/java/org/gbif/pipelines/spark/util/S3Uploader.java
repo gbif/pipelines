@@ -4,7 +4,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,9 +41,12 @@ import software.amazon.awssdk.services.s3.model.S3Object;
  * <p>Pipeline outputs are copied using the layout
  *
  * <pre>
- *   &lt;datasetUUID&gt;/&lt;attempt&gt;/Occurrence/...   (occurrence pipelines)
- *   &lt;datasetUUID&gt;/&lt;attempt&gt;/Event/...        (event pipelines)
+ *   &lt;datasetUUID&gt;/&lt;attempt&gt;/Occurrence/...                    (occurrence pipelines)
+ *   &lt;datasetUUID&gt;/&lt;attempt&gt;/country_splits/Occurrence/US/...  (large occurrence datasets)
+ *   &lt;datasetUUID&gt;/&lt;attempt&gt;/Event/...                         (event pipelines)
  * </pre>
+ *
+ * Datasets with country splits still upload the complete {@code Occurrence}.
  */
 @Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
@@ -53,6 +58,9 @@ public class S3Uploader {
   /** S3 folder name for simple event output */
   public static final String EVENT_FOLDER = "Event";
 
+  /** S3 folder name for the country splits of simple occurrence output */
+  public static final String COUNTRY_SPLITS_FOLDER = "country_splits/" + OCCURRENCE_FOLDER;
+
   /** Maximum number of keys S3 accepts in a single DeleteObjects request */
   private static final int DELETE_BATCH_SIZE = 1000;
 
@@ -62,14 +70,17 @@ public class S3Uploader {
   }
 
   /**
-   * Copies the simple occurrence output for the given dataset attempt to {@code
-   * <datasetUUID>/<attempt>/Occurrence} in the configured bucket. Does nothing if S3 is not
-   * configured or the source directory doesn't exist.
+   * Copies the complete simple occurrence output for the given dataset attempt to {@code
+   * <datasetUUID>/<attempt>/Occurrence} in the configured bucket and, if the attempt has country
+   * splits, those to {@code <datasetUUID>/<attempt>/country_splits/Occurrence}. Does nothing if S3
+   * is not configured; source directories that don't exist are skipped.
    */
   public static void copyOccurrenceToS3(
       PipelinesConfig config, FileSystem fileSystem, String datasetId, Integer attempt) {
-    copyOutputToS3(
-        config, fileSystem, datasetId, attempt, Directories.SIMPLE_OCCURRENCE, OCCURRENCE_FOLDER);
+    Map<String, String> directories = new LinkedHashMap<>();
+    directories.put(Directories.SIMPLE_OCCURRENCE, OCCURRENCE_FOLDER);
+    directories.put(Directories.COUNTRY_SPLITS_OCCURRENCE, COUNTRY_SPLITS_FOLDER);
+    copyOutputToS3(config, fileSystem, datasetId, attempt, directories);
   }
 
   /**
@@ -79,16 +90,21 @@ public class S3Uploader {
    */
   public static void copyEventToS3(
       PipelinesConfig config, FileSystem fileSystem, String datasetId, Integer attempt) {
-    copyOutputToS3(config, fileSystem, datasetId, attempt, Directories.SIMPLE_EVENT, EVENT_FOLDER);
+    copyOutputToS3(
+        config, fileSystem, datasetId, attempt, Map.of(Directories.SIMPLE_EVENT, EVENT_FOLDER));
   }
 
+  /**
+   * Copies each source directory (relative to the attempt directory) to its folder under {@code
+   * <datasetUUID>/<attempt>}. A failing copy doesn't stop the others; it fails the step only with
+   * {@code failOnError}.
+   */
   private static void copyOutputToS3(
       PipelinesConfig config,
       FileSystem fileSystem,
       String datasetId,
       Integer attempt,
-      String sourceDirectory,
-      String targetFolder) {
+      Map<String, String> directories) {
 
     if (!isConfigured(config)) {
       log.debug("S3 copy not configured, skipping for dataset {}", datasetId);
@@ -96,25 +112,45 @@ public class S3Uploader {
     }
 
     S3Config s3Config = config.getS3Config();
+    List<String> failed = new ArrayList<>();
+    Exception firstError = null;
     try (S3Client s3 = createClient(s3Config)) {
-      Path source =
-          new Path(
-              String.join(
-                  "/", config.getOutputPath(), datasetId, attempt.toString(), sourceDirectory));
-      String targetPrefix = String.join("/", datasetId, attempt.toString(), targetFolder);
-      copyDirectory(s3, s3Config.getBucket(), fileSystem, source, targetPrefix);
+      for (Map.Entry<String, String> directory : directories.entrySet()) {
+        Path source =
+            new Path(
+                String.join(
+                    "/",
+                    config.getOutputPath(),
+                    datasetId,
+                    attempt.toString(),
+                    directory.getKey()));
+        String targetPrefix = String.join("/", datasetId, attempt.toString(), directory.getValue());
+        try {
+          copyDirectory(s3, s3Config.getBucket(), fileSystem, source, targetPrefix);
+        } catch (Exception ex) {
+          log.error(
+              "Failed to copy {} to s3://{}/{}", source, s3Config.getBucket(), targetPrefix, ex);
+          failed.add(directory.getKey());
+          firstError = firstError == null ? ex : firstError;
+        }
+      }
     } catch (Exception ex) {
+      failed.add("S3 client");
+      firstError = firstError == null ? ex : firstError;
+    }
+
+    if (!failed.isEmpty()) {
       String msg =
           "Failed to copy "
-              + sourceDirectory
+              + String.join(", ", failed)
               + " to S3 for dataset "
               + datasetId
               + " attempt "
               + attempt;
       if (s3Config.isFailOnError()) {
-        throw new IllegalStateException(msg, ex);
+        throw new IllegalStateException(msg, firstError);
       }
-      log.error(msg, ex);
+      log.error(msg, firstError);
     }
   }
 

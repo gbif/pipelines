@@ -33,6 +33,7 @@ import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.io.avro.*;
 import org.gbif.pipelines.spark.pojo.Occurrence;
 import org.gbif.pipelines.spark.schema.ParquetSchemas;
+import org.gbif.pipelines.spark.util.CountrySplitUtil;
 import org.gbif.pipelines.spark.util.SimpleRecordLoader;
 import org.gbif.pipelines.spark.util.SingleDatasetPipelineArgs;
 import org.gbif.pipelines.transform.MultiTaxonomyTransform;
@@ -125,6 +126,9 @@ public class TaxonomyRefreshPipeline {
     fs.rename(
         new org.apache.hadoop.fs.Path(outputPath + "/" + SIMPLE_OCCURRENCE_REFRESH_TEMP),
         new org.apache.hadoop.fs.Path(outputPath + "/" + SIMPLE_OCCURRENCE));
+
+    // keep the country splits in step with the refreshed simple_occurrence
+    CountrySplitUtil.writeIfOverThreshold(spark, config, outputPath);
 
     log.info(
         "Finished taxonomy re-interpretation in {} secs, records: {}",

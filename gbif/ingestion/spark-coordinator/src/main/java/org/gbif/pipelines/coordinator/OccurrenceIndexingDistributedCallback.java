@@ -60,7 +60,8 @@ public class OccurrenceIndexingDistributedCallback extends OccurrenceIndexingCal
   }
 
   /**
-   * On successful completion, copy the simple occurrence output to S3. Only attempted when an S3
+   * On successful completion, copy the complete simple occurrence output to S3 and, for large
+   * datasets written split by country, the country splits too. Only attempted when an S3
    * configuration is present.
    */
   @Override

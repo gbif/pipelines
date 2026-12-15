@@ -29,6 +29,7 @@ import org.gbif.pipelines.spark.diag.SimpleOccurrenceMigrationPipeline.Status;
 import org.gbif.pipelines.spark.pojo.Occurrence;
 import org.gbif.pipelines.spark.pojo.legacy.LegacyOccurrence;
 import org.gbif.pipelines.spark.schema.ParquetSchemas;
+import org.gbif.pipelines.spark.util.CountrySplitUtil;
 import org.gbif.pipelines.spark.util.MapperUtil;
 import org.gbif.pipelines.spark.util.SimpleRecordLoader;
 import org.gbif.pipelines.spark.util.SparkTestSession;
@@ -218,7 +219,7 @@ public class SimpleOccurrenceMigrationPipelineTest {
         .parquet(path);
 
     org.apache.spark.sql.Dataset<org.apache.spark.sql.Row> split =
-        SimpleOccurrenceMigrationPipeline.countrySplitFrame(spark.read().parquet(path), "UNKNOWN");
+        CountrySplitUtil.countrySplitFrame(spark.read().parquet(path), "UNKNOWN");
 
     // an unrecognised hint is dropped with only a warning, so check the plan
     String plan = split.queryExecution().analyzed().toString();

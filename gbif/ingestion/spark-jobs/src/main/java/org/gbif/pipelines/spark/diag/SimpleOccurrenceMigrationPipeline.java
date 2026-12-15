@@ -1,11 +1,5 @@
 package org.gbif.pipelines.spark.diag;
 
-import static org.apache.spark.sql.functions.coalesce;
-import static org.apache.spark.sql.functions.col;
-import static org.apache.spark.sql.functions.lit;
-import static org.apache.spark.sql.functions.trim;
-import static org.apache.spark.sql.functions.upper;
-import static org.apache.spark.sql.functions.when;
 import static org.gbif.pipelines.spark.Directories.SIMPLE_EVENT;
 import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
 import static org.gbif.pipelines.spark.util.PipelinesConfigUtil.loadConfig;
@@ -24,7 +18,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.regex.Pattern;
 import lombok.Builder;
 import lombok.Value;
@@ -33,16 +26,16 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
-import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SaveMode;
 import org.apache.spark.sql.SparkSession;
-import org.apache.spark.sql.catalyst.catalog.ExternalCatalogUtils;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.config.model.S3Config;
+import org.gbif.pipelines.spark.Directories;
 import org.gbif.pipelines.spark.pojo.Occurrence;
 import org.gbif.pipelines.spark.schema.ParquetSchemas;
+import org.gbif.pipelines.spark.util.CountrySplitUtil;
 import org.gbif.pipelines.spark.util.PipelineArgs;
 import org.gbif.pipelines.spark.util.S3Uploader;
 import org.gbif.pipelines.spark.util.SimpleRecordLoader;
@@ -95,20 +88,18 @@ public class SimpleOccurrenceMigrationPipeline {
   public static final String DEFAULT_UNKNOWN_COUNTRY_DIR = "UNKNOWN";
 
   /** Country splits, relative to the attempt directory. */
-  public static final String COUNTRY_SPLITS = "country_splits/occurrence";
+  public static final String COUNTRY_SPLITS = Directories.COUNTRY_SPLITS_OCCURRENCE;
 
   /** S3 folder of simple_occurrence, as written by the interpretation pipelines. */
-  public static final String S3_OCCURRENCE_FOLDER = "Occurrence";
+  public static final String S3_OCCURRENCE_FOLDER = S3Uploader.OCCURRENCE_FOLDER;
 
   /** S3 folder of simple_event, as written by the event interpretation pipelines. */
-  public static final String S3_EVENT_FOLDER = "Event";
+  public static final String S3_EVENT_FOLDER = S3Uploader.EVENT_FOLDER;
 
   /** S3 folder of the country splits, relative to {@code <datasetKey>/<attempt>}. */
-  public static final String S3_COUNTRY_SPLITS_FOLDER = "country_splits/" + S3_OCCURRENCE_FOLDER;
+  public static final String S3_COUNTRY_SPLITS_FOLDER = S3Uploader.COUNTRY_SPLITS_FOLDER;
 
   static final String MIGRATION_TEMP = "simple_occurrence_migration_temp";
-  static final String COUNTRY_SPLITS_TEMP = "country_splits/_occurrence_tmp";
-  private static final String SPLIT_COLUMN = "_country_split";
   private static final String SUCCESS_MARKER = "_SUCCESS";
 
   private static final Pattern UUID_DIR =
@@ -422,7 +413,8 @@ public class SimpleOccurrenceMigrationPipeline {
           records,
           countrySplitThreshold);
       try {
-        countries = writeCountrySplits(spark, outAttempt, options.getUnknownCountryDir());
+        countries =
+            CountrySplitUtil.writeCountrySplits(spark, outAttempt, options.getUnknownCountryDir());
       } catch (Exception e) {
         // simple_occurrence is already written: report that, a re-run only redoes the split
         throw new IOException(
@@ -482,77 +474,6 @@ public class SimpleOccurrenceMigrationPipeline {
     }
 
     return result.build();
-  }
-
-  /**
-   * Writes the {@code simple_occurrence} of the attempt split by uppercased {@code
-   * location.countryCode}, one Parquet directory per country under {@value #COUNTRY_SPLITS}.
-   * Replaces earlier splits of the attempt.
-   *
-   * @return the country directory names written
-   */
-  static Set<String> writeCountrySplits(
-      SparkSession spark, Path outAttempt, String unknownCountryDir) throws IOException {
-
-    FileSystem fs = outAttempt.getFileSystem(spark.sparkContext().hadoopConfiguration());
-    Path splitRoot = new Path(outAttempt, COUNTRY_SPLITS);
-    Path temp = new Path(outAttempt, COUNTRY_SPLITS_TEMP);
-
-    // one pass: Spark writes <temp>/_country_split=XX/, and leaves the split column out of the
-    // files, so each directory has exactly the Occurrence schema
-    countrySplitFrame(
-            spark.read().parquet(new Path(outAttempt, SIMPLE_OCCURRENCE).toString()),
-            unknownCountryDir)
-        .write()
-        .mode(SaveMode.Overwrite)
-        .partitionBy(SPLIT_COLUMN)
-        .parquet(temp.toString());
-
-    // rename _country_split=XX to XX
-    fs.delete(splitRoot, true);
-    if (!fs.mkdirs(splitRoot)) {
-      throw new IOException("Could not create " + splitRoot);
-    }
-    Set<String> countries = new TreeSet<>();
-    String prefix = SPLIT_COLUMN + "=";
-    for (FileStatus status : fs.listStatus(temp)) {
-      String name = status.getPath().getName();
-      if (!status.isDirectory() || !name.startsWith(prefix)) {
-        continue;
-      }
-      String country = ExternalCatalogUtils.unescapePathName(name.substring(prefix.length()));
-      Path target = new Path(splitRoot, country);
-      if (!fs.rename(status.getPath(), target)) {
-        throw new IOException("Could not move " + status.getPath() + " to " + target);
-      }
-      fs.create(new Path(target, SUCCESS_MARKER), true).close();
-      ParquetSchemas.writeDescriptor(
-          spark, target.toString(), ParquetSchemas.Published.OCCURRENCE_SCHEMA);
-      countries.add(country);
-    }
-    fs.delete(temp, true);
-
-    log.info("Wrote {} country splits to {}: {}", countries.size(), splitRoot, countries);
-    return countries;
-  }
-
-  /**
-   * The records with the split column (uppercased country code, or the unknown directory name),
-   * distributed by it for a partitioned write.
-   *
-   * <p>REBALANCE rather than repartition: grouping by country alone puts all of a country's records
-   * (e.g. most of a large dataset for US) in one task, which then shuffles and sorts them alone,
-   * slowly and at the mercy of any executor loss. With adaptive execution REBALANCE splits such
-   * partitions into tasks of about {@code spark.sql.adaptive.advisoryPartitionSizeInBytes}, still
-   * giving few files per country.
-   */
-  static Dataset<Row> countrySplitFrame(Dataset<Row> records, String unknownCountryDir) {
-    Column countryCode = upper(trim(col("location.countryCode")));
-    Column splitKey =
-        coalesce(
-            when(countryCode.notEqual(lit("")), countryCode), lit(unknownCountryDir.toUpperCase()));
-    // the hint needs the column expression: Spark 3.5 doesn't unwrap a Column passed to hint()
-    return records.withColumn(SPLIT_COLUMN, splitKey).hint("rebalance", col(SPLIT_COLUMN).expr());
   }
 
   private static void writeOccurrences(
