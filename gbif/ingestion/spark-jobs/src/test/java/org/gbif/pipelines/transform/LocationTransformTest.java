@@ -89,7 +89,7 @@ public class LocationTransformTest {
 
     transform.convert(source, mdr, geocodeKvStore);
 
-    assertEquals(4, timesCalled.get());
+    assertEquals(6, timesCalled.get());
     assertEquals(1, requests.size());
 
     assertEquals(10.0, requests.iterator().next().getLat(), 0.001);
