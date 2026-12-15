@@ -14,6 +14,7 @@ import org.gbif.pipelines.spark.dwcdp.mapping.compilation.MappingTraceRenderer;
 import org.gbif.pipelines.spark.dwcdp.mapping.compilation.TargetMappingPlanRenderer;
 import org.gbif.pipelines.spark.dwcdp.mapping.compilation.TargetMappingPlanRenderer.Detail;
 import org.gbif.pipelines.spark.dwcdp.mapping.compilation.TargetMappingPlanReport;
+import org.gbif.pipelines.spark.dwcdp.mapping.definition.ComputedResource;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.MappingPlan;
 import org.gbif.pipelines.spark.dwcdp.mapping.execution.ExecutionMetricsCollector;
 import org.gbif.pipelines.spark.dwcdp.mapping.execution.MappingExecutionOutput;
@@ -37,7 +38,7 @@ public final class DwcDpMappingEngine {
 
   public DwcDpMappingEngine(SchemaGraph schemaGraph) {
     this.schemaGraph = Objects.requireNonNull(schemaGraph, "schemaGraph");
-    this.compiler = new MappingCompiler(schemaGraph);
+    this.compiler = new MappingCompiler(this.schemaGraph);
   }
 
   /** Engine backed by the classpath bundle marked {@code isLatest=true}. */
@@ -65,8 +66,7 @@ public final class DwcDpMappingEngine {
   public CompiledMapping compile(MappingPlan plan, DataPackage dataPackage) {
     CompiledMapping compiled = compile(plan);
     return new CompiledMappingDatasetPruner()
-        .prune(
-            compiled, MappingDatasetScope.from(Objects.requireNonNull(dataPackage, "dataPackage")));
+        .prune(compiled, MappingDatasetScope.from(dataPackage, plan.computedResources()));
   }
 
   /** Human-readable full mapping trace, including all configured branches and schema paths. */
@@ -96,7 +96,7 @@ public final class DwcDpMappingEngine {
 
   /** Structured compact target-first report pruned to one datapackage.json. */
   public TargetMappingPlanReport targetPlanReport(MappingPlan plan, DataPackage dataPackage) {
-    MappingDatasetScope scope = MappingDatasetScope.from(dataPackage);
+    MappingDatasetScope scope = MappingDatasetScope.from(dataPackage, plan.computedResources());
     return TargetMappingPlanReport.from(
         compile(plan, dataPackage), Optional.of(scope), Detail.COMPACT);
   }
@@ -104,7 +104,7 @@ public final class DwcDpMappingEngine {
   /** Structured detailed target-first report pruned to one datapackage.json. */
   public TargetMappingPlanReport targetPlanDetailedReport(
       MappingPlan plan, DataPackage dataPackage) {
-    MappingDatasetScope scope = MappingDatasetScope.from(dataPackage);
+    MappingDatasetScope scope = MappingDatasetScope.from(dataPackage, plan.computedResources());
     return TargetMappingPlanReport.from(
         compile(plan, dataPackage), Optional.of(scope), Detail.DETAILED);
   }
@@ -121,26 +121,26 @@ public final class DwcDpMappingEngine {
 
   /** Physical resources and columns required by the compiled canonical plan. */
   public MappingInputRequirements inputRequirements(MappingPlan plan) {
-    return new MappingInputRequirementsAnalyzer(schemaGraph).analyze(compile(plan));
+    return inputRequirements(plan, compile(plan), null);
   }
 
   /** Physical resources and columns required after pruning the canonical plan to one dataset. */
   public MappingInputRequirements inputRequirements(MappingPlan plan, DataPackage dataPackage) {
-    MappingDatasetScope scope = MappingDatasetScope.from(dataPackage);
-    return new MappingInputRequirementsAnalyzer(schemaGraph, scope)
-        .analyze(new CompiledMappingDatasetPruner().prune(compile(plan), scope));
+    MappingDatasetScope scope = MappingDatasetScope.from(dataPackage, plan.computedResources());
+    return inputRequirements(
+        plan, new CompiledMappingDatasetPruner().prune(compile(plan), scope), scope);
   }
 
   public Dataset<ExtendedRecord> execute(TableLoader loader, MappingPlan plan) {
-    return executeCompiled(loader, compile(plan), null, false).records();
+    return executeCompiled(loader, plan, compile(plan), null, false).records();
   }
 
   /** Executes the canonical mapping after pruning it to one datapackage.json. */
   public Dataset<ExtendedRecord> execute(
       TableLoader loader, MappingPlan plan, DataPackage dataPackage) {
-    MappingDatasetScope scope = MappingDatasetScope.from(dataPackage);
+    MappingDatasetScope scope = MappingDatasetScope.from(dataPackage, plan.computedResources());
     CompiledMapping compiled = new CompiledMappingDatasetPruner().prune(compile(plan), scope);
-    return executeCompiled(loader, compiled, scope, false).records();
+    return executeCompiled(loader, plan, compiled, scope, false).records();
   }
 
   /**
@@ -148,33 +148,39 @@ public final class DwcDpMappingEngine {
    * path executor.
    */
   public MappingExecutionOutput executeWithMetrics(TableLoader loader, MappingPlan plan) {
-    return executeCompiled(loader, compile(plan));
+    return executeCompiled(loader, plan, compile(plan), null, true);
   }
 
   /** Executes the dataset-pruned canonical mapping and exposes its relation-branch diagnostics. */
   public MappingExecutionOutput executeWithMetrics(
       TableLoader loader, MappingPlan plan, DataPackage dataPackage) {
-    MappingDatasetScope scope = MappingDatasetScope.from(dataPackage);
+    MappingDatasetScope scope = MappingDatasetScope.from(dataPackage, plan.computedResources());
     CompiledMapping compiled = new CompiledMappingDatasetPruner().prune(compile(plan), scope);
-    return executeCompiled(loader, compiled, scope, true);
+    return executeCompiled(loader, plan, compiled, scope, true);
   }
 
-  private MappingExecutionOutput executeCompiled(TableLoader loader, CompiledMapping compiled) {
-    return executeCompiled(loader, compiled, null, true);
+  private MappingInputRequirements inputRequirements(
+      MappingPlan plan, CompiledMapping compiled, MappingDatasetScope datasetScope) {
+    SchemaGraph graph = plan.schemaGraph(schemaGraph);
+    MappingInputRequirementsAnalyzer analyzer =
+        datasetScope == null
+            ? new MappingInputRequirementsAnalyzer(graph)
+            : new MappingInputRequirementsAnalyzer(graph, datasetScope);
+    return analyzer.analyze(compiled, plan.computedResources());
   }
 
   private MappingExecutionOutput executeCompiled(
       TableLoader loader,
+      MappingPlan plan,
       CompiledMapping compiled,
       MappingDatasetScope datasetScope,
       boolean sharePathPrefixes) {
     Objects.requireNonNull(loader, "loader");
-    MappingInputRequirementsAnalyzer analyzer =
-        datasetScope == null
-            ? new MappingInputRequirementsAnalyzer(schemaGraph)
-            : new MappingInputRequirementsAnalyzer(schemaGraph, datasetScope);
-    MappingInputRequirements requirements = analyzer.analyze(compiled);
-    TableLoader projectedLoader = ProjectedTableLoader.wrap(loader, requirements);
+    MappingInputRequirements requirements = inputRequirements(plan, compiled, datasetScope);
+    TableLoader projected = ProjectedTableLoader.wrap(loader, requirements);
+    TableLoader input =
+        ComputedResource.loadRequested(
+            projected, plan.computedResources(), requirements::usesResource);
 
     ExecutionMetricsCollector collector = new ExecutionMetricsCollector();
     org.gbif.pipelines.spark.dwcdp.mapping.execution.SparkPathPrefixCache prefixCache =
@@ -182,8 +188,8 @@ public final class DwcDpMappingEngine {
             ? org.gbif.pipelines.spark.dwcdp.mapping.execution.SparkPathPrefixCache.enabled()
             : org.gbif.pipelines.spark.dwcdp.mapping.execution.SparkPathPrefixCache.disabled();
     SparkExtendedRecordExecutor executor =
-        new SparkExtendedRecordExecutor(schemaGraph, collector, prefixCache);
-    Dataset<ExtendedRecord> records = executor.execute(projectedLoader, compiled);
+        new SparkExtendedRecordExecutor(plan.schemaGraph(schemaGraph), collector, prefixCache);
+    Dataset<ExtendedRecord> records = executor.execute(input, compiled);
     return new MappingExecutionOutput(records, collector.snapshot(), prefixCache::close);
   }
 }

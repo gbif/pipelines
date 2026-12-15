@@ -59,8 +59,7 @@ public final class IdentifierMapping {
   /** Material identifiers owned through a specific Event-nested Occurrence. */
   public static ExtensionFragment materialIdentifiersForEvent(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material =
-        occurrence.join("material").via("evidenceForOccurrenceID").optional().exactlyOne();
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     MappingPath identifiers =
         material.join("material-identifier").via("materialEntity_fk").optional().fanOut();
 
@@ -92,8 +91,7 @@ public final class IdentifierMapping {
    */
   public static ExtensionFragment materialIdentifiersForOccurrence(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material =
-        occurrence.join("material").via("evidenceForOccurrenceID").optional().exactlyOne();
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     MappingPath identifiers =
         material.join("material-identifier").via("materialEntity_fk").optional().fanOut();
 

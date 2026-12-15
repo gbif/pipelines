@@ -46,6 +46,7 @@ import org.gbif.pipelines.spark.dwcdp.mapping.compilation.CompiledTargetMerge;
 import org.gbif.pipelines.spark.dwcdp.mapping.compilation.CompiledTargetProducer;
 import org.gbif.pipelines.spark.dwcdp.mapping.compilation.MappingCompiler;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.CardinalityStrategy;
+import org.gbif.pipelines.spark.dwcdp.mapping.definition.ComputedResource;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.CoreType;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.ExtensionRowComposition;
 import org.gbif.pipelines.spark.dwcdp.mapping.definition.FieldRef;
@@ -73,6 +74,8 @@ public final class SparkExtendedRecordExecutor {
   private static final String NESTED_PARENT_KEY = "__dwcdp_nested_parent_key";
 
   private final SchemaGraph graph;
+  private final ExecutionMetricsCollector metricsCollector;
+  private final SparkPathPrefixCache prefixCache;
   private final SparkExtensionMaterializer extensionMaterializer;
   private final SparkMappingPathExecutor pathExecutor;
 
@@ -90,13 +93,22 @@ public final class SparkExtendedRecordExecutor {
       ExecutionMetricsCollector metricsCollector,
       SparkPathPrefixCache prefixCache) {
     this.graph = graph;
+    this.metricsCollector = metricsCollector;
+    this.prefixCache = prefixCache;
     this.extensionMaterializer =
         new SparkExtensionMaterializer(graph, metricsCollector, prefixCache);
     this.pathExecutor = new SparkMappingPathExecutor(graph, metricsCollector, prefixCache);
   }
 
   public Dataset<ExtendedRecord> execute(TableLoader loader, MappingPlan plan) {
-    return execute(loader, new MappingCompiler(graph).compile(plan));
+    CompiledMapping compiled = new MappingCompiler(graph).compile(plan);
+    if (plan.computedResources().isEmpty()) {
+      return execute(loader, compiled);
+    }
+    TableLoader input =
+        ComputedResource.loadRequested(loader, plan.computedResources(), name -> true);
+    return new SparkExtendedRecordExecutor(plan.schemaGraph(graph), metricsCollector, prefixCache)
+        .execute(input, compiled);
   }
 
   public Dataset<ExtendedRecord> execute(TableLoader loader, CompiledMapping plan) {

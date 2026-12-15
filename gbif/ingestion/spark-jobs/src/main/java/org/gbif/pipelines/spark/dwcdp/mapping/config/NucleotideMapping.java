@@ -257,8 +257,7 @@ public final class NucleotideMapping {
 
   private static Paths occurrenceAnalysisPaths(SchemaGraph graph) {
     MappingPath occurrence = MappingPath.root(graph, "occurrence");
-    MappingPath material =
-        occurrence.join("material").via("evidenceForOccurrenceID").optional().exactlyOne();
+    MappingPath material = OccurrenceEnrichment.evidenceMaterialPath(graph, occurrence);
     MappingPath analysis =
         material.join("nucleotide-analysis").via("materialEntity_fk").optional().fanOut();
     return new Paths(material, analysis);

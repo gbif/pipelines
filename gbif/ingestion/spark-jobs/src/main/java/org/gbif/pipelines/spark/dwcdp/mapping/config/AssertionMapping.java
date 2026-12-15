@@ -69,7 +69,9 @@ public final class AssertionMapping {
             "event_fk",
             "material-assertion",
             "materialEntity_fk",
-            List.of(OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"))));
+            List.of(
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)))));
   }
 
   /** Nucleotide-analysis assertions owned through a specific Occurrence evidence material. */
@@ -84,7 +86,8 @@ public final class AssertionMapping {
             "nucleotide-analysis-assertion",
             "nucleotideAnalysis_fk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("nucleotide-analysis", "materialEntity_fk"))));
   }
 
@@ -99,7 +102,8 @@ public final class AssertionMapping {
             "molecular-protocol-assertion",
             "molecularProtocol_fk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("nucleotide-analysis", "materialEntity_fk"),
                 OwnershipPathStep.exactlyOne("molecular-protocol", "molecularProtocol_fk"))));
   }
@@ -186,7 +190,9 @@ public final class AssertionMapping {
             "occurrence_pk",
             "material-assertion",
             "materialEntity_fk",
-            List.of(OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"))));
+            List.of(
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)))));
   }
 
   /** Nucleotide-analysis assertions promoted through the Occurrence's evidence material. */
@@ -200,7 +206,8 @@ public final class AssertionMapping {
             "nucleotide-analysis-assertion",
             "nucleotideAnalysis_fk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("nucleotide-analysis", "materialEntity_fk"))));
   }
 
@@ -215,7 +222,8 @@ public final class AssertionMapping {
             "molecular-protocol-assertion",
             "molecularProtocol_fk",
             List.of(
-                OwnershipPathStep.exactlyOne("material", "evidenceForOccurrenceID"),
+                OwnershipPathStep.exactlyOne(
+                    "material", OccurrenceEnrichment.evidenceMaterialColumn(graph)),
                 OwnershipPathStep.fanOut("nucleotide-analysis", "materialEntity_fk"),
                 OwnershipPathStep.exactlyOne("molecular-protocol", "molecularProtocol_fk"))));
   }

@@ -7,6 +7,7 @@ import java.util.Optional;
 public enum OccurrenceInterpretType {
   MULTI_TAXONOMY,
   DNA_TAXONOMY,
+  PHYLOGENY,
   CLUSTERING,
   REGEN_OUTPUTS,
   REGEN_JSON_OUTPUTS,

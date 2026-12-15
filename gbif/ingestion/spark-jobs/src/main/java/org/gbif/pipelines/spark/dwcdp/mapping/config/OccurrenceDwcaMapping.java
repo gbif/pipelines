@@ -23,15 +23,19 @@ public final class OccurrenceDwcaMapping {
   public static MappingPlan current(SchemaGraph graph) {
     MappingPlanBuilder builder = currentCoreBase(graph, "occurrence-core:current");
     builder
+        .computedResource(MaterialOwnership.resource(graph, false))
         .extension(MultimediaMapping.ROW_TYPE_MULTIMEDIA)
         .unionRows()
         .limitRowsPerParent(50)
-        .importFragments(MultimediaMapping.occurrenceFragments(graph))
+        .importFragments(
+            MultimediaMapping.occurrenceFragments(MaterialOwnership.withOwnership(graph)))
         .endExtension()
         .extension(AssertionMapping.ROW_TYPE_EXTENDED_MEASUREMENT_OR_FACT)
         .unionRows()
         .importFragment(AssertionMapping.occurrenceAssertions(graph))
         .importFragment(AssertionMapping.materialAssertionsForOccurrence(graph))
+        .importFragments(
+            GeologicalMaterialMapping.fragments(MaterialOwnership.withOwnership(graph), false))
         .importFragment(AssertionMapping.nucleotideAnalysisAssertionsForOccurrence(graph))
         .importFragment(AssertionMapping.molecularProtocolAssertionsForOccurrence(graph))
         .importFragment(AssertionMapping.chronometricAgeAssertionsForOccurrence(graph))

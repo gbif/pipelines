@@ -10,10 +10,13 @@ import static org.apache.spark.sql.functions.filter;
 import static org.apache.spark.sql.functions.first;
 import static org.apache.spark.sql.functions.flatten;
 import static org.apache.spark.sql.functions.lit;
+import static org.apache.spark.sql.functions.max;
+import static org.apache.spark.sql.functions.min;
 import static org.apache.spark.sql.functions.size;
 import static org.apache.spark.sql.functions.sort_array;
 import static org.apache.spark.sql.functions.struct;
 import static org.apache.spark.sql.functions.transform;
+import static org.apache.spark.sql.functions.trim;
 import static org.apache.spark.sql.functions.when;
 
 import java.util.ArrayList;
@@ -44,6 +47,13 @@ final class SparkTargetExpression {
     if (target.sourceMode() == TargetFieldMapping.SourceMode.ONE_OF
         && target.aggregation() instanceof ValueAggregation.FirstNonNull) {
       return coalesce(sources.toArray(Column[]::new));
+    }
+    if (target.aggregation() instanceof ValueAggregation.Consensus) {
+      return coalesce(
+          sources.stream()
+              .map(source -> trim(source.cast("string")))
+              .map(value -> when(value.notEqual(""), value))
+              .toArray(Column[]::new));
     }
     if (target.aggregation() instanceof ValueAggregation.ExactlyOne && sources.size() == 1) {
       return sources.get(0);
@@ -108,6 +118,12 @@ final class SparkTargetExpression {
     if (target.sourceMode() == TargetFieldMapping.SourceMode.ONE_OF
         && target.aggregation() instanceof ValueAggregation.FirstNonNull) {
       return first(coalesce(sources.toArray(Column[]::new)), true);
+    }
+
+    if (target.aggregation() instanceof ValueAggregation.Consensus) {
+      Column value = row(target, sources);
+      Column minimum = min(value);
+      return when(minimum.equalTo(max(value)), minimum);
     }
 
     // These aggregations define how one physical row is composed into a target value.

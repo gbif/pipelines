@@ -375,6 +375,13 @@ public class OccurrenceInterpretationPipeline {
       interpreted = TaxonomyDnaPipeline.runDnaTaxonomy(spark, fs, config, datasetId, attempt);
     }
 
+    // build the dataset's phylogenetic trees with the taxonomy of their nodes, after the DNA
+    // taxonomy as it rewrites the interpreted occurrences the trees read
+    if (config.getPhylogenyConfig().isEnabled()) {
+      sparkLog(spark, "phylogeny", "Building phylogenetic trees");
+      PhylogeneticTreePipeline.run(spark, fs, config, datasetId, attempt);
+    }
+
     // FIXME move to configuration
     Integer numberOfOutputShards = numberOfShards;
     if (identifiersCount > 50_000 && identifiersCount <= 100_000) {
@@ -438,6 +445,10 @@ public class OccurrenceInterpretationPipeline {
       case DNA_TAXONOMY:
         log.info("Running DNA taxonomy reinterpretation and output regeneration");
         interpretDnaTaxonomyAndRegenOutput(spark, config, fs, datasetId, attempt, numberOfShards);
+        return true;
+      case PHYLOGENY:
+        log.info("Running only the phylogenetic trees");
+        PhylogeneticTreePipeline.run(spark, fs, config, datasetId, attempt);
         return true;
       default:
         return false;
