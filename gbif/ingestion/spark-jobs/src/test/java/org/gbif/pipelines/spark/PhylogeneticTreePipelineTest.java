@@ -730,9 +730,9 @@ class PhylogeneticTreePipelineTest {
     // as in simple_occurrence: no internalId, the gbifID is in the identifier
     return Occurrence.builder()
         .id(gbifId)
-        .verbatim(MAPPER_NON_EMPTY.writeValueAsString(verbatim))
-        .identifier(MAPPER_NON_EMPTY.writeValueAsString(identifier))
-        .taxon(MAPPER_NON_EMPTY.writeValueAsString(taxon))
+        .verbatim(verbatim)
+        .identifier(identifier)
+        .taxon(taxon)
         .build();
   }
 
