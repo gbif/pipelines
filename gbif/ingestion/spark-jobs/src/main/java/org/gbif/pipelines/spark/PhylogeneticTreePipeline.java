@@ -14,6 +14,7 @@
 package org.gbif.pipelines.spark;
 
 import static org.apache.spark.sql.functions.col;
+import static org.apache.spark.sql.functions.map_contains_key;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.EXTENSION_PREFIX;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_CONFLICTS_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_FILES_COUNT;
@@ -68,9 +69,7 @@ import org.gbif.pipelines.core.ws.metadata.MetadataServiceClient;
 import org.gbif.pipelines.core.ws.metadata.response.PhylogenyFile;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.IdentifierRecord;
-import org.gbif.pipelines.io.avro.MultiTaxonRecord;
 import org.gbif.pipelines.spark.pojo.Occurrence;
-import org.gbif.pipelines.spark.util.MapperUtil;
 import org.gbif.pipelines.transform.MultiTaxonomyTransform;
 import scala.Tuple2;
 
@@ -357,36 +356,32 @@ public final class PhylogeneticTreePipeline {
    * One per Phylogenetic Material Citation row of each occurrence, see {@link
    * OccurrencePhylogenetic#from}. Occurrences without one are dropped.
    *
-   * <p>Only the 3 columns needed are read, and an occurrence's raw record is only parsed when its
-   * text has the extension's row type, so most occurrences of a dataset are skipped cheaply.
+   * <p>Occurrences are filtered on the extension's row type in the verbatim extensions map before
+   * being decoded, so most occurrences of a dataset are skipped cheaply.
    */
   static Dataset<OccurrencePhylogenetic> mergeOccurrenceWithPhylogeneticExtension(
       Dataset<Occurrence> occurrences) {
     return occurrences
-        // internalId isn't set in simple_occurrence, the gbifID is in the identifier
-        .select(col("identifier"), col("verbatim"), col("taxon"))
-        .where(col("verbatim").contains(Extension.PHYLOGENETIC_MATERIAL_CITATION.getRowType()))
+        .where(
+            map_contains_key(
+                col("verbatim.extensions"), Extension.PHYLOGENETIC_MATERIAL_CITATION.getRowType()))
         // one per extension row
         .flatMap(
-            (FlatMapFunction<Row, OccurrencePhylogenetic>)
-                row ->
+            (FlatMapFunction<Occurrence, OccurrencePhylogenetic>)
+                occurrence ->
                     OccurrencePhylogenetic.from(
-                            read(row.getString(1), ExtendedRecord.class),
-                            gbifId(row.getString(0)),
-                            read(row.getString(2), MultiTaxonRecord.class))
+                            occurrence.getVerbatim(),
+                            // internalId isn't set in simple_occurrence, the gbifID is in the
+                            // identifier
+                            gbifId(occurrence.getIdentifier()),
+                            occurrence.getTaxon())
                         .iterator(),
             PHYLOGENETIC_MATCH);
   }
 
-  /** The gbifID in an identifier JSON, null if there is none. */
-  private static String gbifId(String identifierJson) throws IOException {
-    IdentifierRecord identifier = read(identifierJson, IdentifierRecord.class);
+  /** The gbifID of an identifier, null if there is none. */
+  private static String gbifId(IdentifierRecord identifier) {
     return identifier == null ? null : identifier.getInternalId();
-  }
-
-  /** Null for a null JSON. */
-  private static <T> T read(String json, Class<T> type) throws IOException {
-    return json == null ? null : MapperUtil.MAPPER.readValue(json, type);
   }
 
   /**

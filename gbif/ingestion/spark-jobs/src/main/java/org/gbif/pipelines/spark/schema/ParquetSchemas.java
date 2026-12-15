@@ -42,7 +42,7 @@ import org.gbif.pipelines.spark.pojo.Occurrence;
 public final class ParquetSchemas {
 
   public static final String OCCURRENCE = "occurrence";
-  public static final String OCCURRENCE_VERSION = "1.0.0";
+  public static final String OCCURRENCE_VERSION = "1.1.0";
 
   public static final String EVENT = "event";
   public static final String EVENT_VERSION = "1.0.0";
