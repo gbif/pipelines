@@ -19,6 +19,7 @@ public class FullBuildUtils {
 
   public static final String MISSING = "MISSING";
   public static final String OUT_OF_SYNC = "OUT_OF_SYNC";
+  public static final String FAILED = "FAILED";
 
   /** How often (in dataset directories) to log scan progress. */
   private static final int SCAN_PROGRESS_INTERVAL = 1000;

@@ -236,7 +236,7 @@ public class TableBuildPipeline {
 
     if (datasetType == DatasetType.OCCURRENCE) {
       // Create dna table if it does not exist
-      String dnaTableName = coreDwcTerm + "_dna_derived_data";
+      String dnaTableName = dnaDerivedDataTableName(coreDwcTerm);
       if (!spark.catalog().tableExists(dnaTableName)) {
         log.info("DNA derived data table does not exist and will be created");
         spark.sql(getCreateDnaDerivedDataTableSQL(config.getTableBuildConfig(), dnaTableName));

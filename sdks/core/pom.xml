@@ -351,6 +351,13 @@
       <!-- must match the okhttp version of this module, 5.x is not compatible with okhttp 4 -->
       <version>${okhttp.version}</version>
     </dependency>
+    <!-- shaded, so it doesn't clash with the okhttp version of this module -->
+    <dependency>
+      <groupId>org.wiremock</groupId>
+      <artifactId>wiremock-standalone</artifactId>
+      <version>3.13.2</version>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.hamcrest</groupId>
       <artifactId>hamcrest-core</artifactId>

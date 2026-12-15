@@ -298,7 +298,7 @@ public class FullTableBuildPipeline {
 
     if (args.loadDnaDerivedDataTable && coreDwcTerm.equalsIgnoreCase("occurrence")) {
       // Create dna table
-      String dnaTableName = coreDwcTerm + "_dna_derived_data";
+      String dnaTableName = dnaDerivedDataTableName(coreDwcTerm);
       spark.sql(getCreateDnaDerivedDataTableSQL(config.getTableBuildConfig(), dnaTableName));
 
       // Insert data into the dna table

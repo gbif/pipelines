@@ -154,7 +154,7 @@ public class TableUtil {
     }
 
     // delete from DNA Derived Data table
-    String dnaTableName = coreDwcTerm + "_dna_derived_data";
+    String dnaTableName = dnaDerivedDataTableName(coreDwcTerm);
     if (spark.catalog().tableExists(dnaTableName)) {
       log.info("DNA Derived Data table {} exists", dnaTableName);
       spark.sql(
@@ -263,6 +263,16 @@ public class TableUtil {
       Map<String, String> uuidToColumnPrefix = config.getClassifications();
       if (uuidToColumnPrefix != null && !uuidToColumnPrefix.isEmpty()) {
         for (String prefix : uuidToColumnPrefix.values()) {
+          fieldDefn +=
+              String.format(
+                  ",\n%s_classification %s", prefix, HiveDataTypes.TYPE_CLASSIFICATION_STRUCT);
+        }
+      }
+
+      // add the DNA-assisted classification fields
+      Map<String, String> dnaUuidToColumnPrefix = config.getDnaClassifications();
+      if (dnaUuidToColumnPrefix != null) {
+        for (String prefix : dnaUuidToColumnPrefix.values()) {
           fieldDefn +=
               String.format(
                   ",\n%s_classification %s", prefix, HiveDataTypes.TYPE_CLASSIFICATION_STRUCT);
@@ -838,6 +848,13 @@ public class TableUtil {
         verbatimExtensionTableName(extensionTable, coreDwcTerm),
         fieldList,
         generateTblProperties(config));
+  }
+
+  /**
+   * The table of the interpreted DNA derived data of the core, e.g. occurrence_dna_derived_data.
+   */
+  public static String dnaDerivedDataTableName(String coreDwcTerm) {
+    return coreDwcTerm + "_dna_derived_data";
   }
 
   public static String verbatimExtensionTableName(
