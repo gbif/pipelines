@@ -45,7 +45,7 @@ public final class ParquetSchemas {
   public static final String OCCURRENCE_VERSION = "1.1.0";
 
   public static final String EVENT = "event";
-  public static final String EVENT_VERSION = "1.0.0";
+  public static final String EVENT_VERSION = "1.1.0";
 
   /** Schema descriptor written into every Parquet output directory. */
   public static final String DESCRIPTOR_FILE = "_gbif_schema.json";
