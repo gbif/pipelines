@@ -16,7 +16,6 @@ import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerm
 import static org.gbif.pipelines.spark.Directories.PHYLOGENETICS;
 import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
 import static org.gbif.pipelines.spark.util.MapperUtil.MAPPER;
-import static org.gbif.pipelines.spark.util.MapperUtil.MAPPER_NON_EMPTY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
