@@ -1,5 +1,6 @@
 package org.gbif.pipelines.spark.diag;
 
+import static org.gbif.pipelines.spark.Directories.SIMPLE_EVENT;
 import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
 import static org.gbif.pipelines.spark.diag.SimpleOccurrenceMigrationPipeline.COUNTRY_SPLITS;
 import static org.junit.Assert.assertEquals;
@@ -76,8 +77,10 @@ public class SimpleOccurrenceMigrationPipelineTest {
         legacy("r3", "ES"),
         legacy("r4", null),
         legacy("r5", " "));
-    // B: 2 records, under the threshold
+    // B: 2 records, under the threshold, with events
     writeLegacy(ingest, DATASET_B, 7, legacy("b1", "FR"), legacy("b2", "DE"));
+    String eventsB = ingest + "/" + DATASET_B + "/7/" + SIMPLE_EVENT;
+    spark.createDataset(List.of("e1"), Encoders.STRING()).write().parquet(eventsB);
 
     List<AttemptResult> results =
         SimpleOccurrenceMigrationPipeline.run(
@@ -121,15 +124,20 @@ public class SimpleOccurrenceMigrationPipelineTest {
     assertTrue(new File(splits + "/US", ParquetSchemas.DESCRIPTOR_FILE).exists());
     assertFalse(new File(outA + "country_splits/_occurrence_tmp").exists());
 
-    // S3: the split dataset uploads its country directories, the other simple_occurrence
+    // S3: both upload simple_occurrence, the split dataset also uploads its country directories,
+    // and B's events are uploaded from the input attempt (A has none)
     assertEquals(
         Map.of(
+            DATASET_A + "/2/Occurrence", new File(outA + SIMPLE_OCCURRENCE).getAbsolutePath(),
             DATASET_A + "/2/country_splits/Occurrence", new File(splits).getAbsolutePath(),
             DATASET_B + "/7/Occurrence",
-                new File(output + "/" + DATASET_B + "/7/" + SIMPLE_OCCURRENCE).getAbsolutePath()),
+                new File(output + "/" + DATASET_B + "/7/" + SIMPLE_OCCURRENCE).getAbsolutePath(),
+            DATASET_B + "/7/Event", new File(eventsB).getAbsolutePath()),
         uploads);
-    assertEquals(DATASET_A + "/2/country_splits/Occurrence", a.getS3Prefix());
-    assertEquals(DATASET_B + "/7/Occurrence", b.getS3Prefix());
+    assertEquals(
+        List.of(DATASET_A + "/2/Occurrence", DATASET_A + "/2/country_splits/Occurrence"),
+        a.getS3Prefixes());
+    assertEquals(List.of(DATASET_B + "/7/Occurrence", DATASET_B + "/7/Event"), b.getS3Prefixes());
 
     // re-run: output already typed, skipped
     List<AttemptResult> rerun =
@@ -186,8 +194,8 @@ public class SimpleOccurrenceMigrationPipelineTest {
                 spark, List.of(DATASET_A), options(ingest, output, 10L).uploader(failing).build())
             .get(0);
     assertEquals(Status.MIGRATED, lenient.getStatus());
-    assertNull(lenient.getS3Prefix());
-    assertEquals("bucket unavailable", lenient.getS3Error());
+    assertTrue(lenient.getS3Prefixes().isEmpty());
+    assertEquals(DATASET_A + "/1/Occurrence: bucket unavailable", lenient.getS3Error());
 
     // failOnError on: the attempt fails
     AttemptResult strict =

@@ -6,6 +6,7 @@ import static org.apache.spark.sql.functions.lit;
 import static org.apache.spark.sql.functions.trim;
 import static org.apache.spark.sql.functions.upper;
 import static org.apache.spark.sql.functions.when;
+import static org.gbif.pipelines.spark.Directories.SIMPLE_EVENT;
 import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
 import static org.gbif.pipelines.spark.util.PipelinesConfigUtil.loadConfig;
 import static org.gbif.pipelines.spark.util.SparkUtil.getFileSystem;
@@ -73,12 +74,14 @@ import software.amazon.awssdk.services.s3.S3Client;
  *
  * <p>When an S3 bucket is configured ({@code s3Config} in the pipelines config), the result of each
  * attempt is then uploaded to the bucket, keyed by dataset and attempt whatever the output root.
- * Attempts under the threshold upload {@code simple_occurrence}; split attempts upload the country
- * directories instead:
+ * Every attempt uploads {@code simple_occurrence}; split attempts also upload the country
+ * directories. If the input attempt has a {@code simple_event} directory, it is uploaded as it is
+ * (events are not migrated):
  *
  * <pre>
  *   s3://&lt;bucket&gt;/&lt;datasetKey&gt;/&lt;attempt&gt;/Occurrence/...
  *   s3://&lt;bucket&gt;/&lt;datasetKey&gt;/&lt;attempt&gt;/country_splits/Occurrence/US/...
+ *   s3://&lt;bucket&gt;/&lt;datasetKey&gt;/&lt;attempt&gt;/Event/...
  * </pre>
  *
  * With {@code failOnError} set in the S3 config, a failed upload fails the attempt; otherwise it is
@@ -96,6 +99,9 @@ public class SimpleOccurrenceMigrationPipeline {
 
   /** S3 folder of simple_occurrence, as written by the interpretation pipelines. */
   public static final String S3_OCCURRENCE_FOLDER = "Occurrence";
+
+  /** S3 folder of simple_event, as written by the event interpretation pipelines. */
+  public static final String S3_EVENT_FOLDER = "Event";
 
   /** S3 folder of the country splits, relative to {@code <datasetKey>/<attempt>}. */
   public static final String S3_COUNTRY_SPLITS_FOLDER = "country_splits/" + S3_OCCURRENCE_FOLDER;
@@ -132,10 +138,12 @@ public class SimpleOccurrenceMigrationPipeline {
 
     String error;
 
-    /** Key prefix uploaded to in the S3 bucket, null if nothing was uploaded. */
-    String s3Prefix;
+    /**
+     * Key prefixes uploaded to in the S3 bucket, in upload order; empty if nothing was uploaded.
+     */
+    @Builder.Default List<String> s3Prefixes = List.of();
 
-    /** Why the S3 upload failed, if it did and failOnError is off. */
+    /** Why an S3 upload failed, if one did and failOnError is off. */
     String s3Error;
   }
 
@@ -343,7 +351,7 @@ public class SimpleOccurrenceMigrationPipeline {
             result.getStatus(),
             result.getRecords(),
             result.getCountries().size(),
-            result.getS3Error() != null ? "failed" : result.getS3Prefix());
+            result.getS3Error() != null ? "failed" : result.getS3Prefixes());
         results.add(result);
       }
     }
@@ -437,21 +445,39 @@ public class SimpleOccurrenceMigrationPipeline {
             .countries(countries);
 
     if (options.getUploader() != null) {
-      // split attempts upload the country directories instead of simple_occurrence
-      boolean split = !countries.isEmpty();
-      Path source = split ? new Path(outAttempt, COUNTRY_SPLITS) : output;
-      String prefix =
-          String.join(
-              "/", datasetKey, attempt, split ? S3_COUNTRY_SPLITS_FOLDER : S3_OCCURRENCE_FOLDER);
-      try {
-        options.getUploader().upload(source, prefix);
-        result.s3Prefix(prefix);
-      } catch (Exception e) {
-        if (options.isFailOnS3Error()) {
-          throw new IOException("Failed to copy " + source + " to S3 " + prefix, e);
+      // every attempt uploads simple_occurrence, split attempts also upload the country
+      // directories, and simple_event is uploaded unmigrated from the input attempt if present
+      Map<String, Path> uploads = new LinkedHashMap<>();
+      uploads.put(String.join("/", datasetKey, attempt, S3_OCCURRENCE_FOLDER), output);
+      if (!countries.isEmpty()) {
+        uploads.put(
+            String.join("/", datasetKey, attempt, S3_COUNTRY_SPLITS_FOLDER),
+            new Path(outAttempt, COUNTRY_SPLITS));
+      }
+      Path events = new Path(inAttempt, SIMPLE_EVENT);
+      if (inFs.exists(events)) {
+        uploads.put(String.join("/", datasetKey, attempt, S3_EVENT_FOLDER), events);
+      }
+
+      List<String> uploaded = new ArrayList<>();
+      List<String> errors = new ArrayList<>();
+      for (Map.Entry<String, Path> upload : uploads.entrySet()) {
+        String prefix = upload.getKey();
+        Path source = upload.getValue();
+        try {
+          options.getUploader().upload(source, prefix);
+          uploaded.add(prefix);
+        } catch (Exception e) {
+          if (options.isFailOnS3Error()) {
+            throw new IOException("Failed to copy " + source + " to S3 " + prefix, e);
+          }
+          log.error("Failed to copy {} to S3 {}", source, prefix, e);
+          errors.add(prefix + ": " + e.getMessage());
         }
-        log.error("Failed to copy {} to S3 {}", source, prefix, e);
-        result.s3Error(e.getMessage());
+      }
+      result.s3Prefixes(List.copyOf(uploaded));
+      if (!errors.isEmpty()) {
+        result.s3Error(String.join("; ", errors));
       }
     }
 
