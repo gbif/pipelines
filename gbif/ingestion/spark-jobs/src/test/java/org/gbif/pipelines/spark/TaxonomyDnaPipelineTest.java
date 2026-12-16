@@ -28,6 +28,7 @@ import org.gbif.pipelines.core.config.model.VsearchHitsConfig;
 import org.gbif.pipelines.core.converters.OccurrenceJsonConverter;
 import org.gbif.pipelines.core.pojo.DnaClassification;
 import org.gbif.pipelines.io.avro.TaxonRecord;
+import org.gbif.pipelines.spark.TaxonomyDnaPipeline.Counters;
 import org.gbif.pipelines.spark.dna.DnaClassifier;
 import org.gbif.pipelines.spark.dna.DnaOccurrence;
 import org.gbif.pipelines.spark.dna.JsScriptDnaClassifier;
@@ -163,20 +164,10 @@ class TaxonomyDnaPipelineTest {
     return lookup;
   }
 
-  /** The accumulators of a run: classified, failed, missing, no classification. */
-  private record Counters(
-      LongAccumulator classified,
-      LongAccumulator failed,
-      LongAccumulator missing,
-      LongAccumulator noClassification) {
-
-    Counters() {
-      this(
-          new LongAccumulator(),
-          new LongAccumulator(),
-          new LongAccumulator(),
-          new LongAccumulator());
-    }
+  /** Counters with accumulators not registered in Spark, which count all the same. */
+  private static Counters newCounters() {
+    return new Counters(
+        new LongAccumulator(), new LongAccumulator(), new LongAccumulator(), new LongAccumulator());
   }
 
   private static List<Occurrence> interpret(
@@ -185,20 +176,12 @@ class TaxonomyDnaPipelineTest {
       DnaClassifier classifier,
       Counters counters) {
     return TaxonomyDnaPipeline.interpretOccurrenceDnaTaxon(
-        occurrences,
-        lookup,
-        classifier,
-        INTERPRETERS,
-        "dataset",
-        counters.classified(),
-        counters.failed(),
-        counters.missing(),
-        counters.noClassification());
+        occurrences, lookup, classifier, INTERPRETERS, "dataset", counters);
   }
 
   @Test
   void occurrencesAreClassifiedFromTheirHits() throws Exception {
-    Counters counters = new Counters();
+    Counters counters = newCounters();
 
     List<Occurrence> occurrences =
         interpret(occurrences(), lookupReturning(found("[" + HIT + "]")), classifier, counters);
@@ -220,7 +203,7 @@ class TaxonomyDnaPipelineTest {
   void noLookupWithoutSequences() {
     SequenceLookupService lookup = mock(SequenceLookupService.class);
 
-    interpret(List.of(Occurrence.builder().id("2").build()), lookup, classifier, new Counters());
+    interpret(List.of(Occurrence.builder().id("2").build()), lookup, classifier, newCounters());
 
     verify(lookup, never()).byIds(any());
   }
@@ -228,7 +211,7 @@ class TaxonomyDnaPipelineTest {
   /** Found with no usable hit: classified without a classification, with the default remarks. */
   @Test
   void noClassificationGetsTheDefaultRemarks() throws Exception {
-    Counters counters = new Counters();
+    Counters counters = newCounters();
 
     List<Occurrence> occurrences =
         interpret(occurrences(), lookupReturning(found("[]")), classifier, counters);
@@ -243,7 +226,7 @@ class TaxonomyDnaPipelineTest {
   /** None of the sequences in the vsearch hits table: not searched yet, counted as missing. */
   @Test
   void occurrenceWithoutHitsIsCountedAsMissing() {
-    Counters counters = new Counters();
+    Counters counters = newCounters();
 
     List<Occurrence> occurrences =
         interpret(
@@ -264,7 +247,7 @@ class TaxonomyDnaPipelineTest {
     SequenceLookupService lookup = mock(SequenceLookupService.class);
     when(lookup.byIds(any()))
         .thenThrow(new UncheckedIOException(new java.io.IOException("HBase down")));
-    Counters counters = new Counters();
+    Counters counters = newCounters();
 
     List<Occurrence> occurrences = interpret(occurrences(), lookup, classifier, counters);
 
@@ -277,7 +260,7 @@ class TaxonomyDnaPipelineTest {
 
   @Test
   void failedClassifierCountsTheOccurrenceAsFailed() throws Exception {
-    Counters counters = new Counters();
+    Counters counters = newCounters();
 
     try (DnaClassifier failing =
         JsScriptDnaClassifier.fromSource(
@@ -312,7 +295,7 @@ class TaxonomyDnaPipelineTest {
             previouslyClassifiedOccurrences(),
             lookupReturning(found("[" + HIT + "]")),
             classifier,
-            new Counters());
+            newCounters());
 
     assertNotNull(occurrences.get(0).getDnaTaxon());
     assertNotEquals(PREVIOUS_DNA_TAXON, occurrences.get(0).getDnaTaxon());
@@ -326,7 +309,7 @@ class TaxonomyDnaPipelineTest {
             previouslyClassifiedOccurrences(),
             lookupReturning(new LookupResponse(SEQUENCE_ID, false, null, null)),
             classifier,
-            new Counters());
+            newCounters());
 
     assertNull(occurrences.get(0).getDnaTaxon());
     assertNull(occurrences.get(1).getDnaTaxon());
@@ -339,7 +322,7 @@ class TaxonomyDnaPipelineTest {
         .thenThrow(new UncheckedIOException(new java.io.IOException("HBase down")));
 
     List<Occurrence> occurrences =
-        interpret(previouslyClassifiedOccurrences(), lookup, classifier, new Counters());
+        interpret(previouslyClassifiedOccurrences(), lookup, classifier, newCounters());
 
     assertNull(occurrences.get(0).getDnaTaxon());
     assertNull(occurrences.get(1).getDnaTaxon());

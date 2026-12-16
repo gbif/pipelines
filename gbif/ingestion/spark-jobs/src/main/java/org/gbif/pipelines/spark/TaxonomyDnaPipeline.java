@@ -20,6 +20,7 @@ import static org.gbif.pipelines.spark.util.SparkUtil.readParquetAs;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.Iterators;
 import java.io.IOException;
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -33,6 +34,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.apache.logging.log4j.ThreadContext;
+import org.apache.spark.SparkContext;
 import org.apache.spark.TaskContext;
 import org.apache.spark.api.java.function.MapPartitionsFunction;
 import org.apache.spark.sql.Dataset;
@@ -103,43 +105,20 @@ public class TaxonomyDnaPipeline {
 
     Dataset<Occurrence> simpleRecords = loadSimpleRecords(spark, outputPath);
 
-    // task retries can count a partition more than once, so they are approximate on failures
-    LongAccumulator classified = spark.sparkContext().longAccumulator("dnaTaxonRecords");
-    LongAccumulator failed = spark.sparkContext().longAccumulator("dnaTaxonFailedRecords");
-    LongAccumulator missing = spark.sparkContext().longAccumulator("dnaTaxonMissingRecords");
-    LongAccumulator noClassification =
-        spark.sparkContext().longAccumulator("dnaTaxonNoClassificationRecords");
+    Counters counters = Counters.register(spark.sparkContext());
 
-    runDnaTaxonomyTransform(
-        config,
-        simpleRecords,
-        outputPath,
-        datasetId,
-        classified,
-        failed,
-        missing,
-        noClassification);
+    runDnaTaxonomyTransform(config, simpleRecords, outputPath, datasetId, counters);
 
-    writeMetricsYaml(
-        fs,
-        Map.of(
-            PipelinesVariables.Metrics.DNA_TAXON_RECORDS_COUNT,
-            classified.value(),
-            PipelinesVariables.Metrics.DNA_TAXON_FAILED_RECORDS_COUNT,
-            failed.value(),
-            PipelinesVariables.Metrics.DNA_TAXON_MISSING_RECORDS_COUNT,
-            missing.value(),
-            PipelinesVariables.Metrics.DNA_TAXON_NO_CLASSIFICATION_RECORDS_COUNT,
-            noClassification.value()),
-        outputPath + "/" + METRICS_FILENAME);
-    if (failed.value() > 0) {
+    writeMetricsYaml(fs, counters.toMetrics(), outputPath + "/" + METRICS_FILENAME);
+    if (counters.failed().value() > 0) {
       log.warn(
           "The DNA classification failed for {} occurrences, they are kept without it",
-          failed.value());
+          counters.failed().value());
     }
-    if (missing.value() > 0) {
+    if (counters.missing().value() > 0) {
       log.warn(
-          "The vsearch hits table has none of the sequences of {} occurrences", missing.value());
+          "The vsearch hits table has none of the sequences of {} occurrences",
+          counters.missing().value());
     }
 
     // replace directories. delete and rename return false instead of throwing, so the run must fail
@@ -156,7 +135,7 @@ public class TaxonomyDnaPipeline {
     log.info(
         "Finished DNA taxonomy interpretation in {} secs, classified occurrences: {}",
         (System.currentTimeMillis() - start) / 1000,
-        classified.value());
+        counters.classified().value());
 
     return spark
         .read()
@@ -178,10 +157,7 @@ public class TaxonomyDnaPipeline {
       Dataset<Occurrence> input,
       String outputPath,
       String datasetKey,
-      LongAccumulator classified,
-      LongAccumulator failed,
-      LongAccumulator missing,
-      LongAccumulator noClassification) {
+      Counters counters) {
 
     Dataset<Occurrence> output =
         input.mapPartitions(
@@ -218,10 +194,7 @@ public class TaxonomyDnaPipeline {
                                       classifier,
                                       taxonomyInterpreters,
                                       datasetKey,
-                                      classified,
-                                      failed,
-                                      missing,
-                                      noClassification)
+                                      counters)
                                   .iterator()));
                 },
             Encoders.bean(Occurrence.class));
@@ -267,10 +240,7 @@ public class TaxonomyDnaPipeline {
       DnaClassifier classifier,
       List<BiConsumer<DnaClassification, TaxonRecord>> taxonomyInterpreters,
       String datasetKey,
-      LongAccumulator classified,
-      LongAccumulator failed,
-      LongAccumulator missing,
-      LongAccumulator noClassification) {
+      Counters counters) {
 
     // the occurrences to classify, by gbifID, which links them to their DnaOccurrence
     Map<String, Occurrence> occurrencesById = new HashMap<>();
@@ -303,7 +273,7 @@ public class TaxonomyDnaPipeline {
           dnaOccurrences.size(),
           datasetKey,
           ex);
-      failed.add(dnaOccurrences.size());
+      counters.failed().add(dnaOccurrences.size());
       return occurrencePartition;
     }
 
@@ -317,7 +287,7 @@ public class TaxonomyDnaPipeline {
               .distinct()
               .toList();
       if (vsearchHits.isEmpty()) {
-        missing.add(1);
+        counters.missing().add(1);
         continue;
       }
 
@@ -327,9 +297,9 @@ public class TaxonomyDnaPipeline {
         occurrence.setDnaTaxon(
             MAPPER.writeValueAsString(
                 toDnaTaxonRecord(occurrence.getId(), classification, taxonomyInterpreters)));
-        classified.add(1);
+        counters.classified().add(1);
         if (classification == null) {
-          noClassification.add(1);
+          counters.noClassification().add(1);
         }
       } catch (Exception ex) {
         log.error(
@@ -337,7 +307,7 @@ public class TaxonomyDnaPipeline {
             occurrence.getId(),
             datasetKey,
             ex);
-        failed.add(1);
+        counters.failed().add(1);
       }
     }
     return occurrencePartition;
@@ -424,5 +394,38 @@ public class TaxonomyDnaPipeline {
             classification != null ? classification.getRemarks() : NO_CLASSIFICATION_REMARKS)
         .setTaxonRecords(taxonRecords)
         .build();
+  }
+
+  /**
+   * The counts of a run, written to the metrics. Task retries can count a partition more than once,
+   * so they are approximate on failures. The occurrences without classification are also counted as
+   * classified.
+   */
+  record Counters(
+      LongAccumulator classified,
+      LongAccumulator failed,
+      LongAccumulator missing,
+      LongAccumulator noClassification)
+      implements Serializable {
+
+    static Counters register(SparkContext sparkContext) {
+      return new Counters(
+          sparkContext.longAccumulator("dnaTaxonRecords"),
+          sparkContext.longAccumulator("dnaTaxonFailedRecords"),
+          sparkContext.longAccumulator("dnaTaxonMissingRecords"),
+          sparkContext.longAccumulator("dnaTaxonNoClassificationRecords"));
+    }
+
+    Map<String, Long> toMetrics() {
+      return Map.of(
+          PipelinesVariables.Metrics.DNA_TAXON_RECORDS_COUNT,
+          classified.value(),
+          PipelinesVariables.Metrics.DNA_TAXON_FAILED_RECORDS_COUNT,
+          failed.value(),
+          PipelinesVariables.Metrics.DNA_TAXON_MISSING_RECORDS_COUNT,
+          missing.value(),
+          PipelinesVariables.Metrics.DNA_TAXON_NO_CLASSIFICATION_RECORDS_COUNT,
+          noClassification.value());
+    }
   }
 }
