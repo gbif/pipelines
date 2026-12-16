@@ -137,12 +137,13 @@ class PhylogeneticTreePipelineTest {
     // the Nexus file, every node, also the unlabelled root and clade
     assertEquals(
         List.of(
-            "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
-            "0,,,INTERNAL,,,,,",
-            "1,0,,INTERNAL,,,,,",
-            "2,1,Puma_concolor,TIP,,1001,\"Puma concolor (L., 1771)\",2435099,",
-            "3,1,Felis_catus,TIP,,,,,TAXON_MATCH_NONE",
-            "4,0,Canis_lupus,TIP,,1004,Canis lupus,5219173,"),
+            "nodeId,parentId,branchLength,label,nodeType,support,gbifId,scientificName,taxonKey,"
+                + "matchIssues",
+            "0,,,,INTERNAL,,,,,",
+            "1,0,0.9,,INTERNAL,,,,,",
+            "2,1,,Puma_concolor,TIP,,1001,\"Puma concolor (L., 1771)\",2435099,",
+            "3,1,0.00001884795486,Felis_catus,TIP,,,,,TAXON_MATCH_NONE",
+            "4,0,,Canis_lupus,TIP,,1004,Canis lupus,5219173,"),
         Files.readAllLines(base.resolve(NEXUS_FILE + "/0.csv")));
 
     PhylogenyFileMetadata nexus = metadata(base.resolve(NEXUS_FILE));
@@ -170,10 +171,11 @@ class PhylogeneticTreePipelineTest {
     // taxonomy of its label: Canidae (the root, an internal node) matches, the tips don't
     assertEquals(
         List.of(
-            "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
-            "0,,Canidae,INTERNAL,,,Canidae,9701,",
-            "1,0,Canis_lupus,TIP,,,,,TAXON_MATCH_NONE",
-            "2,0,Vulpes_vulpes,TIP,,,,,TAXON_MATCH_NONE"),
+            "nodeId,parentId,branchLength,label,nodeType,support,gbifId,scientificName,taxonKey,"
+                + "matchIssues",
+            "0,,,Canidae,INTERNAL,,,Canidae,9701,",
+            "1,0,0.1,Canis_lupus,TIP,,,,,TAXON_MATCH_NONE",
+            "2,0,0.2,Vulpes_vulpes,TIP,,,,,TAXON_MATCH_NONE"),
         Files.readAllLines(base.resolve(NEWICK_FILE + "/0.csv")));
     PhylogenyFileMetadata newick = metadata(base.resolve(NEWICK_FILE));
     assertTrue(newick.isValid());
@@ -295,11 +297,34 @@ class PhylogeneticTreePipelineTest {
     Path csv = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS + "/" + NEWICK_FILE + "/0.csv");
     assertEquals(
         List.of(
-            "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
-            "0,,Canidae,INTERNAL,,,Canidae,9701,",
-            "1,0,Canis_lupus,TIP,,,,,TAXON_MATCH_NONE",
-            "2,0,Vulpes_vulpes,TIP,,,,,TAXON_MATCH_NONE"),
+            "nodeId,parentId,branchLength,label,nodeType,support,gbifId,scientificName,taxonKey,"
+                + "matchIssues",
+            "0,,,Canidae,INTERNAL,,,Canidae,9701,",
+            "1,0,0.1,Canis_lupus,TIP,,,,,TAXON_MATCH_NONE",
+            "2,0,0.2,Vulpes_vulpes,TIP,,,,,TAXON_MATCH_NONE"),
         Files.readAllLines(csv));
+  }
+
+  @Test
+  void branchLengthsCsvTest(@TempDir Path dir) throws Exception {
+    PhylogeneticTreePipeline.run(
+        spark,
+        dir.toString(),
+        DATASET_KEY,
+        ATTEMPT,
+        occurrences(occurrence("1005", null, null, "1", "Animalia")),
+        // a root with a length, a zero length, an exponent and a tip without length
+        registry(Map.of("lengths.nwk", "(A:0,B:1.8e-5,C)R:0.5;")),
+        PhylogeneticTreePipelineTest::matchLabel);
+
+    Path csv = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS + "/lengths.nwk/0.csv");
+    // nodeId,parentId,branchLength,label
+    assertEquals(
+        List.of("0,,0.5,R", "1,0,0,A", "2,0,0.000018,B", "3,0,,C"),
+        Files.readAllLines(csv).stream()
+            .skip(1)
+            .map(line -> String.join(",", List.of(line.split(",", -1)).subList(0, 4)))
+            .toList());
   }
 
   @Test
@@ -330,7 +355,8 @@ class PhylogeneticTreePipelineTest {
     assertEquals("my_tree.nwk", second.getFileName());
     assertEquals("my_tree.nwk_2", second.getDirectory());
     // the first tip, after the unlabelled root
-    assertTrue(Files.readAllLines(base.resolve("my_tree.nwk_2/0.csv")).get(2).startsWith("1,0,C,"));
+    assertTrue(
+        Files.readAllLines(base.resolve("my_tree.nwk_2/0.csv")).get(2).startsWith("1,0,,C,"));
   }
 
   @Test
@@ -355,10 +381,11 @@ class PhylogeneticTreePipelineTest {
     Path base = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS + "/cats.nex");
     assertEquals(
         List.of(
-            "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
-            "0,,,INTERNAL,0.95,,,,",
-            "1,0,,TIP,,,,,",
-            "2,0,,TIP,,,,,"),
+            "nodeId,parentId,branchLength,label,nodeType,support,gbifId,scientificName,taxonKey,"
+                + "matchIssues",
+            "0,,,,INTERNAL,0.95,,,,",
+            "1,0,0.1,,TIP,,,,,",
+            "2,0,0.2,,TIP,,,,,"),
         Files.readAllLines(base.resolve("1.csv")));
     PhylogenyFileMetadata metadata = metadata(base);
     assertEquals(
