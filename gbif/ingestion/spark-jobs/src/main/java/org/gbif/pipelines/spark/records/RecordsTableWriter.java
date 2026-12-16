@@ -146,8 +146,11 @@ public final class RecordsTableWriter {
       int attempt,
       Dataset<Row> documents)
       throws IOException {
+    // a directory per record type, the occurrences and events of a dataset can load at once
     String workingDirectory =
-        String.format("%s/%s/%d", config.getOutputPath(), datasetKey, attempt);
+        String.format(
+            "%s/%s/%d/records-%s",
+            config.getOutputPath(), datasetKey, attempt, type.manifestDirectory());
     return load(
         spark,
         fileSystem,

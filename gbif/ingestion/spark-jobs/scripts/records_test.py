@@ -704,7 +704,7 @@ def check_records(state, ids, expected, count):
     if keys is not None and keys != len(ids):
         fail(f"Current manifest has {keys} keys, {len(ids)} expected")
 
-    work = f"{OUTPUT_PATH}/{dataset}/{attempt}"
+    work = f"{OUTPUT_PATH}/{dataset}/{attempt}/records-occurrence"
     leftovers = [d for d in [HFILE_DIR, f"{HFILE_DIR}-staging", "records-manifests"]
                  if hdfs_status(f"{work}/{d}")]
     if leftovers:

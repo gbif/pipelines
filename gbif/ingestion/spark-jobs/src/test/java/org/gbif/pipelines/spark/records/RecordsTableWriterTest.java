@@ -524,7 +524,8 @@ public class RecordsTableWriterTest {
     createTable(table, "10:", "50:");
     PipelinesConfig putsConfig = copyConfig(table);
     putsConfig.getRecordsTableConfig().setBulkLoadIfRecordsMoreThan(10);
-    Path hfiles = new Path(config.getOutputPath() + "/" + dataset + "/1/records-hfile");
+    Path hfiles =
+        new Path(config.getOutputPath() + "/" + dataset + "/1/records-occurrence/records-hfile");
 
     RecordsLoad first =
         RecordsTableWriter.load(

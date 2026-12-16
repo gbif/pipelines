@@ -44,8 +44,11 @@ import org.gbif.pipelines.spark.util.PipelineArgs;
  * are the same as long as the source parquet is.
  *
  * <p>With {@code --truncate=true} the table is emptied, keeping its regions, and its manifests
- * removed before the load. Without it, the records are replaced and the records no longer in the
- * datasets loaded are deleted, as an incremental load does.
+ * removed before the load. Without it, the records are replaced but the records no longer in the
+ * datasets loaded aren't deleted, as the live index may still return their keys: the manifests of
+ * the load are left pending, and the next incremental load of each dataset deletes them once its
+ * index is live. {@code --deleteRemoved=true} deletes them straight away, for when the index no
+ * longer returns them, e.g. after the index has been rebuilt from the same parquet.
  *
  * <p>With {@code --createTable=true} the table is created, pre-split into {@code --regions}
  * regions, and its manifests removed, the job then is the only one using it. The table must not
@@ -70,8 +73,9 @@ public class FullRecordsTableBuildPipeline {
 
     @Parameter(
         names = SOURCE_DIRECTORY_ARG,
-        description = "Directory containing the parquet to load")
-    private String sourceDirectory = "json";
+        description =
+            "Directory containing the parquet to load, json for occurrences and event_json for events by default")
+    private String sourceDirectory = null;
 
     @Parameter(names = DATASET_TYPE_ARG, description = "OCCURRENCE or SAMPLING_EVENT")
     private DatasetType datasetType = DatasetType.OCCURRENCE;
@@ -95,6 +99,14 @@ public class FullRecordsTableBuildPipeline {
                 + "The API serves no records from the table until the load completes.",
         arity = 1)
     private boolean truncate = false;
+
+    @Parameter(
+        names = "--deleteRemoved",
+        description =
+            "Delete the records no longer in the datasets loaded. Only when the index no longer "
+                + "returns them, otherwise the next incremental load of each dataset deletes them.",
+        arity = 1)
+    private boolean deleteRemoved = false;
 
     @Parameter(
         names = "--batchRecords",
@@ -181,7 +193,7 @@ public class FullRecordsTableBuildPipeline {
         FullBuildUtils.getSuccessfulParquetFilePaths(
             fileSystem,
             config,
-            args.sourceDirectory,
+            sourceDirectory(args.sourceDirectory, type),
             config.getRebuildPath() + "/" + args.unsuccessfulDumpFilename,
             args.earliestModificationTime);
 
@@ -245,7 +257,7 @@ public class FullRecordsTableBuildPipeline {
               .map(datasetPaths::get)
               .filter(Objects::nonNull)
               .toArray(String[]::new);
-      Dataset<Row> documents = spark.read().parquet(paths).coalesce(args.numberOfShards);
+      Dataset<Row> documents = readDocuments(spark, paths).coalesce(args.numberOfShards);
 
       RecordsLoad load =
           RecordsTableWriter.load(
@@ -258,8 +270,9 @@ public class FullRecordsTableBuildPipeline {
               documents,
               config.getRebuildPath() + "/records-" + type.name().toLowerCase());
 
-      // nothing is indexed here, the records removed can be deleted straight away
-      removed += load.commit();
+      if (commits(args)) {
+        removed += load.commit();
+      }
       loaded += load.getLoaded();
       log.info(
           "Batch {} of {}: {}",
@@ -268,10 +281,47 @@ public class FullRecordsTableBuildPipeline {
           timeAndRecPerSecond("full-records-table-build", batchStart, load.getLoaded()));
     }
 
-    log.info("Loaded {} records and removed {}", loaded, removed);
+    if (commits(args)) {
+      log.info("Loaded {} records and removed {}", loaded, removed);
+    } else {
+      log.info(
+          "Loaded {} records, the ones removed from the datasets are deleted by their next incremental load",
+          loaded);
+    }
     RecordsTableWriter.compactions(config, hbaseConf, type, true);
     RecordsTableWriter.majorCompact(config, hbaseConf, type);
     log.info(timeAndRecPerSecond("full-records-table-build", start, loaded));
+  }
+
+  /**
+   * Reads the documents of the datasets. mergeSchema is required as datasets may have been
+   * interpreted with different schema versions (e.g. newly added nested fields), otherwise the
+   * fields missing from the file the schema is read from are dropped for all datasets.
+   */
+  static Dataset<Row> readDocuments(SparkSession spark, String... paths) {
+    return spark.read().option("mergeSchema", "true").parquet(paths);
+  }
+
+  /**
+   * Whether the loads are committed, deleting the records no longer in the datasets. Only when the
+   * index can't return them: the table was emptied or created, or they were asked to be deleted. An
+   * uncommitted load leaves its manifests pending, the next load of the dataset deletes the records
+   * they no longer have, see {@link RecordsTableWriter}.
+   */
+  static boolean commits(boolean truncate, boolean createTable, boolean deleteRemoved) {
+    return truncate || createTable || deleteRemoved;
+  }
+
+  private static boolean commits(Args args) {
+    return commits(args.truncate, args.createTable, args.deleteRemoved);
+  }
+
+  /** The given source directory, or the one of the documents of the record type */
+  static String sourceDirectory(String sourceDirectory, RecordType type) {
+    if (sourceDirectory != null) {
+      return sourceDirectory;
+    }
+    return type == RecordType.OCCURRENCE ? Directories.OCCURRENCE_JSON : Directories.EVENT_JSON;
   }
 
   /**

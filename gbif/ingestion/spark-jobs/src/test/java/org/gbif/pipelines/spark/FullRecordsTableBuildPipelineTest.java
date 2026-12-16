@@ -1,9 +1,20 @@
 package org.gbif.pipelines.spark;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
+import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.apache.spark.sql.Dataset;
+import org.apache.spark.sql.Row;
+import org.apache.spark.sql.SparkSession;
+import org.gbif.pipelines.spark.records.RecordsTableWriter.RecordType;
+import org.gbif.pipelines.spark.util.SparkTestSession;
 import org.junit.Test;
 
 public class FullRecordsTableBuildPipelineTest {
@@ -36,5 +47,48 @@ public class FullRecordsTableBuildPipelineTest {
     assertEquals(
         Map.of("d1", "hdfs://ha-nn/data/ingest/d1/3/json/"),
         FullRecordsTableBuildPipeline.datasetPaths(List.of("hdfs://ha-nn/data/ingest/d1/3/json/")));
+  }
+
+  @Test
+  public void sourceDirectoryDependsOnTheRecordType() {
+    assertEquals(
+        Directories.OCCURRENCE_JSON,
+        FullRecordsTableBuildPipeline.sourceDirectory(null, RecordType.OCCURRENCE));
+    assertEquals(
+        Directories.EVENT_JSON,
+        FullRecordsTableBuildPipeline.sourceDirectory(null, RecordType.EVENT));
+    assertEquals("other", FullRecordsTableBuildPipeline.sourceDirectory("other", RecordType.EVENT));
+  }
+
+  @Test
+  public void removedRecordsAreOnlyDeletedWhenTheIndexCantReturnThem() {
+    assertFalse(FullRecordsTableBuildPipeline.commits(false, false, false));
+    assertTrue(FullRecordsTableBuildPipeline.commits(true, false, false));
+    assertTrue(FullRecordsTableBuildPipeline.commits(false, true, false));
+    assertTrue(FullRecordsTableBuildPipeline.commits(false, false, true));
+  }
+
+  @Test
+  public void schemasOfDatasetsAreMerged() throws Exception {
+    SparkSession spark = SparkTestSession.create();
+    try {
+      String dir = Files.createTempDirectory("records-documents").toUri().toString();
+      String older = dir + "/d1/1/json";
+      String newer = dir + "/d2/1/json";
+      spark.sql("SELECT 'd1' AS datasetKey, 1L AS key").write().parquet(older);
+      spark.sql("SELECT 'd2' AS datasetKey, 2L AS key, 'new' AS addedField").write().parquet(newer);
+
+      // whichever file a schema is read from, the field only the newer dataset has is kept
+      for (String[] paths : new String[][] {{older, newer}, {newer, older}}) {
+        Dataset<Row> documents = FullRecordsTableBuildPipeline.readDocuments(spark, paths);
+        Set<String> fields =
+            Arrays.stream(documents.schema().fieldNames()).collect(Collectors.toSet());
+        assertEquals(Set.of("datasetKey", "key", "addedField"), fields);
+        assertEquals(
+            "new", documents.where("datasetKey = 'd2'").select("addedField").first().getString(0));
+      }
+    } finally {
+      spark.close();
+    }
   }
 }
