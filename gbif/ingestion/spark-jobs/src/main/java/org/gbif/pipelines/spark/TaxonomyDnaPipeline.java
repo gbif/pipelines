@@ -61,8 +61,7 @@ import org.gbif.pipelines.transform.factory.VsearchHitsLookupFactory;
 
 /**
  * The DNA taxonomy interpretation, run by {@link OccurrenceInterpretationPipeline}, also to rerun
- * it for a dataset with the DNA_TAXONOMY interpret type, and by {@link
- * FullDnaTaxonomyRefreshPipeline} for all the datasets with DNA derived data.
+ * it for a dataset with the DNA_TAXONOMY interpret type.
  *
  * <p>For each occurrence with valid sequences, it reads the vsearch hits of its sequences from
  * HBase with gbif-dna-lookup, classifies the occurrence from them with the {@link DnaClassifier}
