@@ -14,6 +14,7 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
 import org.gbif.pipelines.spark.records.RecordsTableWriter.RecordType;
+import org.gbif.pipelines.spark.util.FullBuildUtils.DirectoryScanResult;
 import org.gbif.pipelines.spark.util.SparkTestSession;
 import org.junit.Test;
 
@@ -47,6 +48,30 @@ public class FullRecordsTableBuildPipelineTest {
     assertEquals(
         Map.of("d1", "hdfs://ha-nn/data/ingest/d1/3/json/"),
         FullRecordsTableBuildPipeline.datasetPaths(List.of("hdfs://ha-nn/data/ingest/d1/3/json/")));
+  }
+
+  @Test
+  public void datasetKeysAreTrimmedAndDistinct() {
+    assertEquals(
+        Set.of("d1", "d2"),
+        FullRecordsTableBuildPipeline.datasetKeys(List.of(" d2", "d1", "d2 ", "")));
+    assertTrue(FullRecordsTableBuildPipeline.datasetKeys(List.of()).isEmpty());
+  }
+
+  @Test
+  public void onlyTheGivenDatasetsAreLoaded() {
+    String root = "hdfs://ha-nn/data/ingest/";
+    DirectoryScanResult scan =
+        new DirectoryScanResult(
+            List.of(root + "d1/3/json/", root + "d2/1/json/", root + "d3/7/json/"),
+            Map.of("d1", 3, "d2", 1, "d3", 7));
+
+    // d4 has no successful interpretation and is skipped
+    DirectoryScanResult selected =
+        FullRecordsTableBuildPipeline.selectDatasets(scan, Set.of("d1", "d3", "d4"));
+
+    assertEquals(List.of(root + "d1/3/json/", root + "d3/7/json/"), selected.successfulPaths());
+    assertEquals(Map.of("d1", 3, "d3", 7), selected.datasetAttemptMap());
   }
 
   @Test

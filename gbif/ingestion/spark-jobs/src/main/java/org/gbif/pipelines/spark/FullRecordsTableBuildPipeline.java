@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
@@ -61,6 +62,9 @@ import org.gbif.pipelines.spark.util.PipelineArgs;
  *
  * <p>{@code --table} and {@code --manifestPath} build a new, pre-split table next to the live one,
  * to point the configuration at once built.
+ *
+ * <p>{@code --datasetKeys} loads only the given datasets, from their last successful
+ * interpretation, into the existing table. The compactions of the table aren't changed then.
  */
 @Slf4j
 public class FullRecordsTableBuildPipeline {
@@ -76,6 +80,13 @@ public class FullRecordsTableBuildPipeline {
         description =
             "Directory containing the parquet to load, json for occurrences and event_json for events by default")
     private String sourceDirectory = null;
+
+    @Parameter(
+        names = "--datasetKeys",
+        description =
+            "Comma separated keys of the datasets to load, all the datasets by default. "
+                + "Can't be used with --truncate or --createTable.")
+    private List<String> datasetKeys = new ArrayList<>();
 
     @Parameter(names = DATASET_TYPE_ARG, description = "OCCURRENCE or SAMPLING_EVENT")
     private DatasetType datasetType = DatasetType.OCCURRENCE;
@@ -189,6 +200,14 @@ public class FullRecordsTableBuildPipeline {
 
     long start = System.currentTimeMillis();
 
+    Set<String> datasetKeys = datasetKeys(args.datasetKeys);
+    boolean allDatasets = datasetKeys.isEmpty();
+    if (!allDatasets && (args.truncate || args.createTable)) {
+      throw new IllegalArgumentException(
+          "--truncate and --createTable would remove the datasets not in --datasetKeys, "
+              + "load them without it");
+    }
+
     FullBuildUtils.DirectoryScanResult scanResult =
         FullBuildUtils.getSuccessfulParquetFilePaths(
             fileSystem,
@@ -196,6 +215,9 @@ public class FullRecordsTableBuildPipeline {
             sourceDirectory(args.sourceDirectory, type),
             config.getRebuildPath() + "/" + args.unsuccessfulDumpFilename,
             args.earliestModificationTime);
+    if (!allDatasets) {
+      scanResult = selectDatasets(scanResult, datasetKeys);
+    }
 
     if (scanResult.successfulPaths().isEmpty()) {
       log.warn("No datasets with successful interpretations found. Exiting.");
@@ -222,7 +244,10 @@ public class FullRecordsTableBuildPipeline {
     } else if (args.truncate) {
       RecordsTableWriter.truncate(fileSystem, config, hbaseConf, type);
     }
-    RecordsTableWriter.compactions(config, hbaseConf, type, false);
+    // a few datasets don't need the compactions of the whole table changed
+    if (allDatasets) {
+      RecordsTableWriter.compactions(config, hbaseConf, type, false);
+    }
 
     // only the dataset key column is read to count, a cheap pass over the parquet
     Map<String, Long> recordCounts =
@@ -288,9 +313,43 @@ public class FullRecordsTableBuildPipeline {
           "Loaded {} records, the ones removed from the datasets are deleted by their next incremental load",
           loaded);
     }
-    RecordsTableWriter.compactions(config, hbaseConf, type, true);
-    RecordsTableWriter.majorCompact(config, hbaseConf, type);
+    if (allDatasets) {
+      RecordsTableWriter.compactions(config, hbaseConf, type, true);
+      RecordsTableWriter.majorCompact(config, hbaseConf, type);
+    }
     log.info(timeAndRecPerSecond("full-records-table-build", start, loaded));
+  }
+
+  /** The distinct, trimmed dataset keys, empty for all the datasets */
+  static Set<String> datasetKeys(List<String> datasetKeys) {
+    return datasetKeys.stream()
+        .map(String::trim)
+        .filter(k -> !k.isEmpty())
+        .collect(Collectors.toCollection(TreeSet::new));
+  }
+
+  /**
+   * Keeps only the given datasets of a scan. The datasets without a successful interpretation are
+   * logged and skipped, their records are left as they are.
+   */
+  static FullBuildUtils.DirectoryScanResult selectDatasets(
+      FullBuildUtils.DirectoryScanResult scanResult, Set<String> datasetKeys) {
+    Map<String, Integer> attempts = new TreeMap<>(scanResult.datasetAttemptMap());
+    attempts.keySet().retainAll(datasetKeys);
+
+    Set<String> missing = new TreeSet<>(datasetKeys);
+    missing.removeAll(attempts.keySet());
+    if (!missing.isEmpty()) {
+      log.warn("No successful interpretation of datasets {}, not loading them", missing);
+    }
+
+    List<String> paths =
+        datasetPaths(scanResult.successfulPaths()).entrySet().stream()
+            .filter(e -> attempts.containsKey(e.getKey()))
+            .map(Map.Entry::getValue)
+            .sorted()
+            .collect(Collectors.toList());
+    return new FullBuildUtils.DirectoryScanResult(paths, attempts);
   }
 
   /**
