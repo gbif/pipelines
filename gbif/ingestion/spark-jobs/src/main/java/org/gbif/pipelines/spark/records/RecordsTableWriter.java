@@ -101,6 +101,24 @@ public final class RecordsTableWriter {
     }
   }
 
+  /**
+   * Whether records are written to the HBase records tables, see {@link
+   * RecordsTableConfig#isEnabled()}.
+   *
+   * @throws IllegalStateException if the records tables are disabled and the index _source too, as
+   *     the API would then have nowhere to read the records from
+   */
+  public static boolean isEnabled(PipelinesConfig config) {
+    boolean enabled =
+        config.getRecordsTableConfig() != null && config.getRecordsTableConfig().isEnabled();
+    if (!enabled && config.getIndexConfig() != null && !config.getIndexConfig().isSourceEnabled()) {
+      throw new IllegalStateException(
+          "recordsTableConfig.enabled is false and indexConfig.sourceEnabled is false: records "
+              + "would be stored neither in HBase nor in the index _source");
+    }
+    return enabled;
+  }
+
   /** HBase configuration for the cluster described in the pipelines configuration */
   public static Configuration hbaseConfiguration(PipelinesConfig config) {
     Configuration conf = HBaseConfiguration.create();

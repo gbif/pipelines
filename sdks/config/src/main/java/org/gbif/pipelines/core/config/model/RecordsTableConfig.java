@@ -15,6 +15,15 @@ import lombok.NoArgsConstructor;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class RecordsTableConfig implements Serializable {
 
+  /**
+   * Writes the records to the HBase records tables when datasets are indexed and removes them when
+   * datasets are deleted. Off by default; while off the API must keep reading records from the
+   * index, so {@link IndexConfig#sourceEnabled} has to stay true. Datasets indexed or deleted while
+   * off aren't reflected in the tables, rebuild them with FullRecordsTableBuildPipeline before
+   * turning it back on.
+   */
+  private boolean enabled = false;
+
   /** HBase table holding occurrence records, keyed by salted gbifId */
   private String occurrenceTable;
 

@@ -70,6 +70,9 @@ public class DatasetDeleteCallback extends AbstractMessageCallback<DeleteDataset
     try {
       log.info("Deleting dataset {}....", message.getDatasetUuid());
 
+      // checked first, so a misconfiguration fails before anything is deleted
+      boolean recordsTableEnabled = RecordsTableWriter.isEnabled(pipelinesConfig);
+
       String esAlias =
           datasetType == DatasetType.OCCURRENCE
               ? pipelinesConfig.getIndexConfig().getOccurrenceAlias()
@@ -98,7 +101,7 @@ public class DatasetDeleteCallback extends AbstractMessageCallback<DeleteDataset
           5);
 
       // remove the records served by the API, once the index no longer returns their keys
-      deleteRecords(message);
+      deleteRecords(message, recordsTableEnabled);
 
       // remove files to avoid inclusion in index  & table rebuilds
       deleteFileSystemOutputs(message);
@@ -109,7 +112,13 @@ public class DatasetDeleteCallback extends AbstractMessageCallback<DeleteDataset
     }
   }
 
-  private void deleteRecords(DeleteDatasetOccurrencesMessage message) {
+  private void deleteRecords(DeleteDatasetOccurrencesMessage message, boolean enabled) {
+    if (!enabled) {
+      log.info(
+          "HBase records tables disabled, not deleting records of dataset {}",
+          message.getDatasetUuid());
+      return;
+    }
     log.info("Deleting dataset {} from HBase records", message.getDatasetUuid());
     try {
       RecordsTableWriter.deleteDataset(

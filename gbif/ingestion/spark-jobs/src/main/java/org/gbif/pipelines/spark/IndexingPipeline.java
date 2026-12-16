@@ -160,6 +160,9 @@ public class IndexingPipeline {
       Class<T> recordClass,
       String parquetDirectoryToLoad) {
 
+    // checked first, so a misconfiguration fails before the index is touched
+    boolean recordsTableEnabled = RecordsTableWriter.isEnabled(config);
+
     long start = System.currentTimeMillis();
     ThreadContext.put("datasetKey", datasetId);
     ThreadContext.put("attempt", String.valueOf(attempt));
@@ -199,20 +202,24 @@ public class IndexingPipeline {
     String esMappingId = occurrence ? "gbifId" : "internalId";
 
     // Write the records served by the API to HBase, before the index can return their keys
-    RecordsLoad recordsLoad;
-    try {
-      recordsLoad =
-          RecordsTableWriter.load(
-              spark,
-              fileSystem,
-              config,
-              RecordsTableWriter.hbaseConfiguration(config),
-              occurrence ? RecordType.OCCURRENCE : RecordType.EVENT,
-              datasetId,
-              attempt,
-              spark.read().parquet(inputPath));
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
+    RecordsLoad recordsLoad = null;
+    if (recordsTableEnabled) {
+      try {
+        recordsLoad =
+            RecordsTableWriter.load(
+                spark,
+                fileSystem,
+                config,
+                RecordsTableWriter.hbaseConfiguration(config),
+                occurrence ? RecordType.OCCURRENCE : RecordType.EVENT,
+                datasetId,
+                attempt,
+                spark.read().parquet(inputPath));
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    } else {
+      log.info("HBase records tables disabled, not loading records of dataset {}", datasetId);
     }
 
     // with the _source disabled the index only returns keys, fields that aren't indexed aren't sent
@@ -235,10 +242,12 @@ public class IndexingPipeline {
     EsIndexUtils.updateAlias(options, indices, config.getIndexLock());
     EsIndexUtils.refreshIndex(options);
 
-    try {
-      recordsLoad.commit();
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
+    if (recordsLoad != null) {
+      try {
+        recordsLoad.commit();
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
     }
 
     long indexCount = df.count();

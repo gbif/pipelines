@@ -27,6 +27,7 @@ import org.gbif.pipelines.estools.client.EsClient;
 import org.gbif.pipelines.estools.client.EsConfig;
 import org.gbif.pipelines.estools.service.EsService;
 import org.gbif.pipelines.spark.records.IndexSchema;
+import org.gbif.pipelines.spark.records.RecordsTableWriter;
 import org.gbif.pipelines.spark.util.EsIndexUtils;
 import org.gbif.pipelines.spark.util.FullBuildUtils;
 import org.gbif.pipelines.spark.util.IndexSettings;
@@ -114,6 +115,8 @@ public class FullIndexBuildPipeline {
     }
 
     checkDatasetTypeSupported(args.datasetType);
+    // fails if the indices would be built without _source while records aren't stored in HBase
+    RecordsTableWriter.isEnabled(config);
 
     boolean isOccurrence = args.datasetType == DatasetType.OCCURRENCE;
 
