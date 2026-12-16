@@ -1,6 +1,6 @@
 /*
  * DNA classification of an occurrence from the vsearch hits of its sequences, run with GraalJS by
- * DnaClassificationScript.
+ * JsScriptDnaClassifier.
  *
  * Dummy version, to be replaced by the real classification: it returns the taxonomy of the hit
  * with the highest identity among all the sequences of the occurrence. Ties go to the lowest
@@ -12,10 +12,14 @@
  * context: not used yet
  * vsearchHits: [{nucleotideSequenceID, hitCount, udbVersion, vsearchVersion, runTs, hits: [...]}],
  *              the SequenceHits of gbif-dna-lookup
- * returns: {gbifID, classification}, the classification is null when no hit has a taxonomy
+ * returns: {gbifID, classification}, the classification is null when no hit has a taxonomy. The
+ *          fields the hit doesn't have are left out of the classification, which reads them as null
  */
 
 const RANKS = ['kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species'];
+
+// the taxonomy fields of a hit copied to the classification
+const TAXONOMY = ['scientificName', 'taxonRank', ...RANKS];
 
 function hasTaxonomy(hit) {
   return hit.scientificName != null || RANKS.some((rank) => hit[rank] != null);
@@ -42,15 +46,7 @@ function classify(occurrence, context, vsearchHits) {
     best === null
       ? null
       : {
-          scientificName: best.scientificName ?? null,
-          taxonRank: best.taxonRank ?? null,
-          kingdom: best.kingdom ?? null,
-          phylum: best.phylum ?? null,
-          class: best.class ?? null,
-          order: best.order ?? null,
-          family: best.family ?? null,
-          genus: best.genus ?? null,
-          species: best.species ?? null,
+          ...Object.fromEntries(TAXONOMY.map((field) => [field, best[field]])),
           remarks: `Best vsearch hit ${best.ID} with ${best.identity}% identity`,
         };
 

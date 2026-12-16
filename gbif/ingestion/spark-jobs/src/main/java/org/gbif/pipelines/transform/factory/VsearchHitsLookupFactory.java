@@ -1,5 +1,7 @@
 package org.gbif.pipelines.transform.factory;
 
+import static org.apache.commons.lang3.StringUtils.isBlank;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import lombok.AccessLevel;
@@ -36,7 +38,7 @@ public class VsearchHitsLookupFactory {
   }
 
   /** A new lookup, which the caller must close. */
-  static SequenceLookup create(PipelinesConfig config) {
+  private static SequenceLookup create(PipelinesConfig config) {
     validate(config);
     VsearchHitsConfig hitsConfig = config.getDnaConfig().getVsearchHits();
     try {
@@ -77,10 +79,6 @@ public class VsearchHitsLookupFactory {
   private static String zkConnectionString(PipelinesConfig config) {
     String zk = config.getDnaConfig().getVsearchHits().getZkConnectionString();
     return isBlank(zk) ? config.getZkConnectionString() : zk;
-  }
-
-  private static boolean isBlank(String value) {
-    return value == null || value.isBlank();
   }
 
   private static void closeLookup() {

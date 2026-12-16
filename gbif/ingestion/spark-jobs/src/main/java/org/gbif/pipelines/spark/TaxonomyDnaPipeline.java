@@ -13,6 +13,7 @@
  */
 package org.gbif.pipelines.spark;
 
+import static org.apache.commons.lang3.StringUtils.isNotEmpty;
 import static org.gbif.pipelines.core.utils.MetricsUtil.writeMetricsYaml;
 import static org.gbif.pipelines.spark.Directories.*;
 import static org.gbif.pipelines.spark.util.SparkUtil.readParquetAs;
@@ -342,10 +343,9 @@ public class TaxonomyDnaPipeline {
 
     List<DnaOccurrence.NucleotideSequence> sequences = new ArrayList<>();
     for (DnaDerivedData item : dna.getDnaDerivedDataItems()) {
-      boolean hasSequence = item.getSequence() != null && !item.getSequence().isEmpty();
-      boolean hasId =
-          item.getNucleotideSequenceID() != null && !item.getNucleotideSequenceID().isEmpty();
-      if (hasSequence && hasId && !Boolean.TRUE.equals(item.getInvalid())) {
+      if (isNotEmpty(item.getSequence())
+          && isNotEmpty(item.getNucleotideSequenceID())
+          && !Boolean.TRUE.equals(item.getInvalid())) {
         sequences.add(
             new DnaOccurrence.NucleotideSequence(
                 item.getNucleotideSequenceID(), item.getSequence(), item.getInvalid()));
@@ -359,11 +359,8 @@ public class TaxonomyDnaPipeline {
     occurrence.setGbifID(record.getId());
     occurrence.setNucleotideSequence(sequences);
 
-    LocationRecord location =
-        record.getLocation() != null
-            ? MAPPER.readValue(record.getLocation(), LocationRecord.class)
-            : null;
-    if (location != null) {
+    if (record.getLocation() != null) {
+      LocationRecord location = MAPPER.readValue(record.getLocation(), LocationRecord.class);
       occurrence.setDecimalLatitude(location.getDecimalLatitude());
       occurrence.setDecimalLongitude(location.getDecimalLongitude());
     }

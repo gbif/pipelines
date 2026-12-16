@@ -1,6 +1,5 @@
 package org.gbif.pipelines.spark.dna;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.InputStream;
@@ -8,7 +7,6 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
-import lombok.Data;
 import org.gbif.dna.lookup.SequenceHits;
 import org.gbif.pipelines.core.pojo.DnaClassification;
 import org.graalvm.polyglot.Context;
@@ -18,7 +16,8 @@ import org.graalvm.polyglot.Value;
 /**
  * A {@link DnaClassifier} that runs a JavaScript script with GraalJS. The script defines a function
  * {@code classify(occurrence, context, vsearchHits)} that returns {@code {gbifID, classification}},
- * like the sequence classifier ws did.
+ * like the sequence classifier ws did. Only the classification is read: the caller already knows
+ * the gbifID.
  *
  * <p>The arguments and the result cross into the script as JSON, so it sees plain JavaScript
  * objects, as it would in Node with {@code @gbif/dna-lookup}. The script has no access to the host:
@@ -33,12 +32,14 @@ public class JsScriptDnaClassifier implements DnaClassifier {
 
   static final String FUNCTION = "classify";
 
-  // wraps the script function so the arguments and the result are passed as JSON strings
+  // wraps the script function so the arguments are passed as JSON strings and only the
+  // classification of the result is returned, also as a JSON string
   private static final String JSON_ADAPTER =
-      "(f) => (o, c, h) => JSON.stringify(f(JSON.parse(o), JSON.parse(c), JSON.parse(h)) ?? null)";
+      "(f) => (o, c, h) => JSON.stringify("
+          + "f(JSON.parse(o), JSON.parse(c), JSON.parse(h))?.classification ?? null)";
 
-  private static final ObjectMapper MAPPER =
-      new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+  // DnaClassification ignores the fields it doesn't know
+  private static final ObjectMapper MAPPER = new ObjectMapper();
 
   private final Context context;
   private final Value classify;
@@ -98,8 +99,7 @@ public class JsScriptDnaClassifier implements DnaClassifier {
     try {
       String result =
           classify.execute(json(occurrence), json(context), json(vsearchHits)).asString();
-      ScriptResult scriptResult = MAPPER.readValue(result, ScriptResult.class);
-      return scriptResult == null ? null : scriptResult.getClassification();
+      return MAPPER.readValue(result, DnaClassification.class);
     } catch (IOException e) {
       throw new UncheckedIOException("Invalid result of the DNA classification script", e);
     }
@@ -112,12 +112,5 @@ public class JsScriptDnaClassifier implements DnaClassifier {
   @Override
   public void close() {
     context.close();
-  }
-
-  /** What the script returns; the gbifID is echoed but the caller already knows it. */
-  @Data
-  static class ScriptResult {
-    private String gbifID;
-    private DnaClassification classification;
   }
 }

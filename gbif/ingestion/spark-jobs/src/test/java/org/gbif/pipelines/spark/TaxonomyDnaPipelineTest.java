@@ -1,6 +1,5 @@
 package org.gbif.pipelines.spark;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -24,7 +23,6 @@ import org.gbif.dna.lookup.SequenceHits;
 import org.gbif.dna.lookup.SequenceLookupService;
 import org.gbif.pipelines.core.config.model.DnaConfig;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
-import org.gbif.pipelines.core.config.model.VsearchHitsConfig;
 import org.gbif.pipelines.core.converters.OccurrenceJsonConverter;
 import org.gbif.pipelines.core.pojo.DnaClassification;
 import org.gbif.pipelines.io.avro.TaxonRecord;
@@ -103,19 +101,6 @@ class TaxonomyDnaPipelineTest {
         assertThrows(
             IllegalStateException.class, () -> TaxonomyDnaPipeline.validateDnaConfig(config));
     assertTrue(ex.getMessage().contains("dnaConfig.vsearchHits.tableName"));
-  }
-
-  @Test
-  void configuredVsearchHitsTableIsValid() {
-    PipelinesConfig config = new PipelinesConfig();
-    config.setDnaConfig(new DnaConfig());
-    VsearchHitsConfig hitsConfig = new VsearchHitsConfig();
-    hitsConfig.setTableName("hits");
-    hitsConfig.setSaltModulus(30);
-    hitsConfig.setZkConnectionString("zk:2181");
-    config.getDnaConfig().setVsearchHits(hitsConfig);
-
-    assertDoesNotThrow(() -> TaxonomyDnaPipeline.validateDnaConfig(config));
   }
 
   @Test

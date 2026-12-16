@@ -1,5 +1,6 @@
 package org.gbif.pipelines.core.interpreters.core;
 
+import static org.apache.commons.lang3.ObjectUtils.allNull;
 import static org.apache.commons.lang3.StringUtils.*;
 import static org.gbif.api.vocabulary.OccurrenceIssue.TAXON_MATCH_NONE;
 import static org.gbif.pipelines.core.utils.ModelUtils.addIssue;
@@ -68,14 +69,7 @@ public class DnaTaxonomyInterpreter {
     String genus = trimToNull(c.getGenus());
     String species = trimToNull(c.getSpecies());
 
-    if (scientificName == null
-        && kingdom == null
-        && phylum == null
-        && clazz == null
-        && order == null
-        && family == null
-        && genus == null
-        && species == null) {
+    if (allNull(scientificName, kingdom, phylum, clazz, order, family, genus, species)) {
       return null;
     }
 
