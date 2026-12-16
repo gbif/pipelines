@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.gbif.api.vocabulary.OccurrenceIssue;
 import org.gbif.kvs.KeyValueStore;
 import org.gbif.kvs.species.NameUsageMatchRequest;
-import org.gbif.pipelines.core.ws.sequenceclassifier.response.ClassifyOccurrenceResponse;
+import org.gbif.pipelines.core.pojo.DnaClassification;
 import org.gbif.pipelines.io.avro.TaxonRecord;
 import org.gbif.rest.client.species.NameUsageMatchResponse;
 import org.gbif.rest.client.species.NameUsageMatchResponse.Diagnostics;
@@ -21,10 +21,9 @@ class DnaTaxonomyInterpreterTest {
 
   @Test
   void checkDnaClassificationNoMatchAddsIssue() {
-    TaxonRecord testRecord = TaxonRecord.newBuilder().setId("123").build();
+    TaxonRecord testRecord = TaxonRecord.newBuilder().setId("42").build();
 
-    ClassifyOccurrenceResponse.DnaClassification classification =
-        new ClassifyOccurrenceResponse.DnaClassification();
+    DnaClassification classification = new DnaClassification();
     classification.setScientificName(" Panthera leo ");
     classification.setTaxonRank("SPECIES");
     classification.setKingdom("Animalia");
@@ -33,10 +32,6 @@ class DnaTaxonomyInterpreterTest {
     classification.setOrder("Carnivora");
     classification.setFamily("Felidae");
     classification.setGenus("Panthera");
-
-    ClassifyOccurrenceResponse response = new ClassifyOccurrenceResponse();
-    response.setGbifID("42");
-    response.setClassification(classification);
 
     DnaTaxonomyInterpreter.dnaTaxonomyInterpreter(
             new KeyValueStore<>() {
@@ -49,7 +44,7 @@ class DnaTaxonomyInterpreterTest {
               public void close() {}
             },
             NUB_DATASET_KEY.toString())
-        .accept(response, testRecord);
+        .accept(classification, testRecord);
 
     assertNotNull(testRecord.getIssues());
     assertTrue(
@@ -63,13 +58,10 @@ class DnaTaxonomyInterpreterTest {
 
   @Test
   void checkDnaClassificationWithoutKvStoreKeepsChecklistKey() {
-    TaxonRecord testRecord = TaxonRecord.newBuilder().setId("123").build();
-
-    ClassifyOccurrenceResponse response = new ClassifyOccurrenceResponse();
-    response.setGbifID("42");
+    TaxonRecord testRecord = TaxonRecord.newBuilder().setId("42").build();
 
     DnaTaxonomyInterpreter.dnaTaxonomyInterpreter(null, NUB_DATASET_KEY.toString())
-        .accept(response, testRecord);
+        .accept(null, testRecord);
 
     assertEquals("42", testRecord.getId());
     assertEquals(NUB_DATASET_KEY.toString(), testRecord.getDatasetKey());
@@ -78,10 +70,9 @@ class DnaTaxonomyInterpreterTest {
 
   @Test
   void checkDnaClassificationUsesMatchedTaxonResponse() {
-    TaxonRecord testRecord = TaxonRecord.newBuilder().setId("123").build();
+    TaxonRecord testRecord = TaxonRecord.newBuilder().setId("42").build();
 
-    ClassifyOccurrenceResponse.DnaClassification classification =
-        new ClassifyOccurrenceResponse.DnaClassification();
+    DnaClassification classification = new DnaClassification();
     classification.setScientificName(" Panthera leo ");
     classification.setTaxonRank("SPECIES");
     classification.setKingdom("Animalia");
@@ -90,10 +81,6 @@ class DnaTaxonomyInterpreterTest {
     classification.setOrder("Carnivora");
     classification.setFamily("Felidae");
     classification.setGenus("Panthera");
-
-    ClassifyOccurrenceResponse response = new ClassifyOccurrenceResponse();
-    response.setGbifID("42");
-    response.setClassification(classification);
 
     NameUsageMatchResponse match = new NameUsageMatchResponse();
     match.setUsage(
@@ -130,7 +117,7 @@ class DnaTaxonomyInterpreterTest {
               public void close() {}
             },
             NUB_DATASET_KEY.toString())
-        .accept(response, testRecord);
+        .accept(classification, testRecord);
 
     assertNotNull(testRecord.getUsage());
     assertEquals("Panthera leo", testRecord.getUsage().getName());
@@ -144,11 +131,10 @@ class DnaTaxonomyInterpreterTest {
     assertEquals(NUB_DATASET_KEY.toString(), testRecord.getDatasetKey());
   }
 
-  /** The species of the classifier is sent to the name matching like the other ranks. */
+  /** The species of the classification is sent to the name matching like the other ranks. */
   @Test
   void speciesIsSentToTheNameMatching() {
-    ClassifyOccurrenceResponse.DnaClassification classification =
-        new ClassifyOccurrenceResponse.DnaClassification();
+    DnaClassification classification = new DnaClassification();
     classification.setGenus("Panthera");
     classification.setSpecies(" Panthera leo ");
 
@@ -164,8 +150,7 @@ class DnaTaxonomyInterpreterTest {
   /** A classification with only the species has something to match on. */
   @Test
   void onlySpeciesIsEnoughToMatch() {
-    ClassifyOccurrenceResponse.DnaClassification classification =
-        new ClassifyOccurrenceResponse.DnaClassification();
+    DnaClassification classification = new DnaClassification();
     classification.setSpecies("Panthera leo");
 
     NameUsageMatchRequest request =
@@ -180,7 +165,7 @@ class DnaTaxonomyInterpreterTest {
   void emptyClassificationHasNothingToMatch() {
     assertNull(
         DnaTaxonomyInterpreter.createNameUsageMatchRequest(
-            new ClassifyOccurrenceResponse.DnaClassification(), NUB_DATASET_KEY.toString()));
+            new DnaClassification(), NUB_DATASET_KEY.toString()));
   }
 
   /** Never called: a blank classification has nothing to look up. */
@@ -196,12 +181,9 @@ class DnaTaxonomyInterpreterTest {
       };
 
   private static TaxonRecord interpretBlankClassification(String checklistKey) {
-    ClassifyOccurrenceResponse response = new ClassifyOccurrenceResponse();
-    response.setGbifID("42");
-    response.setClassification(new ClassifyOccurrenceResponse.DnaClassification());
     TaxonRecord taxonRecord = TaxonRecord.newBuilder().setId("42").build();
     DnaTaxonomyInterpreter.dnaTaxonomyInterpreter(NO_CALLS_KVS, checklistKey)
-        .accept(response, taxonRecord);
+        .accept(new DnaClassification(), taxonRecord);
     return taxonRecord;
   }
 

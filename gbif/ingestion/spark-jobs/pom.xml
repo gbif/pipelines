@@ -604,6 +604,30 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- the vsearch hits of the DNA taxonomy -->
+        <dependency>
+            <groupId>org.gbif.dna</groupId>
+            <artifactId>gbif-dna-lookup</artifactId>
+            <exclusions>
+                <!-- the job already has the unshaded hbase-client -->
+                <exclusion>
+                    <groupId>org.apache.hbase</groupId>
+                    <artifactId>hbase-shaded-client</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
+        <!-- GraalJS, to run the DNA classification script -->
+        <dependency>
+            <groupId>org.graalvm.polyglot</groupId>
+            <artifactId>polyglot</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.graalvm.polyglot</groupId>
+            <artifactId>js-community</artifactId>
+            <type>pom</type>
+        </dependency>
+
         <!-- HBase MapReduce integration - needed for Fragmenter -->
         <dependency>
             <groupId>org.apache.hbase</groupId>

@@ -8,7 +8,12 @@ import org.apache.hadoop.hbase.HBaseTestingUtility;
 import org.apache.hadoop.hbase.TableName;
 import org.apache.hadoop.hbase.client.Connection;
 import org.apache.hadoop.hbase.client.ConnectionFactory;
+import org.apache.hadoop.hbase.client.Put;
+import org.apache.hadoop.hbase.client.Table;
 import org.apache.hadoop.hbase.util.Bytes;
+import org.gbif.dna.core.SequenceProcessor;
+import org.gbif.dna.core.hbase.ModulusSalt;
+import org.gbif.dna.core.hbase.VsearchHitsTable;
 import org.gbif.pipelines.keygen.config.KeygenConfig;
 import org.junit.rules.ExternalResource;
 
@@ -36,6 +41,20 @@ public class HbaseServer extends ExternalResource {
   private static final byte[] COUNTER_CF = Bytes.toBytes(COUNTER_CF_NAME);
   private static final TableName OCCURRENCE_TABLE = TableName.valueOf(CFG.getOccurrenceTable());
 
+  /** The vsearch hits read by the DNA taxonomy, as written by VsearchHitsHBaseJob. */
+  public static final String VSEARCH_HITS_TABLE = "test_dna_vsearch_hits";
+
+  public static final int VSEARCH_HITS_SALT_MODULUS = 3;
+
+  /** The sequence of the DNA test occurrences, which has vsearch hits. */
+  public static final String DNA_SEQUENCE = "ACGTACGTACGTACGTACGT";
+
+  private static final String VSEARCH_HITS =
+      "[{\"hitRank\":1,\"identity\":99.2,\"ID\":\"test-hit-1\",\"scientificName\":\"Panthera"
+          + " leo\",\"taxonRank\":\"species\",\"kingdom\":\"Animalia\",\"phylum\":\"Chordata\","
+          + "\"class\":\"Mammalia\",\"order\":\"Carnivora\",\"family\":\"Felidae\",\"genus\":"
+          + "\"Panthera\",\"species\":\"Panthera leo\"}]";
+
   private static final HBaseTestingUtility TEST_UTIL = new HBaseTestingUtility();
 
   private Connection connection = null;
@@ -60,9 +79,23 @@ public class HbaseServer extends ExternalResource {
     TEST_UTIL.createTable(LOOKUP_TABLE, CF);
     TEST_UTIL.createTable(COUNTER_TABLE, COUNTER_CF);
     TEST_UTIL.createTable(OCCURRENCE_TABLE, CF);
+    createVsearchHitsTable();
 
     connection = ConnectionFactory.createConnection(TEST_UTIL.getConfiguration());
     zkQuorum = TEST_UTIL.getZooKeeperWatcher().getQuorum();
+  }
+
+  private static void createVsearchHitsTable() throws IOException {
+    byte[] cf = Bytes.toBytes(VsearchHitsTable.COLUMN_FAMILY);
+    String sequenceId =
+        new SequenceProcessor().processOneSequence(DNA_SEQUENCE).nucleotideSequenceID();
+    try (Table table = TEST_UTIL.createTable(TableName.valueOf(VSEARCH_HITS_TABLE), cf)) {
+      Put put = new Put(new ModulusSalt(VSEARCH_HITS_SALT_MODULUS).salt(sequenceId));
+      put.addColumn(cf, Bytes.toBytes(VsearchHitsTable.HIT_COUNT), Bytes.toBytes("1"));
+      put.addColumn(cf, Bytes.toBytes(VsearchHitsTable.HITS), Bytes.toBytes(VSEARCH_HITS));
+      put.addColumn(cf, Bytes.toBytes(VsearchHitsTable.UDB_VERSION), Bytes.toBytes("test-udb"));
+      table.put(put);
+    }
   }
 
   @SneakyThrows

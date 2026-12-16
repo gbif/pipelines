@@ -116,7 +116,7 @@ public class OccurrenceInterpretationTest extends MockedServicesTest {
     assert testRootUrl != null;
     String testResourcesRoot = testRootUrl.getFile();
     PipelinesConfig config = loadConfig(testResourcesRoot + "/pipelines.yaml");
-    config.getDnaConfig().setEnableDnaTaxonInterpretation(true);
+    enableDnaTaxonomy(config);
 
     FileSystem fileSystem = getFileSystem(spark, config);
     OccurrenceInterpretationPipeline.runInterpretation(
@@ -139,7 +139,9 @@ public class OccurrenceInterpretationTest extends MockedServicesTest {
     assertEquals(
         Set.copyOf(checklistKeys),
         JsonPath.<Map<String, Object>>read(json, "$.classifications").keySet());
-    assertEquals("Classified from 1 sequence", JsonPath.read(json, "$.dnaClassifications.remarks"));
+    assertEquals(
+        "Best vsearch hit test-hit-1 with 99.2% identity",
+        JsonPath.read(json, "$.dnaClassifications.remarks"));
     assertEquals(
         "Panthera leo (Linnaeus, 1758)",
         JsonPath.read(
@@ -190,7 +192,7 @@ public class OccurrenceInterpretationTest extends MockedServicesTest {
     generateMinimalDnaVerbatimParquet(basePath, testUuid, attempt);
 
     PipelinesConfig config = loadConfig(basePath + "/pipelines.yaml");
-    config.getDnaConfig().setEnableDnaTaxonInterpretation(true);
+    enableDnaTaxonomy(config);
     String col = Constants.COL_DATASET_KEY.toString();
     String nub = Constants.NUB_DATASET_KEY.toString();
     config.getDnaConfig().setChecklistKeys(List.of(col, nub));
@@ -209,9 +211,10 @@ public class OccurrenceInterpretationTest extends MockedServicesTest {
         Set.of(col, nub), hdfsRow.getJavaMap(hdfsRow.fieldIndex("dnaclassifications")).keySet());
   }
 
-  /** A missing classifier ws fails before interpreting anything, not after the transforms. */
+  /** A missing vsearch hits table fails before interpreting anything, not after the transforms. */
   @Test
-  public void testDnaTaxonInterpretationWithoutWsFailsBeforeInterpreting() throws Exception {
+  public void testDnaTaxonInterpretationWithoutVsearchHitsFailsBeforeInterpreting()
+      throws Exception {
     String testUuid = "d3b1f8e5-69c2-4a7f-b4da-2e8f6c9a3b71";
     int attempt = 1;
     String basePath = getClass().getResource("/").getFile();
@@ -220,8 +223,8 @@ public class OccurrenceInterpretationTest extends MockedServicesTest {
     generateMinimalDnaVerbatimParquet(basePath, testUuid, attempt);
 
     PipelinesConfig config = loadConfig(basePath + "/pipelines.yaml");
-    config.getDnaConfig().setEnableDnaTaxonInterpretation(true);
-    config.getDnaConfig().setSequenceClassifierWsConfig(null);
+    enableDnaTaxonomy(config);
+    config.getDnaConfig().setVsearchHits(null);
     FileSystem fileSystem = getFileSystem(spark, config);
 
     assertThrows(
@@ -236,6 +239,15 @@ public class OccurrenceInterpretationTest extends MockedServicesTest {
                 .resolve(testUuid)
                 .resolve(String.valueOf(attempt))
                 .resolve(Directories.SIMPLE_OCCURRENCE)));
+  }
+
+  /**
+   * Enables the DNA taxonomy, reading the vsearch hits from the HBase mini-cluster. Its quorum is
+   * set here, as the config yaml can be written before the cluster starts.
+   */
+  private static void enableDnaTaxonomy(PipelinesConfig config) {
+    config.getDnaConfig().setEnableDnaTaxonInterpretation(true);
+    config.getDnaConfig().getVsearchHits().setZkConnectionString(HBASE_SERVER.getZkQuorum());
   }
 
   private void checkJsonOutputs(String outputFile, String testUuid, int attempt) throws Exception {
@@ -897,7 +909,7 @@ public class OccurrenceInterpretationTest extends MockedServicesTest {
 
     Map<String, List<Map<String, String>>> extensions = new HashMap<>();
     Map<String, String> dnaTerms = new HashMap<>();
-    dnaTerms.put(GbifDnaTerm.dna_sequence.qualifiedName(), "ACGTACGTACGTACGTACGT");
+    dnaTerms.put(GbifDnaTerm.dna_sequence.qualifiedName(), HbaseServer.DNA_SEQUENCE);
     extensions.put("http://rs.gbif.org/terms/1.0/DNADerivedData", List.of(dnaTerms));
     er.setExtensions(extensions);
 

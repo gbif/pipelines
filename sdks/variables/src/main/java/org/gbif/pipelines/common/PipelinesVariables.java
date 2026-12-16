@@ -140,11 +140,11 @@ public class PipelinesVariables {
     public static final String TEMPORAL_RECORDS_COUNT = "temporalRecordsCount";
     public static final String LOCATION_RECORDS_COUNT = "locationRecordsCount";
     public static final String TAXON_RECORDS_COUNT = "taxonRecordsCount";
-    // occurrences classified by the DNA sequence classifier, and the ones whose classification
-    // failed
+    // occurrences classified from the vsearch hits of their sequences, and the ones whose
+    // classification failed
     public static final String DNA_TAXON_RECORDS_COUNT = "dnaTaxonRecordsCount";
     public static final String DNA_TAXON_FAILED_RECORDS_COUNT = "dnaTaxonFailedRecordsCount";
-    // occurrences sent to the DNA sequence classifier that got no result back
+    // occurrences with none of their sequences in the vsearch hits table
     public static final String DNA_TAXON_MISSING_RECORDS_COUNT = "dnaTaxonMissingRecordsCount";
     public static final String DNA_TAXON_NO_CLASSIFICATION_RECORDS_COUNT =
         "dnaTaxonNoClassificationRecordsCount";

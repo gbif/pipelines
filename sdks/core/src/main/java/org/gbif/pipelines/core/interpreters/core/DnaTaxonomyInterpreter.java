@@ -9,13 +9,13 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.gbif.kvs.KeyValueStore;
 import org.gbif.kvs.species.NameUsageMatchRequest;
-import org.gbif.pipelines.core.ws.sequenceclassifier.response.ClassifyOccurrenceResponse;
+import org.gbif.pipelines.core.pojo.DnaClassification;
 import org.gbif.pipelines.io.avro.TaxonRecord;
 import org.gbif.rest.client.species.NameUsageMatchResponse;
 
 /**
  * Counterpart of {@link TaxonomyInterpreter} for DNA assisted classification: the name usage match
- * request is built from the sequence classifier result instead of from an ExtendedRecord. Lives in
+ * request is built from the {@link DnaClassification} instead of from an ExtendedRecord. Lives in
  * the same package to reuse the protected {@link TaxonomyInterpreter#createTaxonRecord}, so the
  * matching, no-match handling and issues are exactly the same.
  */
@@ -23,13 +23,13 @@ import org.gbif.rest.client.species.NameUsageMatchResponse;
 public class DnaTaxonomyInterpreter {
 
   /**
-   * Interprets the taxonomy of a {@link ClassifyOccurrenceResponse} into the {@link TaxonRecord}.
+   * Interprets the taxonomy of a {@link DnaClassification} into the {@link TaxonRecord}. The
+   * classification can be null when the occurrence has none. The id of the record is set by the
+   * caller, as the classification doesn't have it.
    */
-  public static BiConsumer<ClassifyOccurrenceResponse, TaxonRecord> dnaTaxonomyInterpreter(
+  public static BiConsumer<DnaClassification, TaxonRecord> dnaTaxonomyInterpreter(
       KeyValueStore<NameUsageMatchRequest, NameUsageMatchResponse> kvStore, String checklistKey) {
-    return (result, tr) -> {
-      // The ws echoes the gbifID of the occurrence it was given
-      tr.setId(result.getGbifID());
+    return (classification, tr) -> {
       // set before the kvStore check, so the record is still indexed with the checklist it was
       // interpreted against (dnaChecklistKey)
       tr.setDatasetKey(checklistKey);
@@ -38,10 +38,9 @@ public class DnaTaxonomyInterpreter {
         return;
       }
 
-      NameUsageMatchRequest request =
-          createNameUsageMatchRequest(result.getClassification(), checklistKey);
+      NameUsageMatchRequest request = createNameUsageMatchRequest(classification, checklistKey);
 
-      // No valid sequences, no match, or the ws failed for this occurrence: nothing to look up,
+      // No classification or an empty one: nothing to look up,
       // represented like a name matching without a match
       if (request == null) {
         addIssue(tr, TAXON_MATCH_NONE);
@@ -55,7 +54,7 @@ public class DnaTaxonomyInterpreter {
 
   /** Returns null if the classification has nothing to match on. */
   static NameUsageMatchRequest createNameUsageMatchRequest(
-      ClassifyOccurrenceResponse.DnaClassification c, String checklistKey) {
+      DnaClassification c, String checklistKey) {
     if (c == null) {
       return null;
     }

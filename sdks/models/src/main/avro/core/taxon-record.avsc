@@ -177,7 +177,7 @@
     "fields" : [
       {"name" : "id", "type" : ["null", "string"], "default" : null, "doc":"Pipelines identifier"},
       {"name" : "created", "type": ["null", "long"], "default" : null, "doc":"The timestamp the record was created"},
-      {"name" : "remarks", "type" : ["null", "string"], "default" : null, "doc":"Remarks of the sequence classifier, common to all the checklists"},
+      {"name" : "remarks", "type" : ["null", "string"], "default" : null, "doc":"Remarks of the DNA classification, common to all the checklists"},
       {"name" : "taxonRecords", "type" : { "type" : "array", "items" : "TaxonRecord" }, "default": [] }
     ]
   }

@@ -11,7 +11,7 @@ import java.util.Map;
 import org.gbif.pipelines.core.config.model.DnaConfig;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.config.model.VocabularyConfig;
-import org.gbif.pipelines.core.config.model.WsConfig;
+import org.gbif.pipelines.core.config.model.VsearchHitsConfig;
 
 public class TestConfigUtil {
 
@@ -23,7 +23,6 @@ public class TestConfigUtil {
       int namematchingPort,
       int geocodePort,
       int grscicollPort,
-      int sequenceClassifierPort,
       String outConfigFilePath)
       throws IOException {
 
@@ -53,9 +52,11 @@ public class TestConfigUtil {
       config.getKeygen().setZkConnectionString(zkConnectionString);
 
       DnaConfig dnaConfig = new DnaConfig();
-      WsConfig dnaWsConfig = new WsConfig();
-      dnaWsConfig.setWsUrl("http://localhost:" + sequenceClassifierPort);
-      dnaConfig.setSequenceClassifierWsConfig(dnaWsConfig);
+      VsearchHitsConfig vsearchHits = new VsearchHitsConfig();
+      // the quorum is only known once the HBase mini-cluster is running, see enableDnaTaxonomy
+      vsearchHits.setTableName(HbaseServer.VSEARCH_HITS_TABLE);
+      vsearchHits.setSaltModulus(HbaseServer.VSEARCH_HITS_SALT_MODULUS);
+      dnaConfig.setVsearchHits(vsearchHits);
       config.setDnaConfig(dnaConfig);
 
       VocabularyConfig vocabularyConfig = new VocabularyConfig();

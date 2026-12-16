@@ -1,0 +1,73 @@
+{
+  "nucleotideSequenceID": "94f677d404ce687adf9db5575b25d4d9",
+  "hitCount": 4,
+  "udbVersion": "gbif_dna_taxonomy_annotation-20261202",
+  "vsearchVersion": "2.32.0_linux_x86_64",
+  "runTs": "2026-12-09T09:59:17.086Z",
+  "hits": [
+    {
+      "hitRank": 1,
+      "identity": 97.4,
+      "alnLen": 190,
+      "mismatches": 4,
+      "gapOpens": 1,
+      "qcov": 100.0,
+      "tcov": 35.2,
+      "ID": "SH0070198.10FU",
+      "accessionNumber": "UDB07353302",
+      "scientificName": "Spadicoides",
+      "taxonRank": "genus",
+      "higherClassification": "Fungi;Ascomycota;Sordariomycetes;Xenospadicoidales;Xenospadicoidaceae;Spadicoides",
+      "dataset": "unite_its",
+      "targetGene": "its_region",
+      "kingdom": "Fungi",
+      "phylum": "Ascomycota",
+      "class": "Sordariomycetes",
+      "order": "Xenospadicoidales",
+      "family": "Xenospadicoidaceae",
+      "genus": "Spadicoides"
+    },
+    {
+      "hitRank": 2,
+      "identity": 96.8,
+      "ID": "SH1186878.10FU",
+      "accessionNumber": "KY931802",
+      "scientificName": "Spadicoides_hyalostoma",
+      "taxonRank": "species",
+      "kingdom": "Fungi",
+      "phylum": "Ascomycota",
+      "class": "Sordariomycetes",
+      "order": "Xenospadicoidales",
+      "family": "Xenospadicoidaceae",
+      "genus": "Spadicoides",
+      "species": "Spadicoides_hyalostoma"
+    },
+    {
+      "hitRank": 4,
+      "target": "SH0070195.10FU|UDB0420663||||||||||||unite_its|its_region||||||||",
+      "identity": 95.5,
+      "alnLen": 178,
+      "mismatches": 8,
+      "gapOpens": 0,
+      "qcov": 94.2,
+      "tcov": 33.9,
+      "qilo": 12,
+      "qihi": 189,
+      "tilo": 1,
+      "tihi": 178,
+      "ID": "SH0070195.10FU",
+      "accessionNumber": "UDB0420663",
+      "dataset": "unite_its",
+      "targetGene": "its_region"
+    },
+    {
+      "hitRank": 5,
+      "identity": 95.2,
+      "ID": "SH0070184.10FU",
+      "scientificName": "Spadicoides",
+      "taxonRank": "genus",
+      "kingdom": "Fungi",
+      "genus": "Spadicoides"
+    }
+  ]
+}

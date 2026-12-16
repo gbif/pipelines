@@ -22,9 +22,10 @@ import com.google.common.collect.Iterators;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import lombok.SneakyThrows;
@@ -32,27 +33,37 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.apache.logging.log4j.ThreadContext;
+import org.apache.spark.TaskContext;
 import org.apache.spark.api.java.function.MapPartitionsFunction;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.SaveMode;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.util.LongAccumulator;
+import org.apache.spark.util.TaskCompletionListener;
+import org.gbif.dna.lookup.LookupResponse;
+import org.gbif.dna.lookup.SequenceHits;
+import org.gbif.dna.lookup.SequenceLookupService;
 import org.gbif.pipelines.common.PipelinesVariables;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.converters.OccurrenceJsonConverter;
-import org.gbif.pipelines.core.ws.sequenceclassifier.SequenceClassifierServiceClient;
-import org.gbif.pipelines.core.ws.sequenceclassifier.request.ClassifyOccurrenceRequest;
-import org.gbif.pipelines.core.ws.sequenceclassifier.response.ClassifyOccurrenceResponse;
+import org.gbif.pipelines.core.pojo.DnaClassification;
 import org.gbif.pipelines.io.avro.*;
+import org.gbif.pipelines.spark.dna.DnaClassifier;
+import org.gbif.pipelines.spark.dna.DnaOccurrence;
 import org.gbif.pipelines.spark.pojo.Occurrence;
 import org.gbif.pipelines.spark.util.MapperUtil;
 import org.gbif.pipelines.transform.factory.MultiTaxonomyKVSFactory;
+import org.gbif.pipelines.transform.factory.VsearchHitsLookupFactory;
 
 /**
  * The DNA taxonomy interpretation, run by {@link OccurrenceInterpretationPipeline}, also to rerun
  * it for a dataset with the DNA_TAXONOMY interpret type, and by {@link
  * FullDnaTaxonomyRefreshPipeline} for all the datasets with DNA derived data.
+ *
+ * <p>For each occurrence with valid sequences, it reads the vsearch hits of its sequences from
+ * HBase with gbif-dna-lookup, classifies the occurrence from them with the {@link DnaClassifier}
+ * and matches the classification against the DNA checklists.
  */
 @Slf4j
 public class TaxonomyDnaPipeline {
@@ -63,20 +74,18 @@ public class TaxonomyDnaPipeline {
   public static final String METRICS_FILENAME = "dna-taxonomy.yml";
 
   /** The remarks when the classifier returns no classification, as it doesn't say why. */
-  static final String NO_CLASSIFICATION_REMARKS = "No sequences matched in the classifier";
+  static final String NO_CLASSIFICATION_REMARKS = "No classification from the vsearch hits";
+
+  /** The context given to the classifier; its fields are still to be decided. */
+  static final Map<String, Object> CLASSIFIER_CONTEXT = Map.of();
 
   /**
-   * Checks the configuration needed by the DNA taxonomy on the driver, so a missing setting fails
-   * before running any Spark task, with a clear message.
+   * Checks the configuration needed by the DNA taxonomy on the driver, so a missing setting or a
+   * broken classifier fails before running any Spark task, with a clear message.
    */
   static void validateDnaConfig(PipelinesConfig config) {
-    if (config.getDnaConfig() == null
-        || config.getDnaConfig().getSequenceClassifierWsConfig() == null
-        || config.getDnaConfig().getSequenceClassifierWsConfig().getWsUrl() == null) {
-      throw new IllegalStateException(
-          "The DNA taxonomy needs the sequence classifier ws: set"
-              + " dnaConfig.sequenceClassifierWsConfig.wsUrl in the pipelines config");
-    }
+    VsearchHitsLookupFactory.validate(config);
+    DnaClassifier.create().close();
   }
 
   public static Dataset<Occurrence> runDnaTaxonomy(
@@ -129,7 +138,8 @@ public class TaxonomyDnaPipeline {
           failed.value());
     }
     if (missing.value() > 0) {
-      log.warn("The DNA classifier returned no result for {} occurrences", missing.value());
+      log.warn(
+          "The vsearch hits table has none of the sequences of {} occurrences", missing.value());
     }
 
     // replace directories. delete and rename return false instead of throwing, so the run must fail
@@ -160,8 +170,8 @@ public class TaxonomyDnaPipeline {
   }
 
   /**
-   * Classifies the occurrences that have DNA sequences, calling the ws in batches and adds the
-   * result to the existing {@link Occurrence} record.
+   * Classifies the occurrences that have DNA sequences, looking up their vsearch hits in batches,
+   * and adds the result to the existing {@link Occurrence} record.
    */
   private static void runDnaTaxonomyTransform(
       PipelinesConfig config,
@@ -177,13 +187,17 @@ public class TaxonomyDnaPipeline {
         input.mapPartitions(
             (MapPartitionsFunction<Occurrence, Occurrence>)
                 occurrenceIterator -> {
-                  // created here because they are not serializable
-                  SequenceClassifierServiceClient client =
-                      SequenceClassifierServiceClient.create(
-                          config.getDnaConfig().getSequenceClassifierWsConfig());
+                  // one lookup per JVM, its HBase connection is thread-safe
+                  SequenceLookupService sequenceLookupService =
+                      VsearchHitsLookupFactory.getService(config);
+
+                  // created here because they are not serializable. The classifier doesn't
+                  // need to be thread-safe either, so each partition has its own
+                  DnaClassifier classifier = DnaClassifier.create();
+                  closeWhenTheTaskEnds(classifier);
 
                   // one interpreter per checklist to match the DNA-assisted classifications against
-                  List<BiConsumer<ClassifyOccurrenceResponse, TaxonRecord>> taxonomyInterpreters =
+                  List<BiConsumer<DnaClassification, TaxonRecord>> taxonomyInterpreters =
                       new ArrayList<>();
                   for (String checklistKey : getDnaChecklistKeys(config)) {
                     taxonomyInterpreters.add(
@@ -200,7 +214,8 @@ public class TaxonomyDnaPipeline {
                           partition ->
                               interpretOccurrenceDnaTaxon(
                                       partition,
-                                      client,
+                                      sequenceLookupService,
+                                      classifier,
                                       taxonomyInterpreters,
                                       datasetKey,
                                       classified,
@@ -214,6 +229,17 @@ public class TaxonomyDnaPipeline {
     output.write().mode(SaveMode.Overwrite).parquet(outputPath + "/" + DNA_TAXON_TEMP);
   }
 
+  /**
+   * The partition iterator is consumed after mapPartitions returns, so the classifier is closed
+   * when the task ends, not before.
+   */
+  private static void closeWhenTheTaskEnds(DnaClassifier classifier) {
+    TaskContext taskContext = TaskContext.get();
+    if (taskContext != null) {
+      taskContext.addTaskCompletionListener((TaskCompletionListener) context -> classifier.close());
+    }
+  }
+
   /** The configured DNA checklists, or the default taxonomy if none is configured. */
   static List<String> getDnaChecklistKeys(PipelinesConfig config) {
     List<String> checklistKeys = config.getDnaConfig().getChecklistKeys();
@@ -224,72 +250,117 @@ public class TaxonomyDnaPipeline {
 
   /**
    * Sets dnaTaxon on the occurrences of the group that have sequences. The dnaTaxon of a previous
-   * run is always replaced, so the occurrences without a result in this run end up without it. The
-   * DNA classification is an enrichment, like the name matching: if it fails, the error is logged,
-   * counted as failed and the occurrences are kept without it. The occurrences the classifier
-   * returns no result for are counted as missing, and the ones it returns without a classification
-   * (no sequence matched) are counted apart, as they are also counted as classified.
+   * run is always replaced, so the occurrences without a result in this run end up without it.
+   *
+   * <p>The vsearch hits of the whole group are read with one lookup. The DNA classification is an
+   * enrichment, like the name matching: if the lookup fails, the error is logged, the whole group
+   * is counted as failed and kept without it; if the classifier or the matching fails for an
+   * occurrence, only that occurrence is. The occurrences whose sequences are all missing from the
+   * vsearch hits table are counted as missing, as they haven't been searched yet. The ones the
+   * classifier returns no classification for are counted apart, as they are also counted as
+   * classified.
    */
   @SneakyThrows
   static List<Occurrence> interpretOccurrenceDnaTaxon(
       List<Occurrence> occurrencePartition,
-      SequenceClassifierServiceClient client,
-      List<BiConsumer<ClassifyOccurrenceResponse, TaxonRecord>> taxonomyInterpreters,
+      SequenceLookupService sequenceLookupService,
+      DnaClassifier classifier,
+      List<BiConsumer<DnaClassification, TaxonRecord>> taxonomyInterpreters,
       String datasetKey,
       LongAccumulator classified,
       LongAccumulator failed,
       LongAccumulator missing,
       LongAccumulator noClassification) {
 
-    List<ClassifyOccurrenceRequest> requests = new ArrayList<>();
-    List<Occurrence> occurrencesRequested = new ArrayList<>();
+    // the occurrences to classify, by gbifID, which links them to their DnaOccurrence
+    Map<String, Occurrence> occurrencesById = new HashMap<>();
+    List<DnaOccurrence> dnaOccurrences = new ArrayList<>();
+    Set<String> sequenceIds = new LinkedHashSet<>();
     for (Occurrence occurrence : occurrencePartition) {
       // a rerun replaces the classification of a previous run, also when it gets none now
       occurrence.setDnaTaxon(null);
-      ClassifyOccurrenceRequest request = toClassifyOccurrenceRequest(occurrence);
-      if (request != null) { // nothing to classify: don't spend a ws call on it
-        requests.add(request);
-        occurrencesRequested.add(occurrence);
+      DnaOccurrence dnaOccurrence = toDnaOccurrence(occurrence);
+      if (dnaOccurrence != null) { // nothing to classify: don't look it up
+        occurrencesById.put(dnaOccurrence.getGbifID(), occurrence);
+        dnaOccurrences.add(dnaOccurrence);
+        dnaOccurrence
+            .getNucleotideSequence()
+            .forEach(s -> sequenceIds.add(s.getNucleotideSequenceID()));
       }
     }
 
-    if (!requests.isEmpty()) {
-      Map<String, DnaTaxonRecord> taxaById;
-      Set<String> noClassificationIds = new HashSet<>();
+    if (dnaOccurrences.isEmpty()) {
+      return occurrencePartition;
+    }
+
+    Map<String, SequenceHits> hitsById;
+    try {
+      hitsById = lookupHits(sequenceLookupService, sequenceIds);
+    } catch (Exception ex) {
+      log.error(
+          "The vsearch hits lookup failed for {} occurrences of dataset {}, kept without the DNA"
+              + " classification",
+          dnaOccurrences.size(),
+          datasetKey,
+          ex);
+      failed.add(dnaOccurrences.size());
+      return occurrencePartition;
+    }
+
+    for (DnaOccurrence dnaOccurrence : dnaOccurrences) {
+      Occurrence occurrence = occurrencesById.get(dnaOccurrence.getGbifID());
+
+      List<SequenceHits> vsearchHits =
+          dnaOccurrence.getNucleotideSequence().stream()
+              .map(s -> hitsById.get(s.getNucleotideSequenceID()))
+              .filter(Objects::nonNull)
+              .distinct()
+              .toList();
+      if (vsearchHits.isEmpty()) {
+        missing.add(1);
+        continue;
+      }
+
       try {
-        taxaById =
-            classifyAndInterpret(client, taxonomyInterpreters, requests, noClassificationIds);
+        DnaClassification classification =
+            classifier.classify(dnaOccurrence, CLASSIFIER_CONTEXT, vsearchHits);
+        occurrence.setDnaTaxon(
+            MAPPER.writeValueAsString(
+                toDnaTaxonRecord(occurrence.getId(), classification, taxonomyInterpreters)));
+        classified.add(1);
+        if (classification == null) {
+          noClassification.add(1);
+        }
       } catch (Exception ex) {
         log.error(
-            "DNA classification failed for {} occurrences of dataset {}, kept without it",
-            requests.size(),
+            "DNA classification failed for occurrence {} of dataset {}, kept without it",
+            occurrence.getId(),
             datasetKey,
             ex);
-        failed.add(requests.size());
-        return occurrencePartition;
+        failed.add(1);
       }
-      long classifiedCount = 0;
-      long noClassificationCount = 0;
-      for (Occurrence occurrence : occurrencesRequested) {
-        DnaTaxonRecord taxon = taxaById.get(occurrence.getId());
-        if (taxon != null) {
-          occurrence.setDnaTaxon(MAPPER.writeValueAsString(taxon));
-          classifiedCount++;
-          if (noClassificationIds.contains(occurrence.getId())) {
-            noClassificationCount++;
-          }
-        }
-      }
-      classified.add(classifiedCount);
-      noClassification.add(noClassificationCount);
-      missing.add(occurrencesRequested.size() - classifiedCount);
     }
     return occurrencePartition;
   }
 
-  /** Returns null if the occurrence has no valid nucleotide sequences. */
+  /** The hits of the sequences found in the vsearch hits table, by nucleotideSequenceID. */
+  private static Map<String, SequenceHits> lookupHits(
+      SequenceLookupService sequenceLookupService, Set<String> sequenceIds) {
+    Map<String, SequenceHits> hitsById = new HashMap<>(sequenceIds.size());
+    for (LookupResponse response : sequenceLookupService.byIds(List.copyOf(sequenceIds))) {
+      if (response.found() && response.hits() != null) {
+        hitsById.put(response.nucleotideSequenceID(), response.hits());
+      }
+    }
+    return hitsById;
+  }
+
+  /**
+   * Returns null if the occurrence has no valid nucleotide sequences: a non-empty sequence, not
+   * flagged as invalid, with the nucleotideSequenceID its vsearch hits are stored under.
+   */
   @SneakyThrows
-  static ClassifyOccurrenceRequest toClassifyOccurrenceRequest(Occurrence record) {
+  static DnaOccurrence toDnaOccurrence(Occurrence record) {
     if (record.getDnaDerivedData() == null) {
       return null;
     }
@@ -299,14 +370,14 @@ public class TaxonomyDnaPipeline {
       return null;
     }
 
-    // Same rule as the ws: non-empty sequence and not flagged as invalid
-    List<ClassifyOccurrenceRequest.NucleotideSequence> sequences = new ArrayList<>();
+    List<DnaOccurrence.NucleotideSequence> sequences = new ArrayList<>();
     for (DnaDerivedData item : dna.getDnaDerivedDataItems()) {
       boolean hasSequence = item.getSequence() != null && !item.getSequence().isEmpty();
-      // avoid sending invalid sequences to minimize the ws calls
-      if (hasSequence && !Boolean.TRUE.equals(item.getInvalid())) {
+      boolean hasId =
+          item.getNucleotideSequenceID() != null && !item.getNucleotideSequenceID().isEmpty();
+      if (hasSequence && hasId && !Boolean.TRUE.equals(item.getInvalid())) {
         sequences.add(
-            new ClassifyOccurrenceRequest.NucleotideSequence(
+            new DnaOccurrence.NucleotideSequence(
                 item.getNucleotideSequenceID(), item.getSequence(), item.getInvalid()));
       }
     }
@@ -314,7 +385,7 @@ public class TaxonomyDnaPipeline {
       return null;
     }
 
-    ClassifyOccurrenceRequest occurrence = new ClassifyOccurrenceRequest();
+    DnaOccurrence occurrence = new DnaOccurrence();
     occurrence.setGbifID(record.getId());
     occurrence.setNucleotideSequence(sequences);
 
@@ -331,49 +402,27 @@ public class TaxonomyDnaPipeline {
   }
 
   /**
-   * Classifies the batch and matches each result against every DNA checklist. The records are keyed
-   * by the gbifID echoed by the classifier, the results without it are ignored. The gbifIDs of the
-   * results without a classification are added to noClassificationIds.
+   * Matches the classification against every DNA checklist. The remarks of the classifier are
+   * common to all the checklists.
    */
-  private static Map<String, DnaTaxonRecord> classifyAndInterpret(
-      SequenceClassifierServiceClient client,
-      List<BiConsumer<ClassifyOccurrenceResponse, TaxonRecord>> taxonomyInterpreters,
-      List<ClassifyOccurrenceRequest> batch,
-      Set<String> noClassificationIds) {
-
-    List<ClassifyOccurrenceResponse> results = client.classifyBatch(batch);
-
-    Map<String, DnaTaxonRecord> records = new HashMap<>(batch.size());
-    for (ClassifyOccurrenceResponse result : results) {
-      if (result.getGbifID() == null) {
-        continue;
-      }
-      if (result.getClassification() == null) {
-        noClassificationIds.add(result.getGbifID());
-      }
-      long created = System.currentTimeMillis();
-      List<TaxonRecord> taxonRecords = new ArrayList<>(taxonomyInterpreters.size());
-      for (BiConsumer<ClassifyOccurrenceResponse, TaxonRecord> taxonomyInterpreter :
-          taxonomyInterpreters) {
-        TaxonRecord tr = TaxonRecord.newBuilder().setCreated(created).build();
-        taxonomyInterpreter.accept(result, tr);
-        taxonRecords.add(tr);
-      }
-
-      // the remarks of the classifier are common to all the checklists
-      // the first result wins if the classifier repeats a gbifID
-      records.putIfAbsent(
-          result.getGbifID(),
-          DnaTaxonRecord.newBuilder()
-              .setId(result.getGbifID())
-              .setCreated(created)
-              .setRemarks(
-                  result.getClassification() != null
-                      ? result.getClassification().getRemarks()
-                      : NO_CLASSIFICATION_REMARKS)
-              .setTaxonRecords(taxonRecords)
-              .build());
+  private static DnaTaxonRecord toDnaTaxonRecord(
+      String occurrenceId,
+      DnaClassification classification,
+      List<BiConsumer<DnaClassification, TaxonRecord>> taxonomyInterpreters) {
+    long created = System.currentTimeMillis();
+    List<TaxonRecord> taxonRecords = new ArrayList<>(taxonomyInterpreters.size());
+    for (BiConsumer<DnaClassification, TaxonRecord> taxonomyInterpreter : taxonomyInterpreters) {
+      TaxonRecord tr = TaxonRecord.newBuilder().setId(occurrenceId).setCreated(created).build();
+      taxonomyInterpreter.accept(classification, tr);
+      taxonRecords.add(tr);
     }
-    return records;
+
+    return DnaTaxonRecord.newBuilder()
+        .setId(occurrenceId)
+        .setCreated(created)
+        .setRemarks(
+            classification != null ? classification.getRemarks() : NO_CLASSIFICATION_REMARKS)
+        .setTaxonRecords(taxonRecords)
+        .build();
   }
 }
