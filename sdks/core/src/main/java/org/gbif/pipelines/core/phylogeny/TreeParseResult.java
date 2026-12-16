@@ -87,6 +87,12 @@ public class TreeParseResult implements Serializable {
     private Integer parentId;
 
     /**
+     * Length of the branch to the parent node, as in the file. Null when the file has none, e.g.
+     * for the root or a tree without branch lengths, or when it isn't a finite number (NaN).
+     */
+    private Double branchLength;
+
+    /**
      * Label of the node, matched against the extension's phylogeneticTreeTipID. Null if it has none
      * or it's a support value.
      */

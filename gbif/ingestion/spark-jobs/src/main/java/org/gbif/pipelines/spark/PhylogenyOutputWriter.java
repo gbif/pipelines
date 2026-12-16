@@ -19,6 +19,7 @@ import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -70,18 +71,20 @@ import org.gbif.pipelines.spark.util.MapperUtil;
  * the new ones are ready.
  *
  * <p>CSV example, one row per node in tree order (preorder), so the tree can be drawn from it with
- * {@code nodeId} and {@code parentId}. A support value written as the label of an internal node is
- * in {@code support}, and the node has no taxonomy. The gbifId is the occurrence the taxonomy comes
- * from, empty when it comes from the node label. When the label doesn't match any taxon, the
- * scientific name and taxonKey are empty and the issues say why:
+ * {@code nodeId} and {@code parentId}. {@code branchLength} is the length of the branch to the
+ * parent as in the file, empty when the file has none (always for the root of most trees). A
+ * support value written as the label of an internal node is in {@code support}, and the node has no
+ * taxonomy. The gbifId is the occurrence the taxonomy comes from, empty when it comes from the node
+ * label. When the label doesn't match any taxon, the scientific name and taxonKey are empty and the
+ * issues say why:
  *
  * <pre>
- * nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues
- * 0,,Felidae,INTERNAL,,,Felidae,9703,
- * 1,0,,INTERNAL,95,,,,
- * 2,1,Puma_concolor,TIP,,1001,"Puma concolor (Linnaeus, 1771)",2435099,
- * 3,1,clade_x,TIP,,,,,TAXON_MATCH_NONE
- * 4,0,,TIP,,,,,
+ * nodeId,parentId,branchLength,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues
+ * 0,,,Felidae,INTERNAL,,,Felidae,9703,
+ * 1,0,0.3,,INTERNAL,95,,,,
+ * 2,1,0.1,Puma_concolor,TIP,,1001,"Puma concolor (Linnaeus, 1771)",2435099,
+ * 3,1,0.000018,clade_x,TIP,,,,,TAXON_MATCH_NONE
+ * 4,0,0.4,,TIP,,,,,
  * </pre>
  */
 @Slf4j
@@ -90,7 +93,8 @@ class PhylogenyOutputWriter {
   static final String METADATA_FILENAME = "metadata.json";
 
   static final String CSV_HEADER =
-      "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues";
+      "nodeId,parentId,branchLength,label,nodeType,support,gbifId,scientificName,taxonKey,"
+          + "matchIssues";
 
   /** Conflicts listed in the metadata of a file, the count in the tree summaries is always exact */
   static final int MAX_CONFLICTS_LISTED = 100;
@@ -289,7 +293,7 @@ class PhylogenyOutputWriter {
     }
   }
 
-  /** E.g. {@code 2,1,Puma_concolor,TIP,,1001,"Puma concolor (Linnaeus, 1771)",2435099,} */
+  /** E.g. {@code 2,1,0.1,Puma_concolor,TIP,,1001,"Puma concolor (Linnaeus, 1771)",2435099,} */
   private static String csvLine(NodeRow row) {
     TreeNode node = row.node();
     PhylogenyTaxonomy taxonomy = row.taxonomy() == null ? new PhylogenyTaxonomy() : row.taxonomy();
@@ -298,6 +302,7 @@ class PhylogenyOutputWriter {
         Stream.of(
                 String.valueOf(node.getId()),
                 node.getParentId() == null ? null : String.valueOf(node.getParentId()),
+                branchLength(node.getBranchLength()),
                 node.getLabel(),
                 node.getType().name(),
                 node.getSupport(),
@@ -307,6 +312,14 @@ class PhylogenyOutputWriter {
                 taxonomy.getMatchIssues())
             .map(PhylogenyOutputWriter::csvValue)
             .toList());
+  }
+
+  /**
+   * A branch length as a plain decimal, without exponent or trailing zeros, e.g. {@code 0.000018}
+   * rather than {@code 1.8E-5}, so any CSV reader takes it as a number. Null when there's none.
+   */
+  static String branchLength(Double length) {
+    return length == null ? null : BigDecimal.valueOf(length).stripTrailingZeros().toPlainString();
   }
 
   /** Writes the metadata and logs its warnings and tree summaries. */

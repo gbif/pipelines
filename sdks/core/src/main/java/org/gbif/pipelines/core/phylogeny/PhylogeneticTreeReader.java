@@ -17,6 +17,7 @@ import org.forester.io.parsers.nexus.NexusPhylogeniesParser;
 import org.forester.io.parsers.nhx.NHXParser;
 import org.forester.phylogeny.Phylogeny;
 import org.forester.phylogeny.PhylogenyNode;
+import org.forester.phylogeny.data.PhylogenyDataUtil;
 import org.forester.phylogeny.iterators.PhylogenyNodeIterator;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.NodeType;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
@@ -118,7 +119,66 @@ public final class PhylogeneticTreeReader {
     if (trees == null || trees.length == 0) {
       throw new IllegalArgumentException("No trees found");
     }
+    for (Phylogeny tree : trees) {
+      restoreBranchLengths(tree);
+    }
     return trees;
+  }
+
+  /**
+   * Undoes forester's guess that the branch lengths of a tree are bootstrap values. Its NHXParser,
+   * also used for the trees of Nexus files, guesses so when every tip has the same branch length of
+   * 10 or more, e.g. {@code (A:50,B:50);}, and then moves the length of every node to a bootstrap
+   * confidence and leaves the node without length. The guess can't be switched off (the constant
+   * GUESS_IF_SUPPORT_VALUES), so the lengths are moved back.
+   *
+   * <p>The registry has a copy of this and {@link #isBranchLengthsMovedToConfidences}, in
+   * DatasetPhylogenyService (gbif/registry, registry-ws), so it reads the same trees. Change both,
+   * and their tests.
+   */
+  static void restoreBranchLengths(Phylogeny tree) {
+    if (!isBranchLengthsMovedToConfidences(tree)) {
+      return;
+    }
+    for (PhylogenyNodeIterator it = tree.iteratorPreorder(); it.hasNext(); ) {
+      PhylogenyNode node = it.next();
+      if (node.getBranchData().isHasConfidences()) {
+        // the root had no length, it gets a confidence without value
+        double length = node.getBranchData().getConfidence(0).getValue();
+        if (length != PhylogenyDataUtil.BRANCH_LENGTH_DEFAULT) {
+          node.setDistanceToParent(length);
+        }
+        node.getBranchData().getConfidences().clear();
+      }
+    }
+  }
+
+  /**
+   * Whether forester moved the branch lengths to confidences: no node has a length, every node has
+   * a confidence, and the tips, at least two, have the same one of 10 or more. NHX bootstrap tags
+   * (B=) on the tips alone don't look like that, the root has no confidence then.
+   */
+  private static boolean isBranchLengthsMovedToConfidences(Phylogeny tree) {
+    Double tipValue = null;
+    int tips = 0;
+    for (PhylogenyNodeIterator it = tree.iteratorPreorder(); it.hasNext(); ) {
+      PhylogenyNode node = it.next();
+      // forester gives every node a confidence, -1024 to those without length
+      if (node.getDistanceToParent() != PhylogenyDataUtil.BRANCH_LENGTH_DEFAULT
+          || !node.getBranchData().isHasConfidences()) {
+        return false;
+      }
+      if (!node.isExternal()) {
+        continue;
+      }
+      double value = node.getBranchData().getConfidence(0).getValue();
+      if (value < 10 || (tipValue != null && value != tipValue)) {
+        return false;
+      }
+      tipValue = value;
+      tips++;
+    }
+    return tips >= 2;
   }
 
   private static void fillTrees(TreeParseResult result, Phylogeny[] trees) {
@@ -172,6 +232,7 @@ public final class PhylogeneticTreeReader {
           TreeNode.builder()
               .id(nodes.size())
               .parentId(node.getParent() == null ? null : ids.get(node.getParent()))
+              .branchLength(branchLength(node))
               .type(node.isExternal() ? NodeType.TIP : NodeType.INTERNAL)
               .build();
       setLabel(treeNode, node.getName() == null ? "" : node.getName().trim());
@@ -181,6 +242,19 @@ public final class PhylogeneticTreeReader {
       nodes.add(treeNode);
     }
     return nodes;
+  }
+
+  /**
+   * Length of the branch to the parent, null if the file has none. Forester uses {@link
+   * PhylogenyDataUtil#BRANCH_LENGTH_DEFAULT} for a branch without length, and NaN when it's written
+   * as NaN. Negative lengths, e.g. from neighbour joining, are kept, except a length of exactly
+   * -1024, which can't be told apart from that default.
+   */
+  private static Double branchLength(PhylogenyNode node) {
+    double length = node.getDistanceToParent();
+    return length == PhylogenyDataUtil.BRANCH_LENGTH_DEFAULT || !Double.isFinite(length)
+        ? null
+        : length;
   }
 
   /** Sets the label of a node, or its support value. A blank label is no label. */
