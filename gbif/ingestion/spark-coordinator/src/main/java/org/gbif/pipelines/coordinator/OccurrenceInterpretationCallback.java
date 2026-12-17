@@ -12,6 +12,7 @@ import org.gbif.common.messaging.api.messages.PipelinesInterpretedMessage;
 import org.gbif.common.messaging.api.messages.PipelinesVerbatimMessage;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.spark.OccurrenceInterpretationPipeline;
+import org.gbif.pipelines.spark.util.S3Uploader;
 import org.gbif.pipelines.util.CleanupUtil;
 import org.gbif.pipelines.util.SparkConfUtil;
 
@@ -59,6 +60,20 @@ public class OccurrenceInterpretationCallback
         fileSystem,
         message.getDatasetUuid().toString(),
         Set.of(message.getAttempt().toString()));
+  }
+
+  /**
+   * On successful completion, copy the complete simple occurrence output to S3 and, for large
+   * datasets written split by country, the country splits too. Only attempted when an S3
+   * configuration is present.
+   */
+  @Override
+  protected void onSuccess(PipelinesVerbatimMessage message) {
+    if (!S3Uploader.isConfigured(pipelinesConfig)) {
+      return;
+    }
+    S3Uploader.copyOccurrenceToS3(
+        pipelinesConfig, fileSystem, message.getDatasetUuid().toString(), message.getAttempt());
   }
 
   @Override

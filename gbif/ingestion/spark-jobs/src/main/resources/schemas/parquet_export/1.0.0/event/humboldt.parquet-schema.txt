@@ -1,0 +1,117 @@
+message humboldt {
+  optional binary eventID (STRING);
+  required int32 rowNumber;
+  optional binary absentTaxa (STRING);
+  optional int32 abundanceCap;
+  optional boolean areNonTargetTaxaFullyReported;
+  optional group compilationSourceTypes (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group compilationTypes (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary eventDurationUnit (STRING);
+  optional double eventDurationValue;
+  optional binary excludedDegreeOfEstablishmentScope (STRING);
+  optional group excludedGrowthFormScope (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group excludedHabitatScope (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary excludedLifeStageScope (STRING);
+  optional binary excludedTaxonomicScope (STRING);
+  optional binary geospatialScopeAreaUnit (STRING);
+  optional double geospatialScopeAreaValue;
+  optional boolean hasMaterialSamples;
+  optional boolean hasNonTargetOrganisms;
+  optional boolean hasNonTargetTaxa;
+  optional boolean hasVouchers;
+  optional group inventoryTypes (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional boolean isAbsenceReported;
+  optional boolean isAbundanceCapReported;
+  optional boolean isAbundanceReported;
+  optional boolean isDegreeOfEstablishmentScopeFullyReported;
+  optional boolean isGrowthFormScopeFullyReported;
+  optional boolean isLeastSpecificTargetCategoryQuantityInclusive;
+  optional boolean isLifeStageScopeFullyReported;
+  optional boolean isSamplingEffortReported;
+  optional boolean isTaxonomicScopeFullyReported;
+  optional boolean isVegetationCoverReported;
+  optional group materialSampleTypes (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary nonTargetTaxa (STRING);
+  optional group protocolDescriptions (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group protocolNames (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group protocolReferences (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary samplingEffortUnit (STRING);
+  optional double samplingEffortValue;
+  optional group samplingPerformedBy (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional int32 siteCount;
+  optional binary targetDegreeOfEstablishmentScope (STRING);
+  optional group targetGrowthFormScope (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group targetHabitatScope (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary targetLifeStageScope (STRING);
+  optional binary targetTaxonomicScope (STRING);
+  optional group taxonCompletenessProtocols (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary totalAreaSampledUnit (STRING);
+  optional double totalAreaSampledValue;
+  optional group verbatimSiteDescriptions (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group verbatimSiteNames (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group voucherInstitutions (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+}

@@ -1,0 +1,28 @@
+message taxon_coverage {
+  optional binary eventID (STRING);
+  required binary checklistKey (STRING);
+  required int32 rowNumber;
+  optional binary acceptedUsageKey (STRING);
+  optional binary acceptedUsageName (STRING);
+  optional binary acceptedUsageRank (STRING);
+  optional group environments (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group issues (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary iucnRedListCategoryCode (STRING);
+  optional binary status (STRING);
+  optional group taxonKeys (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary usageKey (STRING);
+  optional binary usageName (STRING);
+  optional binary usageRank (STRING);
+}

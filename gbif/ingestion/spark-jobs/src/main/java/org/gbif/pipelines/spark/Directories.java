@@ -48,6 +48,16 @@ public interface Directories {
    * Directory for the phylogenetic trees of the dataset, a CSV per tree, see PhylogenyOutputWriter
    */
   String PHYLOGENETICS = "phylogenetics";
+  /**
+   * Directory of the flat Parquet export of the interpreted occurrences: one subdirectory per table
+   * (occurrence, verbatim, multimedia and one per verbatim extension), co-ranged and sorted by
+   * gbifID. See {@code org.gbif.pipelines.spark.export.ParquetExport}.
+   */
+  String PARQUET_EXPORT = "parquet_export";
+
+  /** The same as {@link #PARQUET_EXPORT} for the interpreted events, sorted by eventID. */
+  String EVENT_PARQUET_EXPORT = "event_parquet_export";
+
   /** Temp directory for simple occurrence parquet files used for taxonomy refresh */
   String SIMPLE_OCCURRENCE_REFRESH_TEMP = "simple_occurrence_refresh_temp";
   /** Directory for extended verbatim files after filtering out records with missing core ID */

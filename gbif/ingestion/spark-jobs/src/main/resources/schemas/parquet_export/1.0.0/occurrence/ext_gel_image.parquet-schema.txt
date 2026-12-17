@@ -1,0 +1,17 @@
+message ext_gel_image {
+  optional int64 gbifID;
+  required int32 rowNumber;
+  optional binary identifier (STRING);
+  optional binary DNAThreshold (STRING);
+  optional binary gelBuffer (STRING);
+  optional binary gelConcentration (STRING);
+  optional binary gelDuration (STRING);
+  optional binary gelLadder (STRING);
+  optional binary gelRemarks (STRING);
+  optional binary gelStain (STRING);
+  optional binary gelStainConcentration (STRING);
+  optional binary stainingMethod (STRING);
+  optional binary gelVoltage (STRING);
+  optional binary percentAboveThreshold (STRING);
+  optional binary otherTerms (STRING);
+}

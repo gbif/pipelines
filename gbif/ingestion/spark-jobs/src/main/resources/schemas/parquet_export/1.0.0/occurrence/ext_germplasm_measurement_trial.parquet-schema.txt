@@ -1,0 +1,15 @@
+message ext_germplasm_measurement_trial {
+  optional int64 gbifID;
+  required int32 rowNumber;
+  optional binary measurementTrailID (STRING);
+  optional binary measurementTrailIdentifier (STRING);
+  optional binary measurementTrailYear (STRING);
+  optional binary measurementTrailReport (STRING);
+  optional binary measurementTrailRemarks (STRING);
+  optional binary locationID (STRING);
+  optional binary location (STRING);
+  optional binary long (STRING);
+  optional binary lat (STRING);
+  optional binary alt (STRING);
+  optional binary otherTerms (STRING);
+}

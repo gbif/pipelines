@@ -1,0 +1,19 @@
+message multimedia {
+  optional int64 gbifID;
+  required int32 rowNumber;
+  optional binary audience (STRING);
+  optional binary contributor (STRING);
+  optional binary created (STRING);
+  optional binary creator (STRING);
+  optional binary datasetId (STRING);
+  optional binary description (STRING);
+  optional binary format (STRING);
+  optional binary identifier (STRING);
+  optional binary license (STRING);
+  optional binary publisher (STRING);
+  optional binary references (STRING);
+  optional binary rightsHolder (STRING);
+  optional binary source (STRING);
+  optional binary title (STRING);
+  optional binary type (STRING);
+}

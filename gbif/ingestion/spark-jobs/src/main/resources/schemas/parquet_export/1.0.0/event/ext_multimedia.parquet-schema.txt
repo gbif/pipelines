@@ -1,0 +1,20 @@
+message ext_multimedia {
+  optional binary eventID (STRING);
+  required int32 rowNumber;
+  optional binary type (STRING);
+  optional binary format (STRING);
+  optional binary identifier (STRING);
+  optional binary references (STRING);
+  optional binary title (STRING);
+  optional binary description (STRING);
+  optional binary created (STRING);
+  optional binary creator (STRING);
+  optional binary contributor (STRING);
+  optional binary publisher (STRING);
+  optional binary audience (STRING);
+  optional binary source (STRING);
+  optional binary license (STRING);
+  optional binary rightsHolder (STRING);
+  optional binary datasetID (STRING);
+  optional binary otherTerms (STRING);
+}

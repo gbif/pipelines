@@ -1,0 +1,13 @@
+message ext_loan {
+  optional int64 gbifID;
+  required int32 rowNumber;
+  optional binary blockedUntil (STRING);
+  optional binary blocked (STRING);
+  optional binary loanConditions (STRING);
+  optional binary loanDate (STRING);
+  optional binary loanDestination (STRING);
+  optional binary loanIdentifier (STRING);
+  optional binary disposition (STRING);
+  optional binary receivedFrom (STRING);
+  optional binary otherTerms (STRING);
+}

@@ -16,7 +16,6 @@ import static org.gbif.pipelines.core.phylogeny.PhylogeneticMaterialCitationTerm
 import static org.gbif.pipelines.spark.Directories.PHYLOGENETICS;
 import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
 import static org.gbif.pipelines.spark.util.MapperUtil.MAPPER;
-import static org.gbif.pipelines.spark.util.MapperUtil.MAPPER_NON_EMPTY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -730,9 +729,9 @@ class PhylogeneticTreePipelineTest {
     // as in simple_occurrence: no internalId, the gbifID is in the identifier
     return Occurrence.builder()
         .id(gbifId)
-        .verbatim(MAPPER_NON_EMPTY.writeValueAsString(verbatim))
-        .identifier(MAPPER_NON_EMPTY.writeValueAsString(identifier))
-        .taxon(MAPPER_NON_EMPTY.writeValueAsString(taxon))
+        .verbatim(verbatim)
+        .identifier(identifier)
+        .taxon(taxon)
         .build();
   }
 

@@ -1,0 +1,5 @@
+message ext_phylogenetic_material_citation {
+  optional int64 gbifID;
+  required int32 rowNumber;
+  optional binary otherTerms (STRING);
+}

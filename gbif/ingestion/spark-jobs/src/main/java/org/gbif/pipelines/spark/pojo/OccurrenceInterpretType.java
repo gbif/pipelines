@@ -11,6 +11,7 @@ public enum OccurrenceInterpretType {
   REGEN_OUTPUTS,
   REGEN_JSON_OUTPUTS,
   REGEN_HDFS_OUTPUTS,
+  REGEN_PARQUET_EXPORT,
   ALL;
 
   /**

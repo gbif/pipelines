@@ -1,0 +1,12 @@
+message ext_resource_relationship {
+  optional binary eventID (STRING);
+  required int32 rowNumber;
+  optional binary resourceRelationshipID (STRING);
+  optional binary relatedResourceID (STRING);
+  optional binary relationshipOfResource (STRING);
+  optional binary relationshipAccordingTo (STRING);
+  optional binary relationshipEstablishedDate (STRING);
+  optional binary relationshipRemarks (STRING);
+  optional binary scientificName (STRING);
+  optional binary otherTerms (STRING);
+}

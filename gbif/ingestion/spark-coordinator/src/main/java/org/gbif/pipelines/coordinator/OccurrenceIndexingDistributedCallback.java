@@ -13,6 +13,7 @@ import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.spark.Directories;
 import org.gbif.pipelines.spark.IndexingPipeline;
 import org.gbif.pipelines.spark.util.IndexSettings;
+import org.gbif.pipelines.spark.util.S3Uploader;
 import org.gbif.pipelines.util.DistributedUtil;
 
 @Slf4j
@@ -56,6 +57,20 @@ public class OccurrenceIndexingDistributedCallback extends OccurrenceIndexingCal
         pipelinesConfig.getAirflowConfig().indexingDag,
         StepType.INTERPRETED_TO_INDEX,
         extraArgs);
+  }
+
+  /**
+   * On successful completion, copy the complete simple occurrence output to S3 and, for large
+   * datasets written split by country, the country splits too. Only attempted when an S3
+   * configuration is present.
+   */
+  @Override
+  protected void onSuccess(PipelinesInterpretedMessage message) {
+    if (!S3Uploader.isConfigured(pipelinesConfig)) {
+      return;
+    }
+    S3Uploader.copyOccurrenceToS3(
+        pipelinesConfig, fileSystem, message.getDatasetUuid().toString(), message.getAttempt());
   }
 
   @Override
