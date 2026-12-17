@@ -25,6 +25,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.hbase.KeyValue;
@@ -337,10 +338,37 @@ class RecordsTable {
               prepared.rdd().getNumPartitions(), count, config.getBulkLoadRecordsPerPartition());
       writeHFiles(
           prepared, type.converter(), loadConf, table, regionLocator, hfilePath, partitions);
+      allowFilesPerRegion(loadConf, maxFilesPerFamily(fileSystem, hfilePath));
       BulkLoadHFiles.create(loadConf).bulkLoad(tableName, hfilePath);
       fileSystem.delete(hfilePath, true);
       fileSystem.delete(stagingPath, true);
     }
+  }
+
+  /**
+   * Raises the files per region and family a bulk load accepts (32 by default) to {@code
+   * maxFilesPerFamily}. A region gets at least one file per partition of {@link RegionPartitioner},
+   * and more when a file reaches the maximum region size, so a large load (e.g. a dataset of more
+   * than a billion records in its own batch) would otherwise be refused after all its files were
+   * written. The files of a family in all regions are at least the files of any one region.
+   */
+  static void allowFilesPerRegion(Configuration loadConf, int maxFilesPerFamily) {
+    int limit = loadConf.getInt(BulkLoadHFiles.MAX_FILES_PER_REGION_PER_FAMILY, 32);
+    if (maxFilesPerFamily > limit) {
+      loadConf.setInt(BulkLoadHFiles.MAX_FILES_PER_REGION_PER_FAMILY, maxFilesPerFamily);
+      log.info("Allowing up to {} HFiles per region and family", maxFilesPerFamily);
+    }
+  }
+
+  /** Most HFiles written for a family, each family's files are in a directory of its own */
+  private static int maxFilesPerFamily(FileSystem fileSystem, Path hfilePath) throws IOException {
+    int max = 0;
+    for (FileStatus family : fileSystem.listStatus(hfilePath)) {
+      if (family.isDirectory() && !family.getPath().getName().startsWith("_")) {
+        max = Math.max(max, fileSystem.listStatus(family.getPath()).length);
+      }
+    }
+    return max;
   }
 
   /**

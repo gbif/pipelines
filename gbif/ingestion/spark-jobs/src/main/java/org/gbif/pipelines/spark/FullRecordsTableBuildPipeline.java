@@ -51,9 +51,9 @@ import org.gbif.pipelines.spark.util.PipelineArgs;
  * index is live. {@code --deleteRemoved=true} deletes them straight away, for when the index no
  * longer returns them, e.g. after the index has been rebuilt from the same parquet.
  *
- * <p>With {@code --createTable=true} the table is created, pre-split into {@code --regions}
- * regions, and its manifests removed, the job then is the only one using it. The table must not
- * exist.
+ * <p>With {@code --createTable=true} the table is created, pre-split into {@code --regions} regions
+ * (the configured occurrenceRegions or eventRegions by default), and its manifests removed, the job
+ * then is the only one using it. The table must not exist.
  *
  * <p>The compactions of the table are disabled while the batches load, so each batch's HFiles
  * aren't rewritten while the next one is written. Once the last batch is loaded they are enabled
@@ -140,7 +140,8 @@ public class FullRecordsTableBuildPipeline {
     @Parameter(
         names = "--regions",
         description =
-            "Regions of the created table, 100 for occurrences (one per salt, at most 100) and 16 for events by default")
+            "Regions of the created table instead of the configured occurrenceRegions or eventRegions "
+                + "(100 and 16 by default), at most 100 for occurrences, one per salt")
     private Integer regions = null;
 
     @Parameter(
@@ -239,7 +240,13 @@ public class FullRecordsTableBuildPipeline {
           "--createTable creates an empty table, don't --truncate it");
     }
     if (args.createTable) {
-      int regions = args.regions != null ? args.regions : type == RecordType.OCCURRENCE ? 100 : 16;
+      RecordsTableConfig tableConfig = config.getRecordsTableConfig();
+      int regions =
+          args.regions != null
+              ? args.regions
+              : type == RecordType.OCCURRENCE
+                  ? tableConfig.getOccurrenceRegions()
+                  : tableConfig.getEventRegions();
       RecordsTableWriter.createTable(fileSystem, config, hbaseConf, type, regions);
     } else if (args.truncate) {
       RecordsTableWriter.truncate(fileSystem, config, hbaseConf, type);

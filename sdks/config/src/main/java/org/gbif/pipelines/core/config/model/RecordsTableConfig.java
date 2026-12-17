@@ -31,6 +31,15 @@ public class RecordsTableConfig implements Serializable {
   private String eventTable;
 
   /**
+   * Regions of a created occurrence table, one per salt by default. The keys have 100 salts, so it
+   * is 1 to 100, each region taking an even share of them
+   */
+  private int occurrenceRegions = 100;
+
+  /** Regions of a created event table, its keys are SHA-1 hex strings split evenly */
+  private int eventRegions = 16;
+
+  /**
    * Directory holding one manifest per dataset with the keys loaded into HBase, used to delete
    * records removed from a dataset. Must be outside the dataset/attempt directories so attempt
    * cleanup doesn't remove it.

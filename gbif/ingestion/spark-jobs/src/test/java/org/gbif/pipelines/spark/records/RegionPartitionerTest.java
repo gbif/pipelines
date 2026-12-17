@@ -6,6 +6,8 @@ import static org.junit.Assert.assertTrue;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.stream.IntStream;
+import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.hbase.tool.BulkLoadHFiles;
 import org.apache.hadoop.hbase.util.Bytes;
 import org.gbif.pipelines.spark.records.RecordsTable.RegionPartitioner;
 import org.junit.Test;
@@ -52,6 +54,23 @@ public class RegionPartitionerTest {
     // large ones get enough partitions to stay under the records per partition
     assertEquals(6_000, RecordsTable.hfilePartitions(40, 3_000_000_000L, 500_000));
     assertEquals(3, RecordsTable.hfilePartitions(1, 1_000_001, 500_000));
+  }
+
+  @Test
+  public void bulkLoadAcceptsTheFilesOfLargeLoads() {
+    // eBird in a batch of its own: 3,346 partitions, 34 per region of the 100
+    int partitions = RecordsTable.hfilePartitions(40, 1_672_931_106L, 500_000);
+    int perRegion = new RegionPartitioner(START_KEYS, partitions).numPartitions() / 100;
+    assertEquals(34, perRegion);
+
+    Configuration loadConf = new Configuration(false);
+    RecordsTable.allowFilesPerRegion(loadConf, perRegion * 100);
+    assertTrue(loadConf.getInt(BulkLoadHFiles.MAX_FILES_PER_REGION_PER_FAMILY, 32) >= perRegion);
+
+    // small loads keep the default
+    Configuration smallConf = new Configuration(false);
+    RecordsTable.allowFilesPerRegion(smallConf, 20);
+    assertEquals(32, smallConf.getInt(BulkLoadHFiles.MAX_FILES_PER_REGION_PER_FAMILY, 32));
   }
 
   private static int partition(RegionPartitioner partitioner, String rowKey) {
