@@ -10,6 +10,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.spark.sql.Dataset;
@@ -106,6 +107,15 @@ public class ParquetExportTest {
         fieldNames(manifest.get("tables")));
     int rangeCount = manifest.get("ranges").size();
     assertTrue("ranges " + rangeCount, rangeCount >= 3);
+    // ranges in key order, not overlapping
+    Map<Integer, JsonNode> ranges = new HashMap<>();
+    long previousMax = Long.MIN_VALUE;
+    for (JsonNode range : manifest.get("ranges")) {
+      assertTrue(range.get("min").asLong() > previousMax);
+      assertTrue(range.get("max").asLong() >= range.get("min").asLong());
+      previousMax = range.get("max").asLong();
+      ranges.put(range.get("range").asInt(), range);
+    }
 
     // every table: plain columns only, a descriptor, sorted, each file inside its range
     for (String table : fieldNames(manifest.get("tables"))) {
@@ -116,12 +126,12 @@ public class ParquetExportTest {
       }
       List<Long> all = new ArrayList<>();
       for (JsonNode file : manifest.get("tables").get(table).get("files")) {
-        JsonNode range = manifest.get("ranges").get(file.get("range").asInt());
+        JsonNode range = ranges.get(file.get("range").asInt());
         List<Long> keys = keys(dir + "/" + file.get("file").asText());
         assertEquals(file.get("rows").asLong(), keys.size());
         for (Long k : keys) {
-          assertTrue(range.get("from").isNull() || k >= range.get("from").asLong());
-          assertTrue(range.get("to").isNull() || k < range.get("to").asLong());
+          assertTrue(table + " " + k + " in " + range, k >= range.get("min").asLong());
+          assertTrue(table + " " + k + " in " + range, k <= range.get("max").asLong());
         }
         all.addAll(keys);
       }

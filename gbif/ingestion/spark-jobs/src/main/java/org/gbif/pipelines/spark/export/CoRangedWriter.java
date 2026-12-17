@@ -1,11 +1,6 @@
 package org.gbif.pipelines.spark.export;
 
 import java.io.IOException;
-import java.io.Serializable;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Comparator;
-import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
@@ -17,31 +12,30 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
+import org.apache.parquet.column.statistics.Statistics;
 import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.metadata.BlockMetaData;
+import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.hadoop.util.HadoopInputFile;
-import org.apache.spark.Partitioner;
-import org.apache.spark.api.java.JavaPairRDD;
-import org.apache.spark.api.java.JavaRDD;
+import org.apache.parquet.io.api.Binary;
+import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SaveMode;
 import org.apache.spark.sql.SparkSession;
 import org.gbif.pipelines.core.config.model.ParquetExportConfig;
-import scala.Tuple2;
 
 /**
- * Writes several tables that share a key so that they are <i>co-ranged</i>: the key space is cut
- * into ranges once, from the keys of the main table, and every table is written with one file per
- * range, sorted by the key. File {@code part-0000N} of each table holds the rows of the same keys,
- * so a reader joining two tables, or looking a key up in all of them, opens one file of each.
+ * Writes several tables that share a key so that they are <i>co-ranged</i>: file {@code part-0000N}
+ * of each table holds the rows of the same keys, sorted by the key, so a reader joining two tables,
+ * or looking a key up in all of them, opens one file of each.
  *
- * <p>The ranges are found from a sample of the keys (the rows of the main table are not read), then
- * each table takes one shuffle: {@code repartitionAndSortWithinPartitions} with a partitioner on
- * the range bounds, which partitions and sorts in the same pass. Rows with equal keys keep the
- * order of a second column when one is given (e.g. the row number of an extension row).
- *
- * <p>A range with no rows in a table has no file in that table; the file names keep the range
- * number, so the files of one range still match across tables.
+ * <p>It uses standard Spark only. The source records are range partitioned once on the key ({@link
+ * Dataset#repartitionByRange}), sorted within each partition and checkpointed ({@link #range}).
+ * Every table is then derived from that dataset with narrow transformations only (select, map,
+ * explode), which keep the partitions and the order within them, and is written as it is: Spark
+ * names each file after its partition, so the file numbers match across tables. A partition with no
+ * rows in a table has no file in that table.
  */
 @Slf4j
 public final class CoRangedWriter {
@@ -49,23 +43,7 @@ public final class CoRangedWriter {
   /** e.g. part-00012-0c5b...-c000.zstd.parquet: range 12 */
   private static final Pattern PART = Pattern.compile("^part-(\\d+)-.*\\.parquet$");
 
-  /** Samples taken per range to place the bounds. */
-  private static final int SAMPLES_PER_RANGE = 200;
-
   private CoRangedWriter() {}
-
-  /** One table of the export. */
-  @Value
-  @Builder
-  public static class Table {
-    /** Subdirectory of the export root, e.g. occurrence */
-    String directory;
-
-    Dataset<Row> rows;
-
-    /** Column to order rows of equal key by, null for none. */
-    String orderColumn;
-  }
 
   /** What was written for one table. */
   @Value
@@ -74,121 +52,64 @@ public final class CoRangedWriter {
     String directory;
     long rows;
 
-    /** Range number -> file name and rows, for the ranges with rows. */
+    /** Range number -> file name, rows and key bounds, for the ranges with rows. */
     Map<Integer, FileInfo> files;
   }
 
+  /** One file of a table, with the lowest and highest key in it (from the Parquet statistics). */
   @Value
   public static class FileInfo {
     String file;
     long rows;
+    Object minKey;
+    Object maxKey;
   }
 
   /**
-   * The ranges of the keys. {@code bounds[i]} is the first key of range {@code i + 1}; range 0
-   * holds every key below {@code bounds[0]}.
+   * Range partitions the records on the key into about {@code count / recordsPerFile} partitions,
+   * sorts each partition by the key and checkpoints the result, so that every table derived from it
+   * sees the same partitions. Records without a key are dropped.
    */
-  @Value
-  public static class Ranges implements Serializable {
-    private static final long serialVersionUID = 1L;
-    Object[] bounds;
-
-    public int count() {
-      return bounds.length + 1;
-    }
-
-    /** The range of a key: the number of bounds at or below it. */
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    public int rangeOf(Object key) {
-      int lo = 0;
-      int hi = bounds.length;
-      while (lo < hi) {
-        int mid = (lo + hi) >>> 1;
-        if (((Comparable) bounds[mid]).compareTo(key) <= 0) {
-          lo = mid + 1;
-        } else {
-          hi = mid;
-        }
-      }
-      return lo;
-    }
+  public static <T> Dataset<T> range(
+      Dataset<T> records, Column key, long count, ParquetExportConfig config) {
+    long perFile = Math.max(1, config.getRecordsPerFile());
+    int partitions = (int) Math.max(1, (count + perFile - 1) / perFile);
+    log.info("{} keys cut into {} ranges", count, partitions);
+    // localCheckpoint keeps the rows as serialized UnsafeRows and keeps the partitioning; a
+    // Dataset cache (persist) would rebuild the deeply nested records as columnar batches, which
+    // is several times slower
+    return records
+        .where(key.isNotNull())
+        .repartitionByRange(partitions, key)
+        .sortWithinPartitions(key)
+        .localCheckpoint(true);
   }
 
   /**
-   * Cuts the keys into ranges of about {@code recordsPerRange} keys, from a sample. {@code keys} is
-   * a single column frame of the main table's keys, without nulls.
-   */
-  public static Ranges ranges(Dataset<Row> keys, long keyCount, long recordsPerRange) {
-    int count = (int) Math.max(1, (keyCount + recordsPerRange - 1) / Math.max(1, recordsPerRange));
-    if (count == 1) {
-      return new Ranges(new Object[0]);
-    }
-    double fraction = Math.min(1.0, (double) count * SAMPLES_PER_RANGE / keyCount);
-    List<Object> sample = new ArrayList<>();
-    for (Row r : keys.sample(false, fraction, 42).collectAsList()) {
-      sample.add(r.get(0));
-    }
-    sample.sort(KeyComparator.INSTANCE::compareKeys);
-
-    List<Object> bounds = new ArrayList<>();
-    for (int i = 1; i < count && !sample.isEmpty(); i++) {
-      Object bound =
-          sample.get((int) Math.min(sample.size() - 1, (long) i * sample.size() / count));
-      if (bounds.isEmpty()
-          || KeyComparator.INSTANCE.compareKeys(bounds.get(bounds.size() - 1), bound) < 0) {
-        bounds.add(bound);
-      }
-    }
-    log.info("{} keys cut into {} ranges", keyCount, bounds.size() + 1);
-    return new Ranges(bounds.toArray());
-  }
-
-  /**
-   * Writes the table under {@code <root>/<directory>}, one file per range with rows, sorted by the
-   * key and the order column. Rows without a key are dropped.
+   * Writes the rows, as they are partitioned and ordered, under {@code <root>/<directory>}. The
+   * rows must come from a dataset made by {@link #range} through narrow transformations only.
    */
   public static WrittenTable write(
       SparkSession spark,
       ParquetExportConfig config,
       String root,
+      String directory,
       String keyColumn,
-      Ranges ranges,
-      Table table) {
-
-    Dataset<Row> rows = table.getRows();
-    int keyIndex = rows.schema().fieldIndex(keyColumn);
-    int orderIndex =
-        table.getOrderColumn() == null ? -1 : rows.schema().fieldIndex(table.getOrderColumn());
-
-    JavaPairRDD<Tuple2<Object, Object>, Row> keyed =
-        rows.toJavaRDD()
-            .filter(r -> !r.isNullAt(keyIndex))
-            .mapToPair(
-                r ->
-                    new Tuple2<>(
-                        new Tuple2<>(r.get(keyIndex), orderIndex < 0 ? null : r.get(orderIndex)),
-                        r));
-
-    JavaRDD<Row> sorted =
-        keyed
-            .repartitionAndSortWithinPartitions(
-                new RangePartitioner(ranges), KeyComparator.INSTANCE)
-            .values();
-
-    String path = root + "/" + table.getDirectory();
-    spark
-        .createDataFrame(sorted, rows.schema())
-        .write()
+      Dataset<Row> rows) {
+    String path = root + "/" + directory;
+    rows.write()
         .mode(SaveMode.Overwrite)
         .option("compression", config.getCompression())
         .option("parquet.block.size", Long.toString(config.getRowGroupBytes()))
         .parquet(path);
-
-    return describe(spark.sparkContext().hadoopConfiguration(), table.getDirectory(), path);
+    return describe(spark.sparkContext().hadoopConfiguration(), directory, path, keyColumn);
   }
 
-  /** Lists the files of a written table with their rows, read from the Parquet footers. */
-  static WrittenTable describe(Configuration conf, String directory, String path) {
+  /**
+   * Lists the files of a written table with their rows and key bounds, from the Parquet footers.
+   */
+  static WrittenTable describe(
+      Configuration conf, String directory, String path, String keyColumn) {
     Map<Integer, FileInfo> files = new TreeMap<>();
     long total = 0;
     try {
@@ -199,17 +120,31 @@ public final class CoRangedWriter {
         if (!m.matches()) {
           continue;
         }
-        long rows;
         try (ParquetFileReader reader =
             ParquetFileReader.open(HadoopInputFile.fromStatus(s, conf))) {
-          rows = reader.getRecordCount();
+          long rows = reader.getRecordCount();
+          if (rows == 0) {
+            // Spark writes one empty file when a table has no rows at all: keep it for the schema
+            continue;
+          }
+          Object min = null;
+          Object max = null;
+          for (BlockMetaData block : reader.getFooter().getBlocks()) {
+            for (ColumnChunkMetaData c : block.getColumns()) {
+              Statistics<?> st = c.getStatistics();
+              if (!c.getPath().toDotString().equals(keyColumn)
+                  || st == null
+                  || !st.hasNonNullValue()) {
+                continue;
+              }
+              min = lower(min, value(st.genericGetMin()));
+              max = higher(max, value(st.genericGetMax()));
+            }
+          }
+          files.put(
+              Integer.parseInt(m.group(1)), new FileInfo(s.getPath().getName(), rows, min, max));
+          total += rows;
         }
-        if (rows == 0) {
-          // Spark writes one empty file when a table has no rows at all: keep it for the schema
-          continue;
-        }
-        files.put(Integer.parseInt(m.group(1)), new FileInfo(s.getPath().getName(), rows));
-        total += rows;
       }
     } catch (IOException e) {
       throw new IllegalStateException("Could not list the files of " + path, e);
@@ -217,55 +152,17 @@ public final class CoRangedWriter {
     return WrittenTable.builder().directory(directory).rows(total).files(files).build();
   }
 
-  /** Sends a (key, order) pair to the range of its key. */
-  static class RangePartitioner extends Partitioner {
-    private static final long serialVersionUID = 1L;
-    private final Ranges ranges;
-
-    RangePartitioner(Ranges ranges) {
-      this.ranges = ranges;
-    }
-
-    @Override
-    public int numPartitions() {
-      return ranges.count();
-    }
-
-    @Override
-    @SuppressWarnings("unchecked")
-    public int getPartition(Object key) {
-      return ranges.rangeOf(((Tuple2<Object, Object>) key)._1());
-    }
-
-    @Override
-    public boolean equals(Object other) {
-      return other instanceof RangePartitioner
-          && Arrays.equals(((RangePartitioner) other).ranges.getBounds(), ranges.getBounds());
-    }
-
-    @Override
-    public int hashCode() {
-      return Arrays.hashCode(ranges.getBounds());
-    }
+  private static Object value(Object stat) {
+    return stat instanceof Binary ? ((Binary) stat).toStringUsingUTF8() : stat;
   }
 
-  /** Orders (key, order) pairs by the key, then the order column, nulls first. */
-  static class KeyComparator implements Comparator<Tuple2<Object, Object>>, Serializable {
-    private static final long serialVersionUID = 1L;
-    static final KeyComparator INSTANCE = new KeyComparator();
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  private static Object lower(Object a, Object b) {
+    return a == null || ((Comparable) b).compareTo(a) < 0 ? b : a;
+  }
 
-    @Override
-    public int compare(Tuple2<Object, Object> a, Tuple2<Object, Object> b) {
-      int c = compareKeys(a._1(), b._1());
-      return c != 0 ? c : compareKeys(a._2(), b._2());
-    }
-
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    int compareKeys(Object a, Object b) {
-      if (a == null || b == null) {
-        return a == null ? (b == null ? 0 : -1) : 1;
-      }
-      return ((Comparable) a).compareTo(b);
-    }
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  private static Object higher(Object a, Object b) {
+    return a == null || ((Comparable) b).compareTo(a) > 0 ? b : a;
   }
 }
