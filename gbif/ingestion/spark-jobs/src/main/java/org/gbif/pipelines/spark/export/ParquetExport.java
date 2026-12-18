@@ -50,6 +50,7 @@ import org.gbif.pipelines.io.avro.OccurrenceHdfsRecord;
 import org.gbif.pipelines.io.avro.event.EventHdfsRecord;
 import org.gbif.pipelines.io.avro.json.DerivedMetadataRecord;
 import org.gbif.pipelines.spark.Directories;
+import org.gbif.pipelines.spark.export.CoRangedWriter.Ranges;
 import org.gbif.pipelines.spark.export.CoRangedWriter.WrittenTable;
 import org.gbif.pipelines.spark.export.ExportTerms.ExtensionTableDef;
 import org.gbif.pipelines.spark.export.ExportTerms.TermColumn;
@@ -147,8 +148,8 @@ public final class ParquetExport {
 
   /**
    * Writes the occurrence export of an attempt to {@code <attemptPath>/parquet_export}, replacing
-   * any earlier one. The records are range partitioned on gbifID once and checkpointed, and the
-   * tables are derived from them (see {@link CoRangedWriter}).
+   * any earlier one. The records are cut into gbifID ranges once, and each table is written with
+   * one file per range (see {@link CoRangedWriter}).
    */
   public static Map<String, WrittenTable> writeOccurrenceExport(
       SparkSession spark,
@@ -162,25 +163,27 @@ public final class ParquetExport {
     String root = attemptPath + "/" + Directories.PARQUET_EXPORT;
     deleteIfExists(spark, root);
 
-    Column key = coalesce(col("internalId"), col("identifier.internalId")).cast("bigint");
-    long keyCount = occurrences.where(key.isNotNull()).count();
-    Dataset<Occurrence> ranged = CoRangedWriter.range(occurrences, key, keyCount, exportConfig);
+    Dataset<Row> source = occurrenceSource(occurrences);
+    Dataset<Row> keys = source.select(GBIF_ID).where(col(GBIF_ID).isNotNull());
+    long keyCount = keys.count();
+    Ranges ranges = CoRangedWriter.ranges(keys, GBIF_ID, keyCount, exportConfig);
     Map<String, WrittenTable> written = new LinkedHashMap<>();
-    try {
-      Dataset<Row> source = occurrenceSource(ranged);
+    {
       write(
           spark,
           exportConfig,
           root,
           GBIF_ID,
+          ranges,
           written,
           OCCURRENCE,
-          occurrenceTable(config, ranged, metadata));
+          occurrenceTable(config, occurrences, metadata));
       write(
           spark,
           exportConfig,
           root,
           GBIF_ID,
+          ranges,
           written,
           VERBATIM,
           verbatimTable(source, GBIF_ID, ExportTerms.OCCURRENCE));
@@ -189,12 +192,12 @@ public final class ParquetExport {
           exportConfig,
           root,
           GBIF_ID,
+          ranges,
           written,
           MULTIMEDIA,
           itemsTable(source, GBIF_ID, "multimedia.multimediaItems"));
-      writeExtensions(spark, exportConfig, root, GBIF_ID, written, source, ExportTerms.OCCURRENCE);
-    } finally {
-      ranged.unpersist();
+      writeExtensions(
+          spark, exportConfig, root, GBIF_ID, ranges, written, source, ExportTerms.OCCURRENCE);
     }
 
     finish(spark, root, OCCURRENCE, GBIF_ID, "bigint", metadata, attemptPath, written);
@@ -365,18 +368,27 @@ public final class ParquetExport {
     String root = attemptPath + "/" + Directories.EVENT_PARQUET_EXPORT;
     deleteIfExists(spark, root);
 
-    Column key = col("id");
-    long keyCount = events.where(key.isNotNull()).count();
-    Dataset<Event> ranged = CoRangedWriter.range(events, key, keyCount, exportConfig);
+    Dataset<Row> source = events.toDF().withColumn(EVENT_ID, col("id"));
+    Dataset<Row> keys = source.select(EVENT_ID).where(col(EVENT_ID).isNotNull());
+    long keyCount = keys.count();
+    Ranges ranges = CoRangedWriter.ranges(keys, EVENT_ID, keyCount, exportConfig);
     Map<String, WrittenTable> written = new LinkedHashMap<>();
-    try {
-      Dataset<Row> source = ranged.toDF().withColumn(EVENT_ID, col("id"));
-      write(spark, exportConfig, root, EVENT_ID, written, EVENT, eventTable(ranged, metadata));
+    {
       write(
           spark,
           exportConfig,
           root,
           EVENT_ID,
+          ranges,
+          written,
+          EVENT,
+          eventTable(events, metadata));
+      write(
+          spark,
+          exportConfig,
+          root,
+          EVENT_ID,
+          ranges,
           written,
           VERBATIM,
           verbatimTable(source, EVENT_ID, ExportTerms.EVENT));
@@ -385,6 +397,7 @@ public final class ParquetExport {
           exportConfig,
           root,
           EVENT_ID,
+          ranges,
           written,
           MULTIMEDIA,
           itemsTable(source, EVENT_ID, "multimedia.multimediaItems"));
@@ -393,14 +406,21 @@ public final class ParquetExport {
           exportConfig,
           root,
           EVENT_ID,
+          ranges,
           written,
           HUMBOLDT,
           itemsTable(source, EVENT_ID, "humboldt.humboldtItems"));
       writeIfRows(
-          spark, exportConfig, root, EVENT_ID, written, TAXON_COVERAGE, taxonCoverageTable(source));
-      writeExtensions(spark, exportConfig, root, EVENT_ID, written, source, ExportTerms.EVENT);
-    } finally {
-      ranged.unpersist();
+          spark,
+          exportConfig,
+          root,
+          EVENT_ID,
+          ranges,
+          written,
+          TAXON_COVERAGE,
+          taxonCoverageTable(source));
+      writeExtensions(
+          spark, exportConfig, root, EVENT_ID, ranges, written, source, ExportTerms.EVENT);
     }
 
     finish(spark, root, EVENT, EVENT_ID, "varchar", metadata, attemptPath, written);
@@ -582,6 +602,7 @@ public final class ParquetExport {
       ParquetExportConfig config,
       String root,
       String keyColumn,
+      Ranges ranges,
       Map<String, WrittenTable> written,
       Dataset<Row> source,
       ExportTerms terms) {
@@ -609,6 +630,7 @@ public final class ParquetExport {
             config,
             root,
             keyColumn,
+            ranges,
             written,
             def.directory,
             extensionTable(extensionRows.where(col("rowType").equalTo(rowType)), keyColumn, def));
@@ -651,13 +673,15 @@ public final class ParquetExport {
       ParquetExportConfig config,
       String root,
       String keyColumn,
+      Ranges ranges,
       Map<String, WrittenTable> written,
       String directory,
       Dataset<Row> rows) {
     if (rows == null) {
       return;
     }
-    WrittenTable table = CoRangedWriter.write(spark, config, root, directory, keyColumn, rows);
+    WrittenTable table =
+        CoRangedWriter.write(spark, config, root, directory, keyColumn, ranges, rows);
     writeDescriptor(spark, root + "/" + directory, directory, keyColumn, rows.schema());
     written.put(directory, table);
   }
@@ -668,10 +692,11 @@ public final class ParquetExport {
       ParquetExportConfig config,
       String root,
       String keyColumn,
+      Ranges ranges,
       Map<String, WrittenTable> written,
       String directory,
       Dataset<Row> rows) {
-    write(spark, config, root, keyColumn, written, directory, rows);
+    write(spark, config, root, keyColumn, ranges, written, directory, rows);
     WrittenTable table = written.get(directory);
     if (table != null && table.getRows() == 0) {
       written.remove(directory);

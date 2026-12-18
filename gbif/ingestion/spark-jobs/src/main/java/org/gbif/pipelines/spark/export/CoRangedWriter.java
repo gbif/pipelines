@@ -1,6 +1,15 @@
 package org.gbif.pipelines.spark.export;
 
+import static org.apache.spark.sql.functions.col;
+import static org.apache.spark.sql.functions.min;
+import static org.apache.spark.sql.functions.spark_partition_id;
+import static org.apache.spark.sql.functions.udf;
+
 import java.io.IOException;
+import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
@@ -23,25 +32,36 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SaveMode;
 import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.api.java.UDF1;
+import org.apache.spark.sql.expressions.UserDefinedFunction;
+import org.apache.spark.sql.types.DataType;
+import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.LongType;
+import org.apache.spark.sql.types.StringType;
 import org.gbif.pipelines.core.config.model.ParquetExportConfig;
 
 /**
  * Writes several tables that share a key so that they are <i>co-ranged</i>: file {@code part-0000N}
- * of each table holds the rows of the same keys, sorted by the key, so a reader joining two tables,
- * or looking a key up in all of them, opens one file of each.
+ * of each table holds the rows of the same key range, sorted by the key, so a reader joining two
+ * tables, or looking a key up in all of them, opens one file of each.
  *
- * <p>It uses standard Spark only. The source records are range partitioned once on the key ({@link
- * Dataset#repartitionByRange}), sorted within each partition and checkpointed ({@link #range}).
- * Every table is then derived from that dataset with narrow transformations only (select, map,
- * explode), which keep the partitions and the order within them, and is written as it is: Spark
- * names each file after its partition, so the file numbers match across tables. A partition with no
- * rows in a table has no file in that table.
+ * <p>The key ranges are found once, from the keys alone ({@link #ranges}): Spark's {@link
+ * Dataset#repartitionByRange} cuts them into ranges of about {@code recordsPerFile} keys, and the
+ * lowest key of each range is kept as its bound. Each table is then written on its own ({@link
+ * #write}): every row is given the number of its range (a binary search over the bounds), the rows
+ * are shuffled on that number and sorted by it and the key, and Spark writes one directory per
+ * range ({@code partitionBy}), whose file is then moved to {@code part-0000N}. Each table shuffles
+ * only its own, flat columns, and nothing is cached. A range with no rows in a table has no file in
+ * it.
  */
 @Slf4j
 public final class CoRangedWriter {
 
   /** e.g. part-00012-0c5b...-c000.zstd.parquet: range 12 */
   private static final Pattern PART = Pattern.compile("^part-(\\d+)-.*\\.parquet$");
+
+  /** The column, and the directories while a table is written, that hold the range number. */
+  private static final String RANGE = "export_range";
 
   private CoRangedWriter() {}
 
@@ -66,28 +86,65 @@ public final class CoRangedWriter {
   }
 
   /**
-   * Range partitions the records on the key into about {@code count / recordsPerFile} partitions,
-   * sorts each partition by the key and checkpoints the result, so that every table derived from it
-   * sees the same partitions. Records without a key are dropped.
+   * The ranges of the keys. {@code bounds[i]} is the lowest key of range {@code i + 1}; range 0
+   * holds every key below {@code bounds[0]}.
    */
-  public static <T> Dataset<T> range(
-      Dataset<T> records, Column key, long count, ParquetExportConfig config) {
-    long perFile = Math.max(1, config.getRecordsPerFile());
-    int partitions = (int) Math.max(1, (count + perFile - 1) / perFile);
-    log.info("{} keys cut into {} ranges", count, partitions);
-    // localCheckpoint keeps the rows as serialized UnsafeRows and keeps the partitioning; a
-    // Dataset cache (persist) would rebuild the deeply nested records as columnar batches, which
-    // is several times slower
-    return records
-        .where(key.isNotNull())
-        .repartitionByRange(partitions, key)
-        .sortWithinPartitions(key)
-        .localCheckpoint(true);
+  @Value
+  public static class Ranges implements Serializable {
+    private static final long serialVersionUID = 1L;
+    Object[] bounds;
+
+    public int count() {
+      return bounds.length + 1;
+    }
+
+    /** The range of a key: the number of bounds at or below it. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public int rangeOf(Object key) {
+      int lo = 0;
+      int hi = bounds.length;
+      while (lo < hi) {
+        int mid = (lo + hi) >>> 1;
+        if (((Comparable) bounds[mid]).compareTo(key) <= 0) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      return lo;
+    }
   }
 
   /**
-   * Writes the rows, as they are partitioned and ordered, under {@code <root>/<directory>}. The
-   * rows must come from a dataset made by {@link #range} through narrow transformations only.
+   * Cuts the keys into ranges of about {@code recordsPerFile} keys: the keys alone are range
+   * partitioned by Spark and the lowest key of each partition becomes a bound. {@code keys} is a
+   * frame of the key column, {@code count} the number of non-null keys.
+   */
+  public static Ranges ranges(
+      Dataset<Row> keys, String keyColumn, long count, ParquetExportConfig config) {
+    long perFile = Math.max(1, config.getRecordsPerFile());
+    int partitions = (int) Math.max(1, (count + perFile - 1) / perFile);
+    if (partitions == 1) {
+      return new Ranges(new Object[0]);
+    }
+    List<Row> lowest =
+        keys.where(col(keyColumn).isNotNull())
+            .repartitionByRange(partitions, col(keyColumn))
+            .groupBy(spark_partition_id().as("p"))
+            .agg(min(col(keyColumn)).as("lowest"))
+            .orderBy(col("lowest"))
+            .collectAsList();
+    Object[] bounds = new Object[Math.max(0, lowest.size() - 1)];
+    for (int i = 1; i < lowest.size(); i++) {
+      bounds[i - 1] = lowest.get(i).get(1);
+    }
+    log.info("{} keys cut into {} ranges", count, bounds.length + 1);
+    return new Ranges(bounds);
+  }
+
+  /**
+   * Writes the table under {@code <root>/<directory>}, one file per range with rows, sorted by the
+   * key, then {@code rowNumber} when the table has it. Rows without a key are dropped.
    */
   public static WrittenTable write(
       SparkSession spark,
@@ -95,14 +152,101 @@ public final class CoRangedWriter {
       String root,
       String directory,
       String keyColumn,
+      Ranges ranges,
       Dataset<Row> rows) {
     String path = root + "/" + directory;
-    rows.write()
+    String staging = root + "/_staging_" + directory;
+    DataType keyType = rows.schema().apply(keyColumn).dataType();
+    log.warn(
+        "DEBUG {} {} bounds {}", directory, keyType, java.util.Arrays.toString(ranges.getBounds()));
+    Column range = rangeOf(ranges, keyType).apply(col(keyColumn));
+    List<Column> order = new ArrayList<>(List.of(col(RANGE), col(keyColumn)));
+    if (Arrays.asList(rows.columns()).contains(ExportTerms.ROW_NUMBER)) {
+      order.add(col(ExportTerms.ROW_NUMBER));
+    }
+
+    rows.where(col(keyColumn).isNotNull())
+        .withColumn(RANGE, range)
+        .repartition(ranges.count(), col(RANGE))
+        .sortWithinPartitions(order.toArray(new Column[0]))
+        .write()
         .mode(SaveMode.Overwrite)
+        .partitionBy(RANGE)
         .option("compression", config.getCompression())
         .option("parquet.block.size", Long.toString(config.getRowGroupBytes()))
-        .parquet(path);
-    return describe(spark.sparkContext().hadoopConfiguration(), directory, path, keyColumn);
+        .parquet(staging);
+
+    Configuration conf = spark.sparkContext().hadoopConfiguration();
+    int moved = moveRanges(conf, staging, path);
+    if (moved == 0) {
+      // no rows: one empty file, for the schema
+      rows.limit(0)
+          .write()
+          .mode(SaveMode.Overwrite)
+          .option("compression", config.getCompression())
+          .parquet(path);
+    }
+    return describe(conf, directory, path, keyColumn);
+  }
+
+  /**
+   * The range number of a key, for the key's type. Two lambdas, not two references to the same
+   * method: serialized method references with different types can be confused when deserialized.
+   */
+  private static UserDefinedFunction rangeOf(Ranges ranges, DataType keyType) {
+    if (keyType instanceof LongType) {
+      return udf((UDF1<Long, Integer>) k -> ranges.rangeOf(k), DataTypes.IntegerType);
+    }
+    if (keyType instanceof StringType) {
+      return udf((UDF1<String, Integer>) k -> ranges.rangeOf(k), DataTypes.IntegerType);
+    }
+    throw new IllegalArgumentException("Keys of type " + keyType + " are not supported");
+  }
+
+  /**
+   * Moves the file of each range directory ({@code <staging>/export_range=N/part-...}) to {@code
+   * <path>/part-0000N-...} and deletes the staging directory. Returns the number of files moved.
+   */
+  private static int moveRanges(Configuration conf, String staging, String path) {
+    try {
+      Path from = new Path(staging);
+      Path to = new Path(path);
+      FileSystem fs = from.getFileSystem(conf);
+      if (fs.exists(to)) {
+        fs.delete(to, true);
+      }
+      fs.mkdirs(to);
+      int moved = 0;
+      for (FileStatus dir : fs.listStatus(from)) {
+        String name = dir.getPath().getName();
+        if (!dir.isDirectory() || !name.startsWith(RANGE + "=")) {
+          continue;
+        }
+        int rangeNumber = Integer.parseInt(name.substring(RANGE.length() + 1));
+        int n = 0;
+        for (FileStatus file : fs.listStatus(dir.getPath())) {
+          String fileName = file.getPath().getName();
+          if (!fileName.endsWith(".parquet") || fileName.startsWith(".")) {
+            continue;
+          }
+          // part-00007-<uuid>.c000.zstd.parquet -> part-<range>-<uuid>.c000.zstd.parquet; a range
+          // is written by one task, so it has one file unless spark.sql.files.maxRecordsPerFile is
+          // set
+          String rest = fileName.substring(fileName.indexOf('-', 5));
+          String target = String.format("part-%05d%s%s", rangeNumber, n == 0 ? "" : "-" + n, rest);
+          if (!fs.rename(file.getPath(), new Path(to, target))) {
+            throw new IOException("Could not move " + file.getPath() + " to " + to);
+          }
+          n++;
+          moved++;
+        }
+      }
+      fs.delete(from, true);
+      fs.create(new Path(to, "_SUCCESS"), true).close();
+      return moved;
+    } catch (IOException e) {
+      throw new IllegalStateException("Could not move the ranges of " + staging, e);
+    }
   }
 
   /**
