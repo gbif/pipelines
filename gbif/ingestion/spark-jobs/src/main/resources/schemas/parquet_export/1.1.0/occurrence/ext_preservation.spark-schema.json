@@ -1,0 +1,39 @@
+{
+  "type" : "struct",
+  "fields" : [ {
+    "name" : "gbifID",
+    "type" : "long",
+    "nullable" : true,
+    "metadata" : { }
+  }, {
+    "name" : "rowNumber",
+    "type" : "integer",
+    "nullable" : false,
+    "metadata" : { }
+  }, {
+    "name" : "preservationType",
+    "type" : "string",
+    "nullable" : true,
+    "metadata" : { }
+  }, {
+    "name" : "preservationTemperature",
+    "type" : "string",
+    "nullable" : true,
+    "metadata" : { }
+  }, {
+    "name" : "preservationDateBegin",
+    "type" : "string",
+    "nullable" : true,
+    "metadata" : { }
+  }, {
+    "name" : "sequence",
+    "type" : "string",
+    "nullable" : true,
+    "metadata" : { }
+  }, {
+    "name" : "otherTerms",
+    "type" : "string",
+    "nullable" : true,
+    "metadata" : { }
+  } ]
+}

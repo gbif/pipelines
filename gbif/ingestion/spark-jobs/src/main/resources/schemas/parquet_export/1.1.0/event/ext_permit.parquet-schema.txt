@@ -1,0 +1,10 @@
+message ext_permit {
+  optional binary eventID (STRING);
+  required int32 rowNumber;
+  optional binary permitType (STRING);
+  optional binary permitStatus (STRING);
+  optional binary permitStatusQualifier (STRING);
+  optional binary permitURI (STRING);
+  optional binary permitText (STRING);
+  optional binary otherTerms (STRING);
+}

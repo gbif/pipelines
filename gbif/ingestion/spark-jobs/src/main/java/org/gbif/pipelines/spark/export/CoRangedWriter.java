@@ -28,16 +28,20 @@ import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.hadoop.util.HadoopInputFile;
 import org.apache.parquet.io.api.Binary;
 import org.apache.spark.sql.Column;
+import org.apache.spark.sql.DataFrameWriter;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SaveMode;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.api.java.UDF1;
 import org.apache.spark.sql.expressions.UserDefinedFunction;
+import org.apache.spark.sql.types.ArrayType;
 import org.apache.spark.sql.types.DataType;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.LongType;
 import org.apache.spark.sql.types.StringType;
+import org.apache.spark.sql.types.StructField;
+import org.apache.spark.sql.types.StructType;
 import org.gbif.pipelines.core.config.model.ParquetExportConfig;
 
 /**
@@ -165,16 +169,15 @@ public final class CoRangedWriter {
       order.add(col(ExportTerms.ROW_NUMBER));
     }
 
-    rows.where(col(keyColumn).isNotNull())
-        .withColumn(RANGE, range)
-        .repartition(ranges.count(), col(RANGE))
-        .sortWithinPartitions(order.toArray(new Column[0]))
-        .write()
-        .mode(SaveMode.Overwrite)
-        .partitionBy(RANGE)
-        .option("compression", config.getCompression())
-        .option("parquet.block.size", Long.toString(config.getRowGroupBytes()))
-        .parquet(staging);
+    DataFrameWriter<Row> writer =
+        rows.where(col(keyColumn).isNotNull())
+            .withColumn(RANGE, range)
+            .repartition(ranges.count(), col(RANGE))
+            .sortWithinPartitions(order.toArray(new Column[0]))
+            .write()
+            .mode(SaveMode.Overwrite)
+            .partitionBy(RANGE);
+    parquetOptions(writer, config, rows.schema()).parquet(staging);
 
     Configuration conf = spark.sparkContext().hadoopConfiguration();
     int moved = moveRanges(conf, staging, path);
@@ -187,6 +190,41 @@ public final class CoRangedWriter {
           .parquet(path);
     }
     return describe(conf, directory, path, keyColumn);
+  }
+
+  /**
+   * The Parquet options of every export file: compression, row group size and the bloom filters of
+   * the columns configured in {@link ParquetExportConfig#getBloomFilterColumns()}.
+   */
+  static DataFrameWriter<Row> parquetOptions(
+      DataFrameWriter<Row> writer, ParquetExportConfig config, StructType schema) {
+    writer
+        .option("compression", config.getCompression())
+        .option("parquet.block.size", Long.toString(config.getRowGroupBytes()));
+    for (String column : bloomFilterColumns(config, schema)) {
+      writer.option("parquet.bloom.filter.enabled#" + column, "true");
+    }
+    return writer;
+  }
+
+  /** The columns of the schema that get a bloom filter. */
+  static List<String> bloomFilterColumns(ParquetExportConfig config, StructType schema) {
+    List<String> columns = new ArrayList<>();
+    if (config.getBloomFilterColumns() == null) {
+      return columns;
+    }
+    for (StructField f : schema.fields()) {
+      if (f.dataType() instanceof ArrayType) {
+        continue;
+      }
+      for (String c : config.getBloomFilterColumns()) {
+        if (f.name().equals(c) || f.name().endsWith("_" + c)) {
+          columns.add(f.name());
+          break;
+        }
+      }
+    }
+    return columns;
   }
 
   /**

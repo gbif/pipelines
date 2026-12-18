@@ -1,0 +1,23 @@
+message ext_germplasm_measurement_score {
+  optional int64 gbifID;
+  required int32 rowNumber;
+  optional binary measurementID (STRING);
+  optional binary measurementValue (STRING);
+  optional binary measurementUnit (STRING);
+  optional binary measurementAccuracy (STRING);
+  optional binary measurementDeterminedDate (STRING);
+  optional binary measurementDeterminedBy (STRING);
+  optional binary measurementType (STRING);
+  optional binary measurementMethod (STRING);
+  optional binary measurementRemarks (STRING);
+  optional binary germplasmID (STRING);
+  optional binary germplasmIdentifier (STRING);
+  optional binary measurementTraitID (STRING);
+  optional binary measurementTraitIdentifier (STRING);
+  optional binary measurementTraitName (STRING);
+  optional binary measurementTrialID (STRING);
+  optional binary measurementTrialIdentifier (STRING);
+  optional binary measurementByInstituteID (STRING);
+  optional binary measurementGrowthStage (STRING);
+  optional binary otherTerms (STRING);
+}

@@ -1,0 +1,9 @@
+message ext_preservation {
+  optional binary eventID (STRING);
+  required int32 rowNumber;
+  optional binary preservationType (STRING);
+  optional binary preservationTemperature (STRING);
+  optional binary preservationDateBegin (STRING);
+  optional binary sequence (STRING);
+  optional binary otherTerms (STRING);
+}

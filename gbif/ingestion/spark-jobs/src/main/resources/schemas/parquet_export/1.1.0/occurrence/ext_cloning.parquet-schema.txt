@@ -1,0 +1,21 @@
+message ext_cloning {
+  optional int64 gbifID;
+  required int32 rowNumber;
+  optional binary cloningDate (STRING);
+  optional binary cloningStaff (STRING);
+  optional binary cloningMethod (STRING);
+  optional binary cloneStrain (STRING);
+  optional binary primerNameForward (STRING);
+  optional binary primerReferenceCitationForward (STRING);
+  optional binary primerReferenceLinkForward (STRING);
+  optional binary primerNameReverse (STRING);
+  optional binary primerReferenceCitationReverse (STRING);
+  optional binary primerReferenceLinkReverse (STRING);
+  optional binary lib_reads_seqd (STRING);
+  optional binary lib_screen (STRING);
+  optional binary lib_size (STRING);
+  optional binary lib_vector (STRING);
+  optional binary lib_layout (STRING);
+  optional binary plasmid (STRING);
+  optional binary otherTerms (STRING);
+}

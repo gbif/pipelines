@@ -2,6 +2,8 @@ package org.gbif.pipelines.core.config.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.List;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
@@ -30,4 +32,19 @@ public class ParquetExportConfig implements Serializable {
 
   /** Parquet compression codec. */
   private String compression = "zstd";
+
+  /**
+   * An occurrence export of more records than this is also cut by country, into {@code
+   * parquet_export/country/<countryCode>/<table>/}, so a reader interested in one country reads
+   * only its records. 0 or less: never.
+   */
+  private long countrySplitThreshold = 10_000_000L;
+
+  /**
+   * Columns given a Parquet bloom filter, in every table that has them: a column matches when its
+   * name is the entry, or ends with {@code _<entry>} (e.g. {@code gbif_taxonKey} for {@code
+   * taxonKey}). Only columns of plain values (not lists) get one.
+   */
+  private List<String> bloomFilterColumns =
+      new ArrayList<>(List.of("taxonKey", "speciesKey", "countryCode"));
 }

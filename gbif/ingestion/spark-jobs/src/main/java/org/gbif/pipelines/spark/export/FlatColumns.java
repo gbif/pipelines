@@ -2,6 +2,7 @@ package org.gbif.pipelines.spark.export;
 
 import static org.apache.spark.sql.functions.col;
 import static org.apache.spark.sql.functions.to_json;
+import static org.apache.spark.sql.functions.transform;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -44,7 +45,11 @@ import org.gbif.dwc.terms.Term;
  *       array of concepts.
  *   <li>Any other struct is expanded into one column per field, {@code <name><Field>}, e.g. {@code
  *       geologicalTime.gt} becomes {@code geologicalTimeGt}.
- *   <li>A map, an array of structs and an array of arrays become a JSON string.
+ *   <li>An array of taxa ({@code {checklistKey, usage {key, name, rank}, acceptedUsage, ...}}, the
+ *       Humboldt scopes) becomes parallel lists of plain values: {@code <name>ChecklistKey}, {@code
+ *       <name>UsageKey}, {@code <name>UsageName}, {@code <name>UsageRank}, and the same for the
+ *       accepted usage. Item {@code i} of each list is taxon {@code i}.
+ *   <li>A map, any other array of structs and an array of arrays become a JSON string.
  * </ul>
  *
  * <p>The lower case column names of the HDFS records ({@code decimallatitude}) are turned back into
@@ -141,12 +146,39 @@ public final class FlatColumns {
               flatColumns(column.getField(f.name()), f.dataType(), name + capitalise(f.name())));
         }
       }
+    } else if (isTaxonArray(type)) {
+      StructType taxon = (StructType) ((ArrayType) type).elementType();
+      out.add(transform(column, t -> t.getField("checklistKey")).as(name + "ChecklistKey"));
+      for (String usage : List.of("usage", "acceptedUsage")) {
+        if (taxon.getFieldIndex(usage).isEmpty()
+            || !(taxon.apply(usage).dataType() instanceof StructType)) {
+          continue;
+        }
+        StructType u = (StructType) taxon.apply(usage).dataType();
+        for (String field : List.of("key", "name", "rank")) {
+          if (u.getFieldIndex(field).isDefined()) {
+            out.add(
+                transform(column, t -> t.getField(usage).getField(field))
+                    .as(name + capitalise(usage) + capitalise(field)));
+          }
+        }
+      }
     } else if (type instanceof MapType || isNestedArray(type)) {
       out.add(to_json(column).as(name));
     } else {
       out.add(column.as(name));
     }
     return out;
+  }
+
+  /** True for an array of taxa: structs with a checklistKey and a usage. */
+  static boolean isTaxonArray(DataType type) {
+    if (!(type instanceof ArrayType) || !(((ArrayType) type).elementType() instanceof StructType)) {
+      return false;
+    }
+    StructType element = (StructType) ((ArrayType) type).elementType();
+    return element.getFieldIndex("checklistKey").isDefined()
+        && element.getFieldIndex("usage").isDefined();
   }
 
   /** True for an array of structs, maps or arrays. */

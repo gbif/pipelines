@@ -1,16 +1,22 @@
 package org.gbif.pipelines.spark.export;
 
+import static org.apache.spark.sql.functions.array;
 import static org.apache.spark.sql.functions.coalesce;
 import static org.apache.spark.sql.functions.col;
+import static org.apache.spark.sql.functions.concat_ws;
 import static org.apache.spark.sql.functions.element_at;
 import static org.apache.spark.sql.functions.explode;
+import static org.apache.spark.sql.functions.filter;
 import static org.apache.spark.sql.functions.lit;
 import static org.apache.spark.sql.functions.map_filter;
 import static org.apache.spark.sql.functions.not;
 import static org.apache.spark.sql.functions.posexplode;
 import static org.apache.spark.sql.functions.size;
 import static org.apache.spark.sql.functions.split;
+import static org.apache.spark.sql.functions.struct;
 import static org.apache.spark.sql.functions.to_json;
+import static org.apache.spark.sql.functions.transform;
+import static org.apache.spark.sql.functions.udf;
 import static org.apache.spark.sql.functions.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -20,6 +26,10 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -37,6 +47,10 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.api.java.UDF1;
+import org.apache.spark.sql.expressions.UserDefinedFunction;
+import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.LongType;
 import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType;
 import org.apache.spark.storage.StorageLevel;
@@ -73,6 +87,9 @@ import scala.Tuple2;
  *     multimedia/                            the interpreted media items, one row per item
  *     ext_&lt;extension&gt;/                       the verbatim rows of each extension the dataset has,
  *                                            e.g. ext_measurement_or_fact, one row per row
+ *     country/&lt;countryCode&gt;/                 for a dataset of more than countrySplitThreshold
+ *                                            records, the same tables cut by country, see
+ *                                            {@link CountryCuts}
  *   &lt;attempt&gt;/event_parquet_export/           events, keyed and sorted by eventID
  *     _export.json, _SUCCESS
  *     event/                                 the interpreted event, one row per eventID
@@ -86,12 +103,19 @@ import scala.Tuple2;
  * OccurrenceHdfsRecordConverter} and {@link EventHdfsRecordConverter} without their verbatim
  * columns, named in camel case after their terms, plus one group of {@code <prefix>_<field>}
  * columns per checklist configured in {@link TableBuildConfig#getClassifications()}. The verbatim
- * values are in the verbatim and extension tables only.
+ * values are in the verbatim and extension tables only. Each checklist's columns include its {@code
+ * higherClassification}, {@code parentNameUsage} and {@code parentNameUsageID}, and dates are ISO
+ * 8601 text ({@link #isoDate}). The event table holds the event's effective values: its own, else
+ * those inherited from its parents ({@link #effectiveValues}).
+ *
+ * <p>The descriptor of each verbatim and extension table, {@code _gbif_schema.json}, has a {@code
+ * terms} object: column -> term URI. The columns named in {@link
+ * ParquetExportConfig#getBloomFilterColumns()} have Parquet bloom filters.
  */
 @Slf4j
 public final class ParquetExport {
 
-  public static final String VERSION = "1.0.0";
+  public static final String VERSION = "1.1.0";
 
   public static final String GBIF_ID = "gbifID";
   public static final String EVENT_ID = "eventID";
@@ -186,7 +210,8 @@ public final class ParquetExport {
           ranges,
           written,
           VERBATIM,
-          verbatimTable(source, GBIF_ID, ExportTerms.OCCURRENCE));
+          verbatimTable(source, GBIF_ID, ExportTerms.OCCURRENCE),
+          termMap(ExportTerms.OCCURRENCE.coreTerms));
       writeIfRows(
           spark,
           exportConfig,
@@ -200,7 +225,12 @@ public final class ParquetExport {
           spark, exportConfig, root, GBIF_ID, ranges, written, source, ExportTerms.OCCURRENCE);
     }
 
-    finish(spark, root, OCCURRENCE, GBIF_ID, "bigint", metadata, attemptPath, written);
+    Map<String, Long> countries = Map.of();
+    if (exportConfig.getCountrySplitThreshold() > 0
+        && keyCount > exportConfig.getCountrySplitThreshold()) {
+      countries = CountryCuts.write(spark, exportConfig, root, written.keySet());
+    }
+    finish(spark, root, OCCURRENCE, GBIF_ID, "bigint", metadata, attemptPath, written, countries);
     log.info(
         "Wrote the occurrence export of {} records in {} tables to {} in {} secs",
         keyCount,
@@ -275,7 +305,116 @@ public final class ParquetExport {
     }
     classifications.forEach(
         (checklistKey, prefix) -> columns.addAll(classificationColumns(checklistKey, prefix)));
-    return FlatColumns.checkUnique(pairs.select(columns.toArray(new Column[0])));
+    Dataset<Row> table = pairs.select(columns.toArray(new Column[0]));
+    table = withHigherClassification(table, "", true);
+    for (String prefix : classifications.values()) {
+      table = withHigherClassification(table, prefix + "_", false);
+    }
+    return FlatColumns.checkUnique(isoDates(table));
+  }
+
+  /**
+   * The classification above the name of one checklist's columns ({@code prefix} "" for the default
+   * checklist): {@code higherClassification}, the names of the ranks top down joined by {@code " |
+   * "}, {@code parentNameUsage} and {@code parentNameUsageID}, the lowest of them. The usage itself
+   * and its accepted usage are left out. For the default checklist the columns are replaced where
+   * they can be computed, and kept as they are otherwise.
+   */
+  static Dataset<Row> withHigherClassification(Dataset<Row> table, String prefix, boolean keep) {
+    List<String> names = List.of(table.columns());
+    if (!names.contains(prefix + "taxonKey")) {
+      return table;
+    }
+    Column taxonKey = col(prefix + "taxonKey");
+    Column acceptedKey = col(prefix + "acceptedTaxonKey");
+    List<Column> ranks = new ArrayList<>();
+    for (String rank : RANKS) {
+      if (names.contains(prefix + rank + "Key") && names.contains(prefix + rank)) {
+        ranks.add(
+            struct(
+                col(FlatColumns.quote(prefix + rank + "Key")).as("k"),
+                col(FlatColumns.quote(prefix + rank)).as("n")));
+      }
+    }
+    if (ranks.isEmpty()) {
+      return table;
+    }
+    Column higher =
+        filter(
+            array(ranks.toArray(new Column[0])),
+            x ->
+                x.getField("k")
+                    .isNotNull()
+                    .and(not(x.getField("k").eqNullSafe(taxonKey)))
+                    .and(not(x.getField("k").eqNullSafe(acceptedKey))));
+    Column any = size(higher).gt(0);
+    Column last = element_at(higher, -1);
+    Map<String, Column> computed = new LinkedHashMap<>();
+    computed.put(
+        "higherClassification",
+        when(any, concat_ws(" | ", transform(higher, x -> x.getField("n")))));
+    computed.put("parentNameUsage", when(any, last.getField("n")));
+    computed.put("parentNameUsageID", when(any, last.getField("k")));
+    String tmp = "_higher_";
+    Dataset<Row> out = table;
+    for (Map.Entry<String, Column> e : computed.entrySet()) {
+      String name = prefix + e.getKey();
+      Column value = e.getValue();
+      if (keep && names.contains(name)) {
+        value = coalesce(value, col(name));
+      }
+      out = out.withColumn(names.contains(name) ? name : tmp + name, value);
+    }
+    for (String c : out.columns()) {
+      if (c.startsWith(tmp)) {
+        out = out.withColumnRenamed(c, c.substring(tmp.length()));
+      }
+    }
+    return out;
+  }
+
+  /** Columns of dates as epoch seconds (or milliseconds) in the HDFS records. */
+  static final Set<String> DATE_COLUMNS =
+      Set.of(
+          "eventDateGte",
+          "eventDateLte",
+          "dateIdentified",
+          "modified",
+          "lastCrawled",
+          "lastParsed",
+          "lastInterpreted",
+          "fragmentCreated");
+
+  private static final UserDefinedFunction ISO_DATE =
+      udf((UDF1<Long, String>) ParquetExport::isoDate, DataTypes.StringType);
+
+  /** The date columns ({@link #DATE_COLUMNS}) of a table as ISO 8601 text, see {@link #isoDate}. */
+  static Dataset<Row> isoDates(Dataset<Row> table) {
+    Dataset<Row> out = table;
+    for (StructField f : table.schema().fields()) {
+      if (DATE_COLUMNS.contains(f.name()) && f.dataType() instanceof LongType) {
+        out = out.withColumn(f.name(), ISO_DATE.apply(col(f.name())));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * An epoch value as ISO 8601 text in UTC: {@code 2024-05-01} at midnight, else {@code
+   * 2024-05-01T10:30:00}. Values beyond 10^11 are milliseconds, the others seconds.
+   */
+  static String isoDate(Long epoch) {
+    if (epoch == null) {
+      return null;
+    }
+    Instant instant =
+        Math.abs(epoch) > 100_000_000_000L
+            ? Instant.ofEpochMilli(epoch)
+            : Instant.ofEpochSecond(epoch);
+    LocalDateTime t = LocalDateTime.ofInstant(instant, ZoneOffset.UTC).withNano(0);
+    return t.toLocalTime().equals(LocalTime.MIDNIGHT)
+        ? t.toLocalDate().toString()
+        : t.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
   }
 
   /** Verbatim columns, the JSON copies of the extensions and the per-checklist maps. */
@@ -391,7 +530,8 @@ public final class ParquetExport {
           ranges,
           written,
           VERBATIM,
-          verbatimTable(source, EVENT_ID, ExportTerms.EVENT));
+          verbatimTable(source, EVENT_ID, ExportTerms.EVENT),
+          termMap(ExportTerms.EVENT.coreTerms));
       writeIfRows(
           spark,
           exportConfig,
@@ -423,7 +563,7 @@ public final class ParquetExport {
           spark, exportConfig, root, EVENT_ID, ranges, written, source, ExportTerms.EVENT);
     }
 
-    finish(spark, root, EVENT, EVENT_ID, "varchar", metadata, attemptPath, written);
+    finish(spark, root, EVENT, EVENT_ID, "varchar", metadata, attemptPath, written, Map.of());
     log.info(
         "Wrote the event export of {} events in {} tables to {} in {} secs",
         keyCount,
@@ -479,7 +619,43 @@ public final class ParquetExport {
     columns.add(col("_2.wktConvexHull").as("wktConvexHull"));
     columns.add(col("_2.temporalCoverage.gte").as("temporalCoverageGte"));
     columns.add(col("_2.temporalCoverage.lte").as("temporalCoverageLte"));
-    return FlatColumns.checkUnique(pairs.select(columns.toArray(new Column[0])));
+    return FlatColumns.checkUnique(
+        isoDates(effectiveValues(pairs.select(columns.toArray(new Column[0])))));
+  }
+
+  /**
+   * The event's own values where it has them, else those inherited from its parents: country,
+   * state, coordinates (as a pair), date (year, month and day together) and location ID. The
+   * inherited columns are then dropped, except {@code inheritedEventType}; the {@code
+   * *InheritedFrom} columns say which parent the values came from.
+   */
+  static Dataset<Row> effectiveValues(Dataset<Row> events) {
+    Column ownCoordinates =
+        col("decimalLatitude").isNotNull().or(col("decimalLongitude").isNotNull());
+    Column ownDate = col("year").isNotNull();
+    return events
+        .withColumn("countryCode", coalesce(col("countryCode"), col("inheritedCountryCode")))
+        .withColumn("stateProvince", coalesce(col("stateProvince"), col("inheritedStateProvince")))
+        .withColumn(
+            "decimalLatitude",
+            when(ownCoordinates, col("decimalLatitude")).otherwise(col("inheritedDecimalLatitude")))
+        .withColumn(
+            "decimalLongitude",
+            when(ownCoordinates, col("decimalLongitude"))
+                .otherwise(col("inheritedDecimalLongitude")))
+        .withColumn("month", when(ownDate, col("month")).otherwise(col("inheritedMonth")))
+        .withColumn("day", when(ownDate, col("day")).otherwise(col("inheritedDay")))
+        .withColumn("year", when(ownDate, col("year")).otherwise(col("inheritedYear")))
+        .withColumn("locationID", coalesce(col("locationID"), col("inheritedLocationID")))
+        .drop(
+            "inheritedCountryCode",
+            "inheritedStateProvince",
+            "inheritedDecimalLatitude",
+            "inheritedDecimalLongitude",
+            "inheritedYear",
+            "inheritedMonth",
+            "inheritedDay",
+            "inheritedLocationID");
   }
 
   private static EventHdfsRecord toEventHdfs(Event e, MetadataRecord metadata) {
@@ -633,7 +809,8 @@ public final class ParquetExport {
             ranges,
             written,
             def.directory,
-            extensionTable(extensionRows.where(col("rowType").equalTo(rowType)), keyColumn, def));
+            extensionTable(extensionRows.where(col("rowType").equalTo(rowType)), keyColumn, def),
+            termMap(def.terms));
       }
     } finally {
       extensionRows.unpersist();
@@ -680,10 +857,34 @@ public final class ParquetExport {
     if (rows == null) {
       return;
     }
+    write(spark, config, root, keyColumn, ranges, written, directory, rows, null);
+  }
+
+  /** Writes a table whose columns stand for terms: {@code terms} is column -> term URI. */
+  private static void write(
+      SparkSession spark,
+      ParquetExportConfig config,
+      String root,
+      String keyColumn,
+      Ranges ranges,
+      Map<String, WrittenTable> written,
+      String directory,
+      Dataset<Row> rows,
+      Map<String, String> terms) {
+    if (rows == null) {
+      return;
+    }
     WrittenTable table =
         CoRangedWriter.write(spark, config, root, directory, keyColumn, ranges, rows);
-    writeDescriptor(spark, root + "/" + directory, directory, keyColumn, rows.schema());
+    writeDescriptor(spark, root + "/" + directory, directory, keyColumn, rows.schema(), terms);
     written.put(directory, table);
+  }
+
+  /** Column -> term URI of the columns of a verbatim or extension table. */
+  static Map<String, String> termMap(List<TermColumn> terms) {
+    Map<String, String> map = new LinkedHashMap<>();
+    terms.forEach(t -> map.put(t.name, t.qualifiedName));
+    return map;
   }
 
   /** Writes an item table, and removes it again when it has no rows. */
@@ -706,13 +907,22 @@ public final class ParquetExport {
 
   /** The table's descriptor, {@code _gbif_schema.json}, as for the other GBIF Parquet outputs. */
   private static void writeDescriptor(
-      SparkSession spark, String directory, String table, String keyColumn, StructType schema) {
+      SparkSession spark,
+      String directory,
+      String table,
+      String keyColumn,
+      StructType schema,
+      Map<String, String> terms) {
     try {
       ObjectNode node = MAPPER.createObjectNode();
       node.put("name", table);
       node.put("version", VERSION);
       node.put("key", keyColumn);
       node.put("parquetSchema", ParquetSchemas.toParquetMessage(table, schema));
+      if (terms != null) {
+        ObjectNode termNode = node.putObject("terms");
+        terms.forEach(termNode::put);
+      }
       writeText(
           spark,
           new Path(directory, ParquetSchemas.DESCRIPTOR_FILE),
@@ -731,12 +941,13 @@ public final class ParquetExport {
       String keyType,
       MetadataRecord metadata,
       String attemptPath,
-      Map<String, WrittenTable> written) {
+      Map<String, WrittenTable> written,
+      Map<String, Long> countries) {
     try {
       writeText(
           spark,
           new Path(root, MANIFEST),
-          manifest(exportName, keyColumn, keyType, metadata, attemptPath, written));
+          manifest(exportName, keyColumn, keyType, metadata, attemptPath, written, countries));
       writeText(spark, new Path(root, SUCCESS), "");
     } catch (IOException e) {
       throw new IllegalStateException("Could not finish the export " + root, e);
@@ -749,7 +960,8 @@ public final class ParquetExport {
       String keyType,
       MetadataRecord metadata,
       String attemptPath,
-      Map<String, WrittenTable> written)
+      Map<String, WrittenTable> written,
+      Map<String, Long> countries)
       throws IOException {
     ObjectNode node = MAPPER.createObjectNode();
     node.put("name", exportName);
@@ -789,6 +1001,11 @@ public final class ParquetExport {
                 f.put("file", file.getFile());
                 f.put("rows", file.getRows());
               });
+    }
+    // the cuts by country, when the export has them: country code -> records
+    if (!countries.isEmpty()) {
+      ObjectNode countryNode = node.putObject("countries");
+      countries.forEach(countryNode::put);
     }
     return MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(node);
   }

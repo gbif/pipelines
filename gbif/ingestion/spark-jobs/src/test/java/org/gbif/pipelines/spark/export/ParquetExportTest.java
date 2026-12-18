@@ -87,6 +87,7 @@ public class ParquetExportTest {
 
     PipelinesConfig config = new PipelinesConfig();
     config.getParquetExportConfig().setRecordsPerFile(2);
+    config.getParquetExportConfig().setCountrySplitThreshold(5);
     config.getTableBuildConfig().setClassifications(Map.of(BACKBONE, "gbif", COL, "col"));
     MetadataRecord metadata =
         MetadataRecord.newBuilder().setDatasetKey("dataset").setLicense("CC_BY_4_0").build();
@@ -153,6 +154,11 @@ public class ParquetExportTest {
     assertEquals("COL-Plantae", r.getAs("col_kingdom"));
     assertEquals("COL-Plantae", r.getAs("kingdom")); // the default checklist, COL
     assertEquals("CC_BY_4_0", r.getAs("license"));
+    // the classification above the name, per checklist
+    assertEquals("Plantae", r.getAs("gbif_higherClassification"));
+    assertEquals("6", r.getAs("gbif_parentNameUsageID"));
+    assertEquals("Plantae", r.getAs("gbif_parentNameUsage"));
+    assertEquals("COL-Plantae", r.getAs("higherClassification"));
     StructType occurrenceSchema = spark.read().parquet(root + "/occurrence").schema();
     assertFalse(List.of(occurrenceSchema.fieldNames()).contains("v_occurrenceid"));
     assertFalse(List.of(occurrenceSchema.fieldNames()).contains("classificationdetails"));
@@ -161,6 +167,25 @@ public class ParquetExportTest {
     Row v = spark.read().parquet(root + "/verbatim").where("gbifID = 30").first();
     assertEquals("occ-30", v.getAs("occurrenceID"));
     assertEquals("{\"http://example.org/odd\":\"x\"}", v.getAs(ExportTerms.OTHER_TERMS));
+
+    JsonNode descriptor =
+        MAPPER.readTree(new File(root + "/verbatim", ParquetSchemas.DESCRIPTOR_FILE));
+    assertEquals(DWC + "occurrenceID", descriptor.get("terms").get("occurrenceID").asText());
+
+    // cut by country: 7 in DK, 1 in PT, 1 without a country
+    assertEquals(
+        Map.of("DK", 7, "PT", 1, "UNKNOWN", 1),
+        MAPPER.convertValue(manifest.get("countries"), Map.class));
+    String dk = root + "/" + CountryCuts.DIRECTORY + "/DK";
+    assertTrue(new File(dk, ParquetExport.SUCCESS).exists());
+    // sorted by gbifID, in files of at most 2 records
+    assertEquals(List.of(10L, 30L, 40L, 50L, 70L, 80L, 90L), allKeys(dk + "/occurrence"));
+    assertEquals(
+        4, new File(dk + "/occurrence").listFiles((d, f) -> f.endsWith(".parquet")).length);
+    assertEquals(
+        List.of(20L, 20L),
+        allKeys(root + "/" + CountryCuts.DIRECTORY + "/PT/ext_measurement_or_fact"));
+    assertEquals(List.of(60L), allKeys(root + "/" + CountryCuts.DIRECTORY + "/UNKNOWN/occurrence"));
 
     // extensions: one row per extension row, in their order
     List<Row> mof =
@@ -220,6 +245,17 @@ public class ParquetExportTest {
     }
   }
 
+  /** The keys of every file of a country table, in file order. */
+  private static List<Long> allKeys(String dir) {
+    List<Long> all = new ArrayList<>();
+    File[] files = new File(dir).listFiles((d, n) -> n.endsWith(".parquet"));
+    java.util.Arrays.sort(files);
+    for (File f : files) {
+      all.addAll(keys(f.getAbsolutePath()));
+    }
+    return all;
+  }
+
   private static List<Long> keys(String file) {
     return spark.read().parquet(file).select("gbifID").as(Encoders.LONG()).collectAsList();
   }
@@ -266,7 +302,7 @@ public class ParquetExportTest {
         .location(
             LocationRecord.newBuilder()
                 .setId(id)
-                .setCountryCode("DK")
+                .setCountryCode(gbifId == 20 ? "PT" : gbifId == 60 ? null : "DK")
                 .setDecimalLatitude(55.5)
                 .setDecimalLongitude(12.5)
                 .build())
