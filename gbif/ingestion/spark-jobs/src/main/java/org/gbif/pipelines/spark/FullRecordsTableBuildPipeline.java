@@ -33,6 +33,7 @@ import org.gbif.pipelines.spark.records.RecordsTableWriter;
 import org.gbif.pipelines.spark.records.RecordsTableWriter.RecordType;
 import org.gbif.pipelines.spark.records.RecordsTableWriter.RecordsLoad;
 import org.gbif.pipelines.spark.util.FullBuildUtils;
+import org.gbif.pipelines.spark.util.MixedSchemaReader;
 import org.gbif.pipelines.spark.util.PipelineArgs;
 
 /**
@@ -360,12 +361,13 @@ public class FullRecordsTableBuildPipeline {
   }
 
   /**
-   * Reads the documents of the datasets. mergeSchema is required as datasets may have been
+   * Reads the documents of the datasets. Their schemas are merged as datasets may have been
    * interpreted with different schema versions (e.g. newly added nested fields), otherwise the
-   * fields missing from the file the schema is read from are dropped for all datasets.
+   * fields missing from the file the schema is read from are dropped for all datasets. Fields
+   * widened from float to double are read as double, see {@link MixedSchemaReader}.
    */
   static Dataset<Row> readDocuments(SparkSession spark, String... paths) {
-    return spark.read().option("mergeSchema", "true").parquet(paths);
+    return MixedSchemaReader.read(spark, paths);
   }
 
   /**
