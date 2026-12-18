@@ -257,10 +257,12 @@ public class FullRecordsTableBuildPipeline {
       RecordsTableWriter.compactions(config, hbaseConf, type, false);
     }
 
-    // only the dataset key column is read to count, a cheap pass over the parquet
+    // only the dataset key column is read to count, a cheap pass over the parquet. The counts only
+    // size the batches, a dataset reinterpreted meanwhile may have replaced the files listed
     Map<String, Long> recordCounts =
         spark
             .read()
+            .option("ignoreMissingFiles", "true")
             .parquet(scanResult.successfulPaths().toArray(new String[0]))
             .groupBy(RecordsTableWriter.DOCUMENT_DATASET_KEY)
             .count()
