@@ -75,11 +75,11 @@ import scala.Tuple2;
 
 /**
  * The flat Parquet export of a dataset attempt: plain Parquet (no structs or maps, see {@link
- * FlatColumns}), one directory per table, each sorted by the record key. Every table is a plain
- * Spark Parquet write ({@code Export}): no files are renamed or moved afterwards.
+ * FlatColumns}), one directory per table. Every table is a plain Spark Parquet write ({@code
+ * Export}), unsorted and without a shuffle: no files are renamed or moved afterwards.
  *
  * <pre>
- *   &lt;attempt&gt;/parquet_export/                 occurrences, keyed and sorted by gbifID
+ *   &lt;attempt&gt;/parquet_export/                 occurrences, keyed by gbifID
  *     _export.json                           key, tables and their row counts
  *     _SUCCESS                               written last
  *     occurrence/                            the interpreted occurrence, one row per gbifID
@@ -90,7 +90,7 @@ import scala.Tuple2;
  *     country/&lt;table&gt;/export_country=&lt;CC&gt;/  for a dataset of more than countrySplitThreshold
  *                                            records, the same tables partitioned by country,
  *                                            see {@link CountryCuts}
- *   &lt;attempt&gt;/event_parquet_export/           events, keyed and sorted by eventID
+ *   &lt;attempt&gt;/event_parquet_export/           events, keyed by eventID
  *     _export.json, _SUCCESS
  *     event/                                 the interpreted event, one row per eventID
  *     verbatim/, multimedia/, ext_&lt;extension&gt;/
@@ -172,8 +172,8 @@ public final class ParquetExport {
 
   /**
    * Writes the occurrence export of an attempt to {@code <attemptPath>/parquet_export}, replacing
-   * any earlier one. Each table is written sorted by gbifID, in files of about recordsPerFile
-   * records. Returns table -> rows.
+   * any earlier one. Each table is written in files of at most recordsPerFile rows. Returns table
+   * -> rows.
    */
   public static Map<String, Long> writeOccurrenceExport(
       SparkSession spark,
@@ -727,10 +727,8 @@ public final class ParquetExport {
 
   /**
    * One export being written: its root directory, key and the rows of each table written so far.
-   * Every table is a plain Spark Parquet write: Spark cuts the rows into key ranges ({@link
-   * Dataset#repartitionByRange}), sorts each by the key (then {@code rowNumber}) and writes one
-   * file per range. Spark numbers the files by range, so {@code part-00000-...} holds the lowest
-   * keys, and the Parquet statistics of each file hold its key bounds.
+   * Every table is a plain Spark Parquet write of the rows as they come, with no sort and no
+   * shuffle, in files of at most recordsPerFile rows.
    */
   private static final class Export {
     final SparkSession spark;
@@ -738,7 +736,6 @@ public final class ParquetExport {
     final String root;
     final String key;
     final long keyCount;
-    final int files;
     final Map<String, Long> tables = new LinkedHashMap<>();
 
     Export(
@@ -754,26 +751,18 @@ public final class ParquetExport {
       this.key = key;
       deleteIfExists(spark, root);
       this.keyCount = source.where(col(key).isNotNull()).count();
-      long perFile = Math.max(1, config.getRecordsPerFile());
-      this.files = (int) Math.max(1, (keyCount + perFile - 1) / perFile);
     }
 
     /**
-     * Writes a table under {@code <root>/<table>}, sorted by the key, then {@code rowNumber} when
-     * the table has it; rows without a key are dropped. {@code terms} is column -> term URI for the
-     * tables whose columns stand for terms, else null.
+     * Writes a table under {@code <root>/<table>}; rows without a key are dropped. {@code terms} is
+     * column -> term URI for the tables whose columns stand for terms, else null.
      */
     void write(String table, Dataset<Row> rows, Map<String, String> terms) {
       if (rows == null) {
         return;
       }
       String path = root + "/" + table;
-      parquet(
-              rows.where(col(key).isNotNull())
-                  .repartitionByRange(files, col(key))
-                  .sortWithinPartitions(sortOrder(rows, key)),
-              config)
-          .parquet(path);
+      parquet(rows.where(col(key).isNotNull()), config).parquet(path);
       writeDescriptor(spark, path, table, key, rows.schema(), terms);
       tables.put(table, spark.read().parquet(path).count());
     }
@@ -838,23 +827,18 @@ public final class ParquetExport {
     }
   }
 
-  /** The key, then {@code rowNumber} when the table has it. */
-  static Column[] sortOrder(Dataset<Row> rows, String keyColumn) {
-    return List.of(rows.columns()).contains(ExportTerms.ROW_NUMBER)
-        ? new Column[] {col(keyColumn), col(ExportTerms.ROW_NUMBER)}
-        : new Column[] {col(keyColumn)};
-  }
-
   /**
-   * The writer of every export table: overwrite, the configured compression and row group size, and
-   * a bloom filter on each column named in {@link ParquetExportConfig#getBloomFilterColumns()}.
+   * The writer of every export table: overwrite, the configured compression, row group size and
+   * most rows per file, and a bloom filter on each column named in {@link
+   * ParquetExportConfig#getBloomFilterColumns()}.
    */
   static DataFrameWriter<Row> parquet(Dataset<Row> rows, ParquetExportConfig config) {
     DataFrameWriter<Row> writer =
         rows.write()
             .mode(SaveMode.Overwrite)
             .option("compression", config.getCompression())
-            .option("parquet.block.size", Long.toString(config.getRowGroupBytes()));
+            .option("parquet.block.size", Long.toString(config.getRowGroupBytes()))
+            .option("maxRecordsPerFile", Long.toString(config.getRecordsPerFile()));
     for (String column : bloomFilterColumns(config, rows.schema())) {
       writer.option("parquet.bloom.filter.enabled#" + column, "true");
     }
@@ -926,7 +910,6 @@ public final class ParquetExport {
     node.put("created", Instant.now().toString());
     node.put("key", keyColumn);
     node.put("keyType", keyType);
-    node.put("sortedBy", keyColumn);
     // table -> rows
     ObjectNode tableNode = node.putObject("tables");
     tables.forEach((table, rows) -> tableNode.putObject(table).put("rows", rows));

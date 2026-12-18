@@ -65,7 +65,7 @@ public class ParquetExportTest {
   }
 
   @Test
-  public void writesPlainSortedTables() throws Exception {
+  public void writesPlainTables() throws Exception {
     // 9 records, 2 per file: about 5 files; ids out of order, one record without extensions
     List<Occurrence> records = new ArrayList<>();
     long[] ids = {90, 10, 50, 30, 70, 20, 80, 40, 60};
@@ -110,7 +110,7 @@ public class ParquetExportTest {
         parquetFiles(root + "/occurrence").size() >= 3);
 
     // every table: plain columns only, a descriptor, Spark's _SUCCESS, the rows the manifest gives
-    // it, sorted across its files in the order of their names
+    // it, in files of at most recordsPerFile (2) rows
     for (String table : fieldNames(manifest.get("tables"))) {
       String dir = root + "/" + table;
       assertTrue(new File(dir, ParquetSchemas.DESCRIPTOR_FILE).exists());
@@ -118,11 +118,11 @@ public class ParquetExportTest {
       for (StructField f : spark.read().parquet(dir).schema().fields()) {
         assertTrue(table + "." + f.name() + " " + f.dataType(), FlatColumns.isPlain(f.dataType()));
       }
-      List<Long> all = allKeys(dir);
-      assertEquals(table, manifest.get("tables").get(table).get("rows").asLong(), all.size());
-      List<Long> sorted = new ArrayList<>(all);
-      sorted.sort(Long::compare);
-      assertEquals(table, sorted, all);
+      assertEquals(
+          table, manifest.get("tables").get(table).get("rows").asLong(), allKeys(dir).size());
+      for (File f : parquetFiles(dir)) {
+        assertTrue(table + " " + f.getName(), keys(f.getAbsolutePath()).size() <= 2);
+      }
     }
     assertEquals(9, manifest.get("tables").get("occurrence").get("rows").asLong());
     assertEquals(16, manifest.get("tables").get("ext_measurement_or_fact").get("rows").asLong());
@@ -162,7 +162,7 @@ public class ParquetExportTest {
         MAPPER.convertValue(manifest.get("countries"), Map.class));
     String cuts = root + "/" + CountryCuts.DIRECTORY;
     String dk = cuts + "/occurrence/" + CountryCuts.COUNTRY + "=DK";
-    // sorted by gbifID, in files of at most 2 records
+    // in files of at most 2 records
     assertEquals(List.of(10L, 30L, 40L, 50L, 70L, 80L, 90L), allKeys(dk));
     assertEquals(4, parquetFiles(dk).size());
     assertEquals(
@@ -173,13 +173,14 @@ public class ParquetExportTest {
     assertEquals(
         1, spark.read().parquet(cuts + "/verbatim").where(CountryCuts.COUNTRY + " = 'PT'").count());
 
-    // extensions: one row per extension row, in their order
+    // extensions: one row per extension row, numbered in their order
     List<Row> mof =
         spark
             .read()
             .parquet(root + "/ext_measurement_or_fact")
             .where("gbifID = 30")
             .select("rowNumber", "measurementType", "measurementValue")
+            .orderBy("rowNumber")
             .collectAsList();
     assertEquals(2, mof.size());
     assertEquals("length", mof.get(0).getString(1));
@@ -231,12 +232,13 @@ public class ParquetExportTest {
     }
   }
 
-  /** The keys of every file of a table directory, in the order of the file names. */
+  /** The keys of every file of a table directory, sorted. */
   private static List<Long> allKeys(String dir) {
     List<Long> all = new ArrayList<>();
     for (File f : parquetFiles(dir)) {
       all.addAll(keys(f.getAbsolutePath()));
     }
+    all.sort(Long::compare);
     return all;
   }
 

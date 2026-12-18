@@ -21,11 +21,7 @@ public class ParquetExportConfig implements Serializable {
   /** Write the export. On by default. */
   private boolean enabled = true;
 
-  /**
-   * Records (occurrences or events) per file. Each table is cut into this many files' worth of key
-   * ranges on its own, so a table of several rows per record has larger files. In the country cuts,
-   * the most rows per file.
-   */
+  /** The most rows per file of every table (Spark's {@code maxRecordsPerFile}). */
   private long recordsPerFile = 1_000_000L;
 
   /** Parquet row group size in bytes. Smaller row groups make lookups by key cheaper. */

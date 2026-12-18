@@ -25,9 +25,8 @@ import org.gbif.pipelines.core.config.model.ParquetExportConfig;
  *
  * <p>{@code UNKNOWN} for records without a country. Each table holds the same columns as the table
  * of the whole export, written with Spark's {@code partitionBy}: each country is written by one
- * task, sorted by gbifID (then {@code rowNumber}), in files of at most {@code recordsPerFile} rows
- * whose names sort in key order. The cuts are made from the tables already written, read back, so
- * the records are not interpreted again.
+ * task, unsorted, in files of at most {@code recordsPerFile} rows. The cuts are made from the
+ * tables already written, read back, so the records are not interpreted again.
  */
 @Slf4j
 public final class CountryCuts {
@@ -61,15 +60,9 @@ public final class CountryCuts {
           table.equals(ParquetExport.OCCURRENCE)
               ? rows.withColumn(COUNTRY, country)
               : rows.join(countries, ParquetExport.GBIF_ID);
-      Column[] order = ParquetExport.sortOrder(rows, ParquetExport.GBIF_ID);
-      Column[] countryOrder = new Column[order.length + 1];
-      countryOrder[0] = col(COUNTRY);
-      System.arraycopy(order, 0, countryOrder, 1, order.length);
-      // one task per country, so each country's rows are written in order
-      ParquetExport.parquet(
-              cut.repartition(col(COUNTRY)).sortWithinPartitions(countryOrder), config)
+      // one task per country, so each country has few files
+      ParquetExport.parquet(cut.repartition(col(COUNTRY)), config)
           .partitionBy(COUNTRY)
-          .option("maxRecordsPerFile", Long.toString(config.getRecordsPerFile()))
           .parquet(base + "/" + table);
     }
 
