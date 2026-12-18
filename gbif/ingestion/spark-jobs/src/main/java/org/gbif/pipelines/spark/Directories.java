@@ -50,8 +50,8 @@ public interface Directories {
   String PHYLOGENETICS = "phylogenetics";
   /**
    * Directory of the flat Parquet export of the interpreted occurrences: one subdirectory per table
-   * (occurrence, verbatim, multimedia and one per verbatim extension), co-ranged and sorted by
-   * gbifID. See {@code org.gbif.pipelines.spark.export.ParquetExport}.
+   * (occurrence, verbatim, multimedia and one per verbatim extension), each sorted by gbifID. See
+   * {@code org.gbif.pipelines.spark.export.ParquetExport}.
    */
   String PARQUET_EXPORT = "parquet_export";
 

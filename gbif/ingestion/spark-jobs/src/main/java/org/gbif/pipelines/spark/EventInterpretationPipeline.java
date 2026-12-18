@@ -190,7 +190,7 @@ public class EventInterpretationPipeline {
   }
 
   /**
-   * Writes the flat, co-ranged Parquet export ({@code event_parquet_export}) of the interpreted
+   * Writes the flat, sorted Parquet export ({@code event_parquet_export}) of the interpreted
    * events, if enabled. See {@link ParquetExport}.
    */
   public static void toExport(

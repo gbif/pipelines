@@ -10,7 +10,6 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.spark.sql.Dataset;
@@ -66,8 +65,8 @@ public class ParquetExportTest {
   }
 
   @Test
-  public void writesPlainCoRangedSortedTables() throws Exception {
-    // 9 records, 2 per range: 5 ranges; ids out of order, one record without extensions
+  public void writesPlainSortedTables() throws Exception {
+    // 9 records, 2 per file: about 5 files; ids out of order, one record without extensions
     List<Occurrence> records = new ArrayList<>();
     long[] ids = {90, 10, 50, 30, 70, 20, 80, 40, 60};
     for (long id : ids) {
@@ -106,19 +105,13 @@ public class ParquetExportTest {
         List.of(
             "occurrence", "verbatim", "multimedia", "ext_measurement_or_fact", "ext_multimedia"),
         fieldNames(manifest.get("tables")));
-    int rangeCount = manifest.get("ranges").size();
-    assertTrue("ranges " + rangeCount, rangeCount >= 3);
-    // ranges in key order, not overlapping
-    Map<Integer, JsonNode> ranges = new HashMap<>();
-    long previousMax = Long.MIN_VALUE;
-    for (JsonNode range : manifest.get("ranges")) {
-      assertTrue(range.get("min").asLong() > previousMax);
-      assertTrue(range.get("max").asLong() >= range.get("min").asLong());
-      previousMax = range.get("max").asLong();
-      ranges.put(range.get("range").asInt(), range);
-    }
+    assertTrue(manifest.get("ranges") == null);
+    assertTrue(
+        "files " + manifest.get("tables").get("occurrence").get("files").size(),
+        manifest.get("tables").get("occurrence").get("files").size() >= 3);
 
-    // every table: plain columns only, a descriptor, sorted, each file inside its range
+    // every table: plain columns only, a descriptor, sorted across its files, each file within the
+    // key bounds the manifest gives it
     for (String table : fieldNames(manifest.get("tables"))) {
       String dir = root + "/" + table;
       assertTrue(new File(dir, ParquetSchemas.DESCRIPTOR_FILE).exists());
@@ -127,7 +120,7 @@ public class ParquetExportTest {
       }
       List<Long> all = new ArrayList<>();
       for (JsonNode file : manifest.get("tables").get(table).get("files")) {
-        JsonNode range = ranges.get(file.get("range").asInt());
+        JsonNode range = file;
         List<Long> keys = keys(dir + "/" + file.get("file").asText());
         assertEquals(file.get("rows").asLong(), keys.size());
         for (Long k : keys) {

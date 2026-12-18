@@ -22,8 +22,8 @@ public class ParquetExportConfig implements Serializable {
   private boolean enabled = true;
 
   /**
-   * Records (occurrences or events) per range, i.e. per file of each table. Every table of an
-   * export is split into the same key ranges, so file N of each table holds the same records.
+   * Records (occurrences or events) per file. Each table is cut into this many files' worth of key
+   * ranges on its own, so a table of several rows per record has larger files.
    */
   private long recordsPerFile = 1_000_000L;
 

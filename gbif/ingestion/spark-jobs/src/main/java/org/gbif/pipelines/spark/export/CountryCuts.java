@@ -44,8 +44,8 @@ import org.gbif.pipelines.core.config.model.ParquetExportConfig;
  *
  * <p>Each table holds the same columns as the table of the whole export, sorted by gbifID (then
  * {@code rowNumber}), in files of at most {@code recordsPerFile} rows ({@code part-00000.parquet},
- * {@code part-00001.parquet}, ...). The files of different tables are not co-ranged. The cuts are
- * made from the tables already written, read back, so the records are not interpreted again.
+ * {@code part-00001.parquet}, ...). The cuts are made from the tables already written, read back,
+ * so the records are not interpreted again.
  */
 @Slf4j
 public final class CountryCuts {
@@ -96,7 +96,7 @@ public final class CountryCuts {
               .mode(SaveMode.Overwrite)
               .partitionBy(COUNTRY)
               .option("maxRecordsPerFile", Long.toString(config.getRecordsPerFile()));
-      CoRangedWriter.parquetOptions(writer, config, rows.schema()).parquet(staging);
+      SortedWriter.parquetOptions(writer, config, rows.schema()).parquet(staging);
       move(conf, staging, base, table, files);
     }
 

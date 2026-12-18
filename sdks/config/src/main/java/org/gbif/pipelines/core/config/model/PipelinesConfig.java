@@ -140,8 +140,8 @@ public class PipelinesConfig implements Serializable {
   private S3Config s3Config;
 
   /**
-   * The flat, co-ranged Parquet export written after the JSON and HDFS outputs ({@code
-   * parquet_export} and {@code event_parquet_export}). Written by default.
+   * The flat, sorted Parquet export written after the JSON and HDFS outputs ({@code parquet_export}
+   * and {@code event_parquet_export}). Written by default.
    */
   private ParquetExportConfig parquetExportConfig = new ParquetExportConfig();
 

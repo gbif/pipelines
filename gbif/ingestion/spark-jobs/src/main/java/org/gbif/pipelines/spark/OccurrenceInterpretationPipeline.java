@@ -290,8 +290,8 @@ public class OccurrenceInterpretationPipeline {
   }
 
   /**
-   * Writes the flat, co-ranged Parquet export ({@code parquet_export}) of the interpreted
-   * occurrences, if enabled. See {@link ParquetExport}.
+   * Writes the flat, sorted Parquet export ({@code parquet_export}) of the interpreted occurrences,
+   * if enabled. See {@link ParquetExport}.
    */
   public static void toExport(
       SparkSession spark,
