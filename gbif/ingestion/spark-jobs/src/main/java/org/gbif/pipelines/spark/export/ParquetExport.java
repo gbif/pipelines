@@ -20,7 +20,6 @@ import static org.apache.spark.sql.functions.udf;
 import static org.apache.spark.sql.functions.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -43,12 +42,15 @@ import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.apache.spark.api.java.function.MapFunction;
 import org.apache.spark.sql.Column;
+import org.apache.spark.sql.DataFrameWriter;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.Row;
+import org.apache.spark.sql.SaveMode;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.api.java.UDF1;
 import org.apache.spark.sql.expressions.UserDefinedFunction;
+import org.apache.spark.sql.types.ArrayType;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.LongType;
 import org.apache.spark.sql.types.StructField;
@@ -66,7 +68,6 @@ import org.gbif.pipelines.io.avro.json.DerivedMetadataRecord;
 import org.gbif.pipelines.spark.Directories;
 import org.gbif.pipelines.spark.export.ExportTerms.ExtensionTableDef;
 import org.gbif.pipelines.spark.export.ExportTerms.TermColumn;
-import org.gbif.pipelines.spark.export.SortedWriter.WrittenTable;
 import org.gbif.pipelines.spark.pojo.Event;
 import org.gbif.pipelines.spark.pojo.Occurrence;
 import org.gbif.pipelines.spark.schema.ParquetSchemas;
@@ -74,20 +75,21 @@ import scala.Tuple2;
 
 /**
  * The flat Parquet export of a dataset attempt: plain Parquet (no structs or maps, see {@link
- * FlatColumns}), one directory per table, each sorted by the record key (see {@link SortedWriter}).
+ * FlatColumns}), one directory per table, each sorted by the record key. Every table is a plain
+ * Spark Parquet write ({@code Export}): no files are renamed or moved afterwards.
  *
  * <pre>
  *   &lt;attempt&gt;/parquet_export/                 occurrences, keyed and sorted by gbifID
- *     _export.json                           key, tables, files with their key bounds, row counts
+ *     _export.json                           key, tables and their row counts
  *     _SUCCESS                               written last
  *     occurrence/                            the interpreted occurrence, one row per gbifID
  *     verbatim/                              the verbatim core record, one row per gbifID
  *     multimedia/                            the interpreted media items, one row per item
  *     ext_&lt;extension&gt;/                       the verbatim rows of each extension the dataset has,
  *                                            e.g. ext_measurement_or_fact, one row per row
- *     country/&lt;countryCode&gt;/                 for a dataset of more than countrySplitThreshold
- *                                            records, the same tables cut by country, see
- *                                            {@link CountryCuts}
+ *     country/&lt;table&gt;/export_country=&lt;CC&gt;/  for a dataset of more than countrySplitThreshold
+ *                                            records, the same tables partitioned by country,
+ *                                            see {@link CountryCuts}
  *   &lt;attempt&gt;/event_parquet_export/           events, keyed and sorted by eventID
  *     _export.json, _SUCCESS
  *     event/                                 the interpreted event, one row per eventID
@@ -171,9 +173,9 @@ public final class ParquetExport {
   /**
    * Writes the occurrence export of an attempt to {@code <attemptPath>/parquet_export}, replacing
    * any earlier one. Each table is written sorted by gbifID, in files of about recordsPerFile
-   * records (see {@link SortedWriter}).
+   * records. Returns table -> rows.
    */
-  public static Map<String, WrittenTable> writeOccurrenceExport(
+  public static Map<String, Long> writeOccurrenceExport(
       SparkSession spark,
       PipelinesConfig config,
       Dataset<Occurrence> occurrences,
@@ -181,61 +183,31 @@ public final class ParquetExport {
       String attemptPath) {
 
     long start = System.currentTimeMillis();
-    ParquetExportConfig exportConfig = exportConfig(config);
-    String root = attemptPath + "/" + Directories.PARQUET_EXPORT;
-    deleteIfExists(spark, root);
-
     Dataset<Row> source = occurrenceSource(occurrences);
-    Dataset<Row> keys = source.select(GBIF_ID).where(col(GBIF_ID).isNotNull());
-    long keyCount = keys.count();
-    int files = SortedWriter.fileCount(keyCount, exportConfig);
-    Map<String, WrittenTable> written = new LinkedHashMap<>();
-    {
-      write(
-          spark,
-          exportConfig,
-          root,
-          GBIF_ID,
-          files,
-          written,
-          OCCURRENCE,
-          occurrenceTable(config, occurrences, metadata));
-      write(
-          spark,
-          exportConfig,
-          root,
-          GBIF_ID,
-          files,
-          written,
-          VERBATIM,
-          verbatimTable(source, GBIF_ID, ExportTerms.OCCURRENCE),
-          termMap(ExportTerms.OCCURRENCE.coreTerms));
-      writeIfRows(
-          spark,
-          exportConfig,
-          root,
-          GBIF_ID,
-          files,
-          written,
-          MULTIMEDIA,
-          itemsTable(source, GBIF_ID, "multimedia.multimediaItems"));
-      writeExtensions(
-          spark, exportConfig, root, GBIF_ID, files, written, source, ExportTerms.OCCURRENCE);
-    }
+    Export export =
+        new Export(
+            spark, exportConfig(config), attemptPath, Directories.PARQUET_EXPORT, source, GBIF_ID);
+    export.write(OCCURRENCE, occurrenceTable(config, occurrences, metadata), null);
+    export.write(
+        VERBATIM,
+        verbatimTable(source, GBIF_ID, ExportTerms.OCCURRENCE),
+        termMap(ExportTerms.OCCURRENCE.coreTerms));
+    export.writeIfRows(MULTIMEDIA, itemsTable(source, GBIF_ID, "multimedia.multimediaItems"));
+    export.writeExtensions(source, ExportTerms.OCCURRENCE);
 
     Map<String, Long> countries = Map.of();
-    if (exportConfig.getCountrySplitThreshold() > 0
-        && keyCount > exportConfig.getCountrySplitThreshold()) {
-      countries = CountryCuts.write(spark, exportConfig, root, written.keySet());
+    long threshold = export.config.getCountrySplitThreshold();
+    if (threshold > 0 && export.keyCount > threshold) {
+      countries = CountryCuts.write(spark, export.config, export.root, export.tables.keySet());
     }
-    finish(spark, root, OCCURRENCE, GBIF_ID, "bigint", metadata, attemptPath, written, countries);
+    export.finish(OCCURRENCE, "bigint", metadata, attemptPath, countries);
     log.info(
         "Wrote the occurrence export of {} records in {} tables to {} in {} secs",
-        keyCount,
-        written.size(),
-        root,
+        export.keyCount,
+        export.tables.size(),
+        export.root,
         (System.currentTimeMillis() - start) / 1000);
-    return written;
+    return export.tables;
   }
 
   /** The occurrences with their gbifID as a number, for the keys and the verbatim tables. */
@@ -491,9 +463,9 @@ public final class ParquetExport {
 
   /**
    * Writes the event export of an attempt to {@code <attemptPath>/event_parquet_export}, replacing
-   * any earlier one. {@code events} should be read from Parquet.
+   * any earlier one. {@code events} should be read from Parquet. Returns table -> rows.
    */
-  public static Map<String, WrittenTable> writeEventExport(
+  public static Map<String, Long> writeEventExport(
       SparkSession spark,
       PipelinesConfig config,
       Dataset<Event> events,
@@ -501,67 +473,33 @@ public final class ParquetExport {
       String attemptPath) {
 
     long start = System.currentTimeMillis();
-    ParquetExportConfig exportConfig = exportConfig(config);
-    String root = attemptPath + "/" + Directories.EVENT_PARQUET_EXPORT;
-    deleteIfExists(spark, root);
-
     Dataset<Row> source = events.toDF().withColumn(EVENT_ID, col("id"));
-    Dataset<Row> keys = source.select(EVENT_ID).where(col(EVENT_ID).isNotNull());
-    long keyCount = keys.count();
-    int files = SortedWriter.fileCount(keyCount, exportConfig);
-    Map<String, WrittenTable> written = new LinkedHashMap<>();
-    {
-      write(
-          spark, exportConfig, root, EVENT_ID, files, written, EVENT, eventTable(events, metadata));
-      write(
-          spark,
-          exportConfig,
-          root,
-          EVENT_ID,
-          files,
-          written,
-          VERBATIM,
-          verbatimTable(source, EVENT_ID, ExportTerms.EVENT),
-          termMap(ExportTerms.EVENT.coreTerms));
-      writeIfRows(
-          spark,
-          exportConfig,
-          root,
-          EVENT_ID,
-          files,
-          written,
-          MULTIMEDIA,
-          itemsTable(source, EVENT_ID, "multimedia.multimediaItems"));
-      writeIfRows(
-          spark,
-          exportConfig,
-          root,
-          EVENT_ID,
-          files,
-          written,
-          HUMBOLDT,
-          itemsTable(source, EVENT_ID, "humboldt.humboldtItems"));
-      writeIfRows(
-          spark,
-          exportConfig,
-          root,
-          EVENT_ID,
-          files,
-          written,
-          TAXON_COVERAGE,
-          taxonCoverageTable(source));
-      writeExtensions(
-          spark, exportConfig, root, EVENT_ID, files, written, source, ExportTerms.EVENT);
-    }
+    Export export =
+        new Export(
+            spark,
+            exportConfig(config),
+            attemptPath,
+            Directories.EVENT_PARQUET_EXPORT,
+            source,
+            EVENT_ID);
+    export.write(EVENT, eventTable(events, metadata), null);
+    export.write(
+        VERBATIM,
+        verbatimTable(source, EVENT_ID, ExportTerms.EVENT),
+        termMap(ExportTerms.EVENT.coreTerms));
+    export.writeIfRows(MULTIMEDIA, itemsTable(source, EVENT_ID, "multimedia.multimediaItems"));
+    export.writeIfRows(HUMBOLDT, itemsTable(source, EVENT_ID, "humboldt.humboldtItems"));
+    export.writeIfRows(TAXON_COVERAGE, taxonCoverageTable(source));
+    export.writeExtensions(source, ExportTerms.EVENT);
 
-    finish(spark, root, EVENT, EVENT_ID, "varchar", metadata, attemptPath, written, Map.of());
+    export.finish(EVENT, "varchar", metadata, attemptPath, Map.of());
     log.info(
         "Wrote the event export of {} events in {} tables to {} in {} secs",
-        keyCount,
-        written.size(),
-        root,
+        export.keyCount,
+        export.tables.size(),
+        export.root,
         (System.currentTimeMillis() - start) / 1000);
-    return written;
+    return export.tables;
   }
 
   /**
@@ -759,55 +697,6 @@ public final class ParquetExport {
     return FlatColumns.checkUnique(rows.select(columns.toArray(new Column[0])));
   }
 
-  /**
-   * Writes one table per known extension the records have. The extension rows are exploded once and
-   * kept on disk while the tables are written; extensions that are not known are logged and not
-   * exported.
-   */
-  private static void writeExtensions(
-      SparkSession spark,
-      ParquetExportConfig config,
-      String root,
-      String keyColumn,
-      int files,
-      Map<String, WrittenTable> written,
-      Dataset<Row> source,
-      ExportTerms terms) {
-
-    Dataset<Row> extensionRows = extensionRows(source, keyColumn).persist(StorageLevel.DISK_ONLY());
-    try {
-      List<String> rowTypes =
-          new ArrayList<>(
-              extensionRows.select("rowType").distinct().as(Encoders.STRING()).collectAsList());
-      // known extensions in directory order, then the unknown ones
-      rowTypes.sort(
-          java.util.Comparator.comparing(
-              (String rt) -> {
-                ExtensionTableDef def = terms.extensionFor(rt);
-                return def == null ? "~" + rt : def.directory;
-              }));
-      for (String rowType : rowTypes) {
-        ExtensionTableDef def = terms.extensionFor(rowType);
-        if (def == null) {
-          log.warn("Extension {} is not known, it is not exported", rowType);
-          continue;
-        }
-        write(
-            spark,
-            config,
-            root,
-            keyColumn,
-            files,
-            written,
-            def.directory,
-            extensionTable(extensionRows.where(col("rowType").equalTo(rowType)), keyColumn, def),
-            termMap(def.terms));
-      }
-    } finally {
-      extensionRows.unpersist();
-    }
-  }
-
   /** Every verbatim extension row: the key, the row type, the row's position and its terms. */
   static Dataset<Row> extensionRows(Dataset<Row> source, String keyColumn) {
     return source
@@ -836,38 +725,154 @@ public final class ParquetExport {
   // ---------------------------------------------------------------------------------------------
   // writing
 
-  private static void write(
-      SparkSession spark,
-      ParquetExportConfig config,
-      String root,
-      String keyColumn,
-      int files,
-      Map<String, WrittenTable> written,
-      String directory,
-      Dataset<Row> rows) {
-    if (rows == null) {
-      return;
+  /**
+   * One export being written: its root directory, key and the rows of each table written so far.
+   * Every table is a plain Spark Parquet write: Spark cuts the rows into key ranges ({@link
+   * Dataset#repartitionByRange}), sorts each by the key (then {@code rowNumber}) and writes one
+   * file per range. Spark numbers the files by range, so {@code part-00000-...} holds the lowest
+   * keys, and the Parquet statistics of each file hold its key bounds.
+   */
+  private static final class Export {
+    final SparkSession spark;
+    final ParquetExportConfig config;
+    final String root;
+    final String key;
+    final long keyCount;
+    final int files;
+    final Map<String, Long> tables = new LinkedHashMap<>();
+
+    Export(
+        SparkSession spark,
+        ParquetExportConfig config,
+        String attemptPath,
+        String directory,
+        Dataset<Row> source,
+        String key) {
+      this.spark = spark;
+      this.config = config;
+      this.root = attemptPath + "/" + directory;
+      this.key = key;
+      deleteIfExists(spark, root);
+      this.keyCount = source.where(col(key).isNotNull()).count();
+      long perFile = Math.max(1, config.getRecordsPerFile());
+      this.files = (int) Math.max(1, (keyCount + perFile - 1) / perFile);
     }
-    write(spark, config, root, keyColumn, files, written, directory, rows, null);
+
+    /**
+     * Writes a table under {@code <root>/<table>}, sorted by the key, then {@code rowNumber} when
+     * the table has it; rows without a key are dropped. {@code terms} is column -> term URI for the
+     * tables whose columns stand for terms, else null.
+     */
+    void write(String table, Dataset<Row> rows, Map<String, String> terms) {
+      if (rows == null) {
+        return;
+      }
+      String path = root + "/" + table;
+      parquet(
+              rows.where(col(key).isNotNull())
+                  .repartitionByRange(files, col(key))
+                  .sortWithinPartitions(sortOrder(rows, key)),
+              config)
+          .parquet(path);
+      writeDescriptor(spark, path, table, key, rows.schema(), terms);
+      tables.put(table, spark.read().parquet(path).count());
+    }
+
+    /** Writes an item table, and removes it again when it has no rows. */
+    void writeIfRows(String table, Dataset<Row> rows) {
+      write(table, rows, null);
+      if (Long.valueOf(0).equals(tables.get(table))) {
+        tables.remove(table);
+        deleteIfExists(spark, root + "/" + table);
+      }
+    }
+
+    /**
+     * Writes one table per known extension the records have. The extension rows are exploded once
+     * and kept on disk while the tables are written; extensions that are not known are logged and
+     * not exported.
+     */
+    void writeExtensions(Dataset<Row> source, ExportTerms terms) {
+      Dataset<Row> extensionRows = extensionRows(source, key).persist(StorageLevel.DISK_ONLY());
+      try {
+        // known extensions in directory order
+        Map<String, String> known = new java.util.TreeMap<>();
+        for (String rowType :
+            extensionRows.select("rowType").distinct().as(Encoders.STRING()).collectAsList()) {
+          ExtensionTableDef def = terms.extensionFor(rowType);
+          if (def == null) {
+            log.warn("Extension {} is not known, it is not exported", rowType);
+          } else {
+            known.put(def.directory, rowType);
+          }
+        }
+        known.forEach(
+            (directory, rowType) -> {
+              ExtensionTableDef def = terms.extensionFor(rowType);
+              write(
+                  directory,
+                  extensionTable(extensionRows.where(col("rowType").equalTo(rowType)), key, def),
+                  termMap(def.terms));
+            });
+      } finally {
+        extensionRows.unpersist();
+      }
+    }
+
+    /** Writes the manifest, then {@code _SUCCESS}. */
+    void finish(
+        String exportName,
+        String keyType,
+        MetadataRecord metadata,
+        String attemptPath,
+        Map<String, Long> countries) {
+      try {
+        writeText(
+            spark,
+            new Path(root, MANIFEST),
+            manifest(exportName, key, keyType, metadata, attemptPath, tables, countries));
+        writeText(spark, new Path(root, SUCCESS), "");
+      } catch (IOException e) {
+        throw new IllegalStateException("Could not finish the export " + root, e);
+      }
+    }
   }
 
-  /** Writes a table whose columns stand for terms: {@code terms} is column -> term URI. */
-  private static void write(
-      SparkSession spark,
-      ParquetExportConfig config,
-      String root,
-      String keyColumn,
-      int files,
-      Map<String, WrittenTable> written,
-      String directory,
-      Dataset<Row> rows,
-      Map<String, String> terms) {
-    if (rows == null) {
-      return;
+  /** The key, then {@code rowNumber} when the table has it. */
+  static Column[] sortOrder(Dataset<Row> rows, String keyColumn) {
+    return List.of(rows.columns()).contains(ExportTerms.ROW_NUMBER)
+        ? new Column[] {col(keyColumn), col(ExportTerms.ROW_NUMBER)}
+        : new Column[] {col(keyColumn)};
+  }
+
+  /**
+   * The writer of every export table: overwrite, the configured compression and row group size, and
+   * a bloom filter on each column named in {@link ParquetExportConfig#getBloomFilterColumns()}.
+   */
+  static DataFrameWriter<Row> parquet(Dataset<Row> rows, ParquetExportConfig config) {
+    DataFrameWriter<Row> writer =
+        rows.write()
+            .mode(SaveMode.Overwrite)
+            .option("compression", config.getCompression())
+            .option("parquet.block.size", Long.toString(config.getRowGroupBytes()));
+    for (String column : bloomFilterColumns(config, rows.schema())) {
+      writer.option("parquet.bloom.filter.enabled#" + column, "true");
     }
-    WrittenTable table = SortedWriter.write(spark, config, root, directory, keyColumn, files, rows);
-    writeDescriptor(spark, root + "/" + directory, directory, keyColumn, rows.schema(), terms);
-    written.put(directory, table);
+    return writer;
+  }
+
+  /** The columns of the schema that get a bloom filter: plain columns named as configured. */
+  static List<String> bloomFilterColumns(ParquetExportConfig config, StructType schema) {
+    List<String> wanted =
+        config.getBloomFilterColumns() == null ? List.of() : config.getBloomFilterColumns();
+    List<String> columns = new ArrayList<>();
+    for (StructField f : schema.fields()) {
+      if (!(f.dataType() instanceof ArrayType)
+          && wanted.stream().anyMatch(c -> f.name().equals(c) || f.name().endsWith("_" + c))) {
+        columns.add(f.name());
+      }
+    }
+    return columns;
   }
 
   /** Column -> term URI of the columns of a verbatim or extension table. */
@@ -875,24 +880,6 @@ public final class ParquetExport {
     Map<String, String> map = new LinkedHashMap<>();
     terms.forEach(t -> map.put(t.name, t.qualifiedName));
     return map;
-  }
-
-  /** Writes an item table, and removes it again when it has no rows. */
-  private static void writeIfRows(
-      SparkSession spark,
-      ParquetExportConfig config,
-      String root,
-      String keyColumn,
-      int files,
-      Map<String, WrittenTable> written,
-      String directory,
-      Dataset<Row> rows) {
-    write(spark, config, root, keyColumn, files, written, directory, rows);
-    WrittenTable table = written.get(directory);
-    if (table != null && table.getRows() == 0) {
-      written.remove(directory);
-      deleteIfExists(spark, root + "/" + directory);
-    }
   }
 
   /** The table's descriptor, {@code _gbif_schema.json}, as for the other GBIF Parquet outputs. */
@@ -922,35 +909,13 @@ public final class ParquetExport {
     }
   }
 
-  /** Writes the manifest, then {@code _SUCCESS}. */
-  private static void finish(
-      SparkSession spark,
-      String root,
-      String exportName,
-      String keyColumn,
-      String keyType,
-      MetadataRecord metadata,
-      String attemptPath,
-      Map<String, WrittenTable> written,
-      Map<String, Long> countries) {
-    try {
-      writeText(
-          spark,
-          new Path(root, MANIFEST),
-          manifest(exportName, keyColumn, keyType, metadata, attemptPath, written, countries));
-      writeText(spark, new Path(root, SUCCESS), "");
-    } catch (IOException e) {
-      throw new IllegalStateException("Could not finish the export " + root, e);
-    }
-  }
-
   static String manifest(
       String exportName,
       String keyColumn,
       String keyType,
       MetadataRecord metadata,
       String attemptPath,
-      Map<String, WrittenTable> written,
+      Map<String, Long> tables,
       Map<String, Long> countries)
       throws IOException {
     ObjectNode node = MAPPER.createObjectNode();
@@ -962,39 +927,15 @@ public final class ParquetExport {
     node.put("key", keyColumn);
     node.put("keyType", keyType);
     node.put("sortedBy", keyColumn);
-
-    ObjectNode tables = node.putObject("tables");
-    for (WrittenTable t : written.values()) {
-      ObjectNode tn = tables.putObject(t.getDirectory());
-      tn.put("rows", t.getRows());
-      ArrayNode files = tn.putArray("files");
-      t.getFiles()
-          .forEach(
-              (number, file) -> {
-                // each table's files in key order, with the lowest and highest key of each
-                ObjectNode f = files.addObject();
-                f.put("file", file.getFile());
-                f.put("rows", file.getRows());
-                putKey(f, "min", file.getMinKey());
-                putKey(f, "max", file.getMaxKey());
-              });
-    }
+    // table -> rows
+    ObjectNode tableNode = node.putObject("tables");
+    tables.forEach((table, rows) -> tableNode.putObject(table).put("rows", rows));
     // the cuts by country, when the export has them: country code -> records
     if (!countries.isEmpty()) {
       ObjectNode countryNode = node.putObject("countries");
       countries.forEach(countryNode::put);
     }
     return MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(node);
-  }
-
-  private static void putKey(ObjectNode node, String field, Object key) {
-    if (key == null) {
-      node.putNull(field);
-    } else if (key instanceof Number) {
-      node.put(field, ((Number) key).longValue());
-    } else {
-      node.put(field, key.toString());
-    }
   }
 
   private static void writeText(SparkSession spark, Path path, String text) throws IOException {

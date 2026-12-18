@@ -105,30 +105,21 @@ public class ParquetExportTest {
         List.of(
             "occurrence", "verbatim", "multimedia", "ext_measurement_or_fact", "ext_multimedia"),
         fieldNames(manifest.get("tables")));
-    assertTrue(manifest.get("ranges") == null);
     assertTrue(
-        "files " + manifest.get("tables").get("occurrence").get("files").size(),
-        manifest.get("tables").get("occurrence").get("files").size() >= 3);
+        "files " + parquetFiles(root + "/occurrence").size(),
+        parquetFiles(root + "/occurrence").size() >= 3);
 
-    // every table: plain columns only, a descriptor, sorted across its files, each file within the
-    // key bounds the manifest gives it
+    // every table: plain columns only, a descriptor, Spark's _SUCCESS, the rows the manifest gives
+    // it, sorted across its files in the order of their names
     for (String table : fieldNames(manifest.get("tables"))) {
       String dir = root + "/" + table;
       assertTrue(new File(dir, ParquetSchemas.DESCRIPTOR_FILE).exists());
+      assertTrue(new File(dir, ParquetExport.SUCCESS).exists());
       for (StructField f : spark.read().parquet(dir).schema().fields()) {
         assertTrue(table + "." + f.name() + " " + f.dataType(), FlatColumns.isPlain(f.dataType()));
       }
-      List<Long> all = new ArrayList<>();
-      for (JsonNode file : manifest.get("tables").get(table).get("files")) {
-        JsonNode range = file;
-        List<Long> keys = keys(dir + "/" + file.get("file").asText());
-        assertEquals(file.get("rows").asLong(), keys.size());
-        for (Long k : keys) {
-          assertTrue(table + " " + k + " in " + range, k >= range.get("min").asLong());
-          assertTrue(table + " " + k + " in " + range, k <= range.get("max").asLong());
-        }
-        all.addAll(keys);
-      }
+      List<Long> all = allKeys(dir);
+      assertEquals(table, manifest.get("tables").get(table).get("rows").asLong(), all.size());
       List<Long> sorted = new ArrayList<>(all);
       sorted.sort(Long::compare);
       assertEquals(table, sorted, all);
@@ -165,20 +156,22 @@ public class ParquetExportTest {
         MAPPER.readTree(new File(root + "/verbatim", ParquetSchemas.DESCRIPTOR_FILE));
     assertEquals(DWC + "occurrenceID", descriptor.get("terms").get("occurrenceID").asText());
 
-    // cut by country: 7 in DK, 1 in PT, 1 without a country
+    // partitioned by country: 7 in DK, 1 in PT, 1 without a country
     assertEquals(
         Map.of("DK", 7, "PT", 1, "UNKNOWN", 1),
         MAPPER.convertValue(manifest.get("countries"), Map.class));
-    String dk = root + "/" + CountryCuts.DIRECTORY + "/DK";
-    assertTrue(new File(dk, ParquetExport.SUCCESS).exists());
+    String cuts = root + "/" + CountryCuts.DIRECTORY;
+    String dk = cuts + "/occurrence/" + CountryCuts.COUNTRY + "=DK";
     // sorted by gbifID, in files of at most 2 records
-    assertEquals(List.of(10L, 30L, 40L, 50L, 70L, 80L, 90L), allKeys(dk + "/occurrence"));
-    assertEquals(
-        4, new File(dk + "/occurrence").listFiles((d, f) -> f.endsWith(".parquet")).length);
+    assertEquals(List.of(10L, 30L, 40L, 50L, 70L, 80L, 90L), allKeys(dk));
+    assertEquals(4, parquetFiles(dk).size());
     assertEquals(
         List.of(20L, 20L),
-        allKeys(root + "/" + CountryCuts.DIRECTORY + "/PT/ext_measurement_or_fact"));
-    assertEquals(List.of(60L), allKeys(root + "/" + CountryCuts.DIRECTORY + "/UNKNOWN/occurrence"));
+        allKeys(cuts + "/ext_measurement_or_fact/" + CountryCuts.COUNTRY + "=PT"));
+    assertEquals(List.of(60L), allKeys(cuts + "/occurrence/" + CountryCuts.COUNTRY + "=UNKNOWN"));
+    // readable as one partitioned table
+    assertEquals(
+        1, spark.read().parquet(cuts + "/verbatim").where(CountryCuts.COUNTRY + " = 'PT'").count());
 
     // extensions: one row per extension row, in their order
     List<Row> mof =
@@ -238,15 +231,20 @@ public class ParquetExportTest {
     }
   }
 
-  /** The keys of every file of a country table, in file order. */
+  /** The keys of every file of a table directory, in the order of the file names. */
   private static List<Long> allKeys(String dir) {
     List<Long> all = new ArrayList<>();
-    File[] files = new File(dir).listFiles((d, n) -> n.endsWith(".parquet"));
-    java.util.Arrays.sort(files);
-    for (File f : files) {
+    for (File f : parquetFiles(dir)) {
       all.addAll(keys(f.getAbsolutePath()));
     }
     return all;
+  }
+
+  /** The Parquet files of a directory, sorted by name. */
+  private static List<File> parquetFiles(String dir) {
+    File[] files = new File(dir).listFiles((d, n) -> n.endsWith(".parquet"));
+    java.util.Arrays.sort(files);
+    return List.of(files);
   }
 
   private static List<Long> keys(String file) {

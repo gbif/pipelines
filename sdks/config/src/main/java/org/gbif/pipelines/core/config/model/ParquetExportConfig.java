@@ -23,7 +23,8 @@ public class ParquetExportConfig implements Serializable {
 
   /**
    * Records (occurrences or events) per file. Each table is cut into this many files' worth of key
-   * ranges on its own, so a table of several rows per record has larger files.
+   * ranges on its own, so a table of several rows per record has larger files. In the country cuts,
+   * the most rows per file.
    */
   private long recordsPerFile = 1_000_000L;
 
@@ -35,8 +36,8 @@ public class ParquetExportConfig implements Serializable {
 
   /**
    * An occurrence export of more records than this is also cut by country, into {@code
-   * parquet_export/country/<countryCode>/<table>/}, so a reader interested in one country reads
-   * only its records. 0 or less: never.
+   * parquet_export/country/<table>/export_country=<countryCode>/}, so a reader interested in one
+   * country reads only its records. 0 or less: never.
    */
   private long countrySplitThreshold = 10_000_000L;
 

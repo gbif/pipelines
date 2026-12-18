@@ -389,8 +389,7 @@ public class SimpleOccurrenceMigrationPipeline {
       long records =
           ParquetExport.writeOccurrenceExport(
                   spark, config, occurrences, metadata, outAttempt.toString())
-              .get(ParquetExport.OCCURRENCE)
-              .getRows();
+              .get(ParquetExport.OCCURRENCE);
       result.records(records);
       exports.add(PARQUET_EXPORT);
       uploads.put(
@@ -416,8 +415,7 @@ public class SimpleOccurrenceMigrationPipeline {
           SimpleRecordLoader.loadEvents(spark, new Path(outAttempt, eventDirectory).toString());
       long eventCount =
           ParquetExport.writeEventExport(spark, config, events, metadata, outAttempt.toString())
-              .get(ParquetExport.EVENT)
-              .getRows();
+              .get(ParquetExport.EVENT);
       result.events(eventCount);
       exports.add(EVENT_PARQUET_EXPORT);
       uploads.put(
