@@ -54,8 +54,14 @@ public class PhylogenyFileMetadata {
     /** Name as the registry lists it, null if the tree has none */
     private String treeName;
 
-    /** Name of the tree's CSV, {@code {index}.csv} */
+    /** Name of the tree's full CSV, gzipped, {@code {index}.csv.gz} */
     private String csv;
+
+    /**
+     * Name of the tree's simplified CSV, only the taxonomy, gzipped, {@code
+     * {index}_simplified.csv.gz}
+     */
+    private String simplifiedCsv;
 
     /** Leaves of the tree */
     private long tips;

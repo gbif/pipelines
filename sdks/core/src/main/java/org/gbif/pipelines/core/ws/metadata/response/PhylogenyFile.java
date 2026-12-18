@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.io.Serial;
 import java.io.Serializable;
+import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -34,4 +35,33 @@ public class PhylogenyFile implements Serializable {
 
   @JsonProperty("isValid")
   private boolean valid;
+
+  /** Summaries of the trees, at most the registry's maximum per file, see treesTruncated */
+  private List<Tree> trees;
+
+  /** The summary of a tree, only the fields used */
+  @Getter
+  @Setter
+  @Builder
+  @NoArgsConstructor
+  @AllArgsConstructor
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public static class Tree implements Serializable {
+
+    @Serial private static final long serialVersionUID = -6129743512039486127L;
+
+    /** Tips and internal nodes */
+    private Integer nodeCount;
+
+    /**
+     * Nodes with a label that names them, not a support value: the labels the trees step links to
+     * occurrences or matches. Null from a registry that doesn't report it yet.
+     */
+    private Integer labelledNodeCount;
+
+    /** The labelled nodes, or all the nodes if the registry doesn't report them, an upper bound */
+    public Integer labelledOrAllNodeCount() {
+      return labelledNodeCount != null ? labelledNodeCount : nodeCount;
+    }
+  }
 }

@@ -163,6 +163,28 @@ public class MetadataServicePhylogenyTest {
     Assert.assertEquals(2, server.getRequestCount());
   }
 
+  @Test
+  public void getPhylogenyLabelledNodeCountTest() {
+    server.enqueue(
+        new MockResponse()
+            .setHeader("Content-Type", "application/json")
+            .setBody(
+                "[{\"fileName\":\"a.nex\",\"isValid\":true,\"trees\":["
+                    + "{\"index\":0,\"nodeCount\":19046,\"labelledNodeCount\":9524},"
+                    // from a registry that doesn't report the labelled nodes, all of them
+                    + "{\"index\":1,\"nodeCount\":4}]},"
+                    + "{\"fileName\":\"b.tre\",\"isValid\":true,"
+                    + "\"trees\":[{\"index\":0,\"nodeCount\":2725682,\"labelledNodeCount\":2725682}]},"
+                    // not valid, no trees
+                    + "{\"fileName\":\"c.nwk\",\"isValid\":false,\"trees\":[]},"
+                    + "{\"fileName\":\"d.nwk\",\"isValid\":false}]"));
+    Assert.assertEquals(9524 + 4 + 2725682, client().getPhylogenyLabelledNodeCount(DATASET_KEY));
+
+    // no archive
+    server.enqueue(new MockResponse().setResponseCode(404));
+    Assert.assertEquals(0, client().getPhylogenyLabelledNodeCount(DATASET_KEY));
+  }
+
   /** A client of the mock server, 3 attempts with no wait */
   private MetadataServiceClient client() {
     RetryConfig retryConfig = new RetryConfig();

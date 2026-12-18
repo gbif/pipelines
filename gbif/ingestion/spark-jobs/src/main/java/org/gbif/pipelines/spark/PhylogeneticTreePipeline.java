@@ -190,10 +190,8 @@ public final class PhylogeneticTreePipeline {
       MapFunction<String, PhylogenyTaxonomy> matchLabel)
       throws IOException {
 
-    // the trees of a run that stopped while replacing them are served again, whatever this run does
     FileSystem outputFs =
         PhylogenyOutputWriter.fileSystem(outputPath, spark.sparkContext().hadoopConfiguration());
-    PhylogenyOutputWriter.recover(outputFs, outputPath, datasetKey);
 
     // 1. Tree side: the labeled nodes of every file published with the dataset
     Optional<List<PhylogenyFile>> published = registry.getPhylogenyFiles(datasetKey);
