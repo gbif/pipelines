@@ -8,6 +8,17 @@ import org.junit.jupiter.api.Test;
 class PhylogenyOutputWriterTest {
 
   @Test
+  void writtenIssuesTest() {
+    // no match can be inferred, it isn't written
+    assertNull(PhylogenyOutputWriter.written("TAXON_MATCH_NONE"));
+    assertNull(PhylogenyOutputWriter.written(null));
+    assertEquals("TAXON_MATCH_HIGHERRANK", PhylogenyOutputWriter.written("TAXON_MATCH_HIGHERRANK"));
+    assertEquals(
+        "TAXON_MATCH_HIGHERRANK|TAXON_MATCH_FUZZY",
+        PhylogenyOutputWriter.written("TAXON_MATCH_HIGHERRANK|TAXON_MATCH_NONE|TAXON_MATCH_FUZZY"));
+  }
+
+  @Test
   void branchLengthTest() {
     assertNull(PhylogenyOutputWriter.branchLength(null));
     assertEquals("0", PhylogenyOutputWriter.branchLength(0.0));

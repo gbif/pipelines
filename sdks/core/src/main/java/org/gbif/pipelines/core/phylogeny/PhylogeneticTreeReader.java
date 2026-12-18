@@ -41,7 +41,9 @@ public final class PhylogeneticTreeReader {
   // a number, or NA, - or ? when the value is missing
   private static final String SUPPORT_VALUE = "(?:\\d*\\.?\\d+(?:[eE][-+]?\\d+)?|NA|-|\\?)";
 
-  // one or more values separated by '/' or '|', e.g. "0.95", "95", "1e-3", "0.95/88", "NA/NA"
+  // one or more values separated by '/' or '|', e.g. "0.95", "95", "1e-3", "0.95/88", "NA/NA".
+  // The registry has a copy, in DatasetPhylogenyService (gbif/registry, registry-ws), to count the
+  // labelled nodes the balancer routes PHYLOGENY runs by. Change both
   private static final Pattern SUPPORT_VALUE_PATTERN =
       Pattern.compile(SUPPORT_VALUE + "(?:[/|]" + SUPPORT_VALUE + ")*");
 

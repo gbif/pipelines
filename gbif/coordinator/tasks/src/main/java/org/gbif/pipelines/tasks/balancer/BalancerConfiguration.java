@@ -29,6 +29,14 @@ public class BalancerConfiguration {
       description = "Amount of records before switching to use distributed processing")
   public int switchRecordsNumber = 100_000;
 
+  @Parameter(
+      names = "--switch-phylogeny-labelled-nodes-number",
+      description =
+          "Labelled nodes of the phylogenetic trees of a dataset, each a label to link or match,"
+              + " before a PHYLOGENY run, which only builds them, switches to use distributed"
+              + " processing, whatever its number of records")
+  public long switchPhylogenyLabelledNodesNumber = 100_000;
+
   @Parameter(names = "--validator-repository-path")
   public String validatorRepositoryPath;
 
