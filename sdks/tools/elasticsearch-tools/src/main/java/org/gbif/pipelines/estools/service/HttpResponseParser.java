@@ -91,6 +91,8 @@ class HttpResponseParser {
     DeleteByQueryTask task = new DeleteByQueryTask();
     task.setCompleted(node.get("completed").asBoolean());
     task.setRecordsDeleted(node.get("task").get("status").get("deleted").asLong());
+    // the response, with the failures, is only present once the task has completed
+    task.setFailures(node.path("response").path("failures").size());
     return task;
   }
 }

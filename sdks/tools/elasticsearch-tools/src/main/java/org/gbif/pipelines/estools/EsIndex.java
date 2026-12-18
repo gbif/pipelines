@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -218,6 +219,8 @@ public class EsIndex {
           String indexes = String.join(",", nonDatasetSpecificIndices);
           log.info("Deleting records from ES indexes {} with query {}", indexes, query);
           deleteRecordsByQueryAndWaitTillCompletion(esClient, indexes, query, timeoutSec, attempts);
+          // the deleted records aren't returned anymore once the indexes are refreshed
+          EsService.refreshIndex(esClient, indexes);
         }
 
         if (!datasetSpecificIndices.isEmpty()) {
@@ -231,19 +234,61 @@ public class EsIndex {
     }
   }
 
-  @SneakyThrows
   private static void deleteRecordsByQueryAndWaitTillCompletion(
       EsClient esClient, String index, String query, int timeoutSec, int attempts) {
     Preconditions.checkArgument(!Strings.isNullOrEmpty(index), "index is required");
     String taskId = EsService.deleteRecordsByQuery(esClient, index, query);
 
-    DeleteByQueryTask task = EsService.getDeletedByQueryTask(esClient, taskId);
-    while (!task.isCompleted() && attempts-- > 0) {
-      TimeUnit.SECONDS.sleep(timeoutSec);
-      task = EsService.getDeletedByQueryTask(esClient, taskId);
-    }
+    DeleteByQueryTask task =
+        waitTillCompleted(
+            () -> EsService.getDeletedByQueryTask(esClient, taskId),
+            timeoutSec,
+            attempts,
+            EsIndex::sleepSeconds);
 
     log.info("{} records deleted from ES index {}", task.getRecordsDeleted(), index);
+  }
+
+  /** Sleeps between polls of a task, in seconds */
+  interface Sleeper {
+    void sleep(int seconds);
+  }
+
+  @SneakyThrows
+  private static void sleepSeconds(int seconds) {
+    TimeUnit.SECONDS.sleep(seconds);
+  }
+
+  /**
+   * Polls a delete by query task until it completes, waiting {@code timeoutSec} between up to
+   * {@code attempts} polls after the first one.
+   *
+   * @throws IllegalStateException if the task hasn't completed or failed to delete documents, as
+   *     the index may then still return the records the callers delete next, e.g. from HBase
+   */
+  static DeleteByQueryTask waitTillCompleted(
+      Supplier<DeleteByQueryTask> poll, int timeoutSec, int attempts, Sleeper sleeper) {
+    DeleteByQueryTask task = poll.get();
+    while (!task.isCompleted() && attempts-- > 0) {
+      sleeper.sleep(timeoutSec);
+      task = poll.get();
+    }
+
+    if (!task.isCompleted()) {
+      throw new IllegalStateException(
+          "Delete by query task not completed after waiting, "
+              + task.getRecordsDeleted()
+              + " records deleted so far");
+    }
+    if (task.getFailures() > 0) {
+      throw new IllegalStateException(
+          "Delete by query task completed with "
+              + task.getFailures()
+              + " failures, "
+              + task.getRecordsDeleted()
+              + " records deleted");
+    }
+    return task;
   }
 
   /**

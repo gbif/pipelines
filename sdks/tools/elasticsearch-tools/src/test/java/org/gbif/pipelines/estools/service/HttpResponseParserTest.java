@@ -1,12 +1,14 @@
 package org.gbif.pipelines.estools.service;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.UnsupportedEncodingException;
 import java.util.Set;
 import org.apache.http.HttpEntity;
 import org.apache.http.nio.entity.NStringEntity;
+import org.gbif.pipelines.estools.model.DeleteByQueryTask;
 import org.junit.Test;
 
 /** Tests the {@link HttpResponseParser}. */
@@ -39,6 +41,28 @@ public class HttpResponseParserTest {
     assertEquals(2, indexes.size());
     assertTrue(indexes.contains("idx1"));
     assertTrue(indexes.contains("idx2"));
+  }
+
+  @Test
+  public void parseRunningDeleteByQueryTaskTest() {
+    DeleteByQueryTask task =
+        HttpResponseParser.parseDeleteByQueryTask(
+            getEntityFromResponse("/responses/delete-by-query-task-running.json"));
+
+    assertFalse(task.isCompleted());
+    assertEquals(40, task.getRecordsDeleted());
+    assertEquals(0, task.getFailures());
+  }
+
+  @Test
+  public void parseDeleteByQueryTaskFailuresTest() {
+    DeleteByQueryTask task =
+        HttpResponseParser.parseDeleteByQueryTask(
+            getEntityFromResponse("/responses/delete-by-query-task-failures.json"));
+
+    assertTrue(task.isCompleted());
+    assertEquals(98, task.getRecordsDeleted());
+    assertEquals(2, task.getFailures());
   }
 
   private HttpEntity getEntityFromResponse(String path) {
