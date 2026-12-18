@@ -247,6 +247,60 @@ public class PhylogeneticTreeReaderTest {
   }
 
   @Test
+  public void branchLengthsTest() {
+    TreeParseResult result =
+        PhylogeneticTreeReader.read(
+            "tree.nwk", "NEWICK", "((A:0.1,B:1.884795486e-05):0.3,C:NaN,D:0,E);");
+
+    // preorder: root, clade, A, B, C, D, E
+    Assert.assertEquals(
+        Arrays.asList(null, 0.3, 0.1, 1.884795486e-05, null, 0.0, null),
+        result.getNodes().stream().map(TreeNode::getBranchLength).collect(Collectors.toList()));
+  }
+
+  /**
+   * Forester takes the branch lengths for bootstrap values when every tip has the same length of 10
+   * or more, and moves them all, also the internal ones. They are moved back.
+   */
+  @Test
+  public void branchLengthsTakenForBootstrapValuesTest() {
+    Assert.assertEquals(
+        Arrays.asList(null, 50.0, 50.0), branchLengths("tree.nwk", "NEWICK", "(A:50,B:50);"));
+    // preorder: root, clade, A, B, C
+    Assert.assertEquals(
+        Arrays.asList(null, 3.0, 10.0, 10.0, 10.0),
+        branchLengths("tree.nwk", "NEWICK", "((A:10,B:10):3,C:10);"));
+    Assert.assertEquals(
+        Arrays.asList(null, 3.0, 10.0, 10.0, 10.0),
+        branchLengths(
+            "tree.nex", "NEXUS", "#NEXUS\nBEGIN TREES;\n  TREE t = ((A:10,B:10):3,C:10);\nEND;\n"));
+    // not guessed: different tip lengths, or lengths under 10
+    Assert.assertEquals(
+        Arrays.asList(null, 50.0, 40.0), branchLengths("tree.nwk", "NEWICK", "(A:50,B:40);"));
+    Assert.assertEquals(
+        Arrays.asList(null, 5.0, 5.0), branchLengths("tree.nwk", "NEWICK", "(A:5,B:5);"));
+    // an internal node without length keeps it that way
+    Assert.assertEquals(
+        Arrays.asList(null, null, 10.0, 10.0, 10.0),
+        branchLengths("tree.nwk", "NEWICK", "((A:10,B:10),C:10);"));
+    // NHX bootstrap tags on the tips look like moved lengths, but the root has no confidence
+    Assert.assertEquals(
+        Arrays.asList(null, null, null),
+        branchLengths("tree.nwk", "NEWICK", "(A[&&NHX:B=50],B[&&NHX:B=50]);"));
+    // a tree without lengths stays without them
+    Assert.assertEquals(
+        Arrays.asList(null, null, null), branchLengths("tree.nwk", "NEWICK", "(A,B);"));
+  }
+
+  private static List<Double> branchLengths(String fileName, String format, String content) {
+    TreeParseResult result = PhylogeneticTreeReader.read(fileName, format, content);
+    Assert.assertTrue(result.getErrors().toString(), result.isValid());
+    // the lengths are never taken for support values either
+    Assert.assertTrue(result.getNodes().stream().allMatch(n -> n.getSupport() == null));
+    return result.getNodes().stream().map(TreeNode::getBranchLength).collect(Collectors.toList());
+  }
+
+  @Test
   public void nanBranchLengthsAreValidTest() {
     TreeParseResult result =
         PhylogeneticTreeReader.read("tree.nwk", "NEWICK", "((A:NaN,B:NaN):0.1,C:NaN);");

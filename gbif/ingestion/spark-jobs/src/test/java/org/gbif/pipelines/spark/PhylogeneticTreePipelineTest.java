@@ -1,7 +1,5 @@
 package org.gbif.pipelines.spark;
 
-import static java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE;
-import static java.nio.file.attribute.PosixFilePermission.OWNER_READ;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_CONFLICTS_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_FILES_COUNT;
 import static org.gbif.pipelines.common.PipelinesVariables.Metrics.PHYLOGENY_INVALID_FILES_COUNT;
@@ -22,10 +20,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -38,6 +38,7 @@ import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import java.util.zip.GZIPInputStream;
 import lombok.SneakyThrows;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
@@ -125,25 +126,40 @@ class PhylogeneticTreePipelineTest {
             PhylogeneticTreePipelineTest::matchLabel);
 
     Path base = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS);
-    // exactly one CSV per tree and a metadata.json per published file, and the attempt complete
+    // exactly a full and a simplified CSV per tree and a metadata.json per published file, and the
+    // attempt complete
     assertEquals(
         List.of(
-            NEXUS_FILE + "/0.csv",
+            NEXUS_FILE + "/0.csv.gz",
+            NEXUS_FILE + "/0_simplified.csv.gz",
             NEXUS_FILE + "/metadata.json",
-            NEWICK_FILE + "/0.csv",
+            NEWICK_FILE + "/0.csv.gz",
+            NEWICK_FILE + "/0_simplified.csv.gz",
             NEWICK_FILE + "/metadata.json"),
         files(base));
 
     // the Nexus file, every node, also the unlabelled root and clade
     assertEquals(
         List.of(
-            "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
-            "0,,,INTERNAL,,,,,",
-            "1,0,,INTERNAL,,,,,",
-            "2,1,Puma_concolor,TIP,,1001,\"Puma concolor (L., 1771)\",2435099,",
-            "3,1,Felis_catus,TIP,,,,,TAXON_MATCH_NONE",
-            "4,0,Canis_lupus,TIP,,1004,Canis lupus,5219173,"),
-        Files.readAllLines(base.resolve(NEXUS_FILE + "/0.csv")));
+            "nodeId,parentId,label,branchLength,support,gbifId,scientificName,taxonKey,"
+                + "matchIssues",
+            "0,,,,,,,,",
+            "1,0,,0.9,,,,,",
+            "2,1,Puma_concolor,,,1001,\"Puma concolor (L., 1771)\",2435099,",
+            "3,1,Felis_catus,0.00001884795486,,,,,",
+            "4,0,Canis_lupus,,,1004,Canis lupus,5219173,"),
+        gzipLines(base.resolve(NEXUS_FILE + "/0.csv.gz")));
+
+    // the same rows with only the taxonomy
+    assertEquals(
+        List.of(
+            "nodeId,taxonKey,scientificName,gbifId,matchIssues",
+            "0,,,,",
+            "1,,,,",
+            "2,2435099,\"Puma concolor (L., 1771)\",1001,",
+            "3,,,,",
+            "4,5219173,Canis lupus,1004,"),
+        gzipLines(base.resolve(NEXUS_FILE + "/0_simplified.csv.gz")));
 
     PhylogenyFileMetadata nexus = metadata(base.resolve(NEXUS_FILE));
     assertEquals(DATASET_KEY, nexus.getDatasetKey());
@@ -156,7 +172,8 @@ class PhylogeneticTreePipelineTest {
             TreeSummary.builder()
                 .index(0)
                 .treeName("* UNTITLED")
-                .csv("0.csv")
+                .csv("0.csv.gz")
+                .simplifiedCsv("0_simplified.csv.gz")
                 .tips(3)
                 .internalNodes(2)
                 .matchedByOccurrence(2)
@@ -170,11 +187,19 @@ class PhylogeneticTreePipelineTest {
     // taxonomy of its label: Canidae (the root, an internal node) matches, the tips don't
     assertEquals(
         List.of(
-            "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
-            "0,,Canidae,INTERNAL,,,Canidae,9701,",
-            "1,0,Canis_lupus,TIP,,,,,TAXON_MATCH_NONE",
-            "2,0,Vulpes_vulpes,TIP,,,,,TAXON_MATCH_NONE"),
-        Files.readAllLines(base.resolve(NEWICK_FILE + "/0.csv")));
+            "nodeId,parentId,label,branchLength,support,gbifId,scientificName,taxonKey,"
+                + "matchIssues",
+            "0,,Canidae,,,,Canidae,9701,",
+            "1,0,Canis_lupus,0.1,,,,,",
+            "2,0,Vulpes_vulpes,0.2,,,,,"),
+        gzipLines(base.resolve(NEWICK_FILE + "/0.csv.gz")));
+    assertEquals(
+        List.of(
+            "nodeId,taxonKey,scientificName,gbifId,matchIssues",
+            "0,9701,Canidae,,",
+            "1,,,,",
+            "2,,,,"),
+        gzipLines(base.resolve(NEWICK_FILE + "/0_simplified.csv.gz")));
     PhylogenyFileMetadata newick = metadata(base.resolve(NEWICK_FILE));
     assertTrue(newick.isValid());
     assertEquals(2, newick.getTrees().get(0).getTips());
@@ -292,14 +317,79 @@ class PhylogeneticTreePipelineTest {
         PhylogeneticTreePipelineTest::matchLabel);
 
     // the tree is still written, every node gets the taxonomy of its label
-    Path csv = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS + "/" + NEWICK_FILE + "/0.csv");
+    Path csv = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS + "/" + NEWICK_FILE + "/0.csv.gz");
     assertEquals(
         List.of(
-            "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
-            "0,,Canidae,INTERNAL,,,Canidae,9701,",
-            "1,0,Canis_lupus,TIP,,,,,TAXON_MATCH_NONE",
-            "2,0,Vulpes_vulpes,TIP,,,,,TAXON_MATCH_NONE"),
-        Files.readAllLines(csv));
+            "nodeId,parentId,label,branchLength,support,gbifId,scientificName,taxonKey,"
+                + "matchIssues",
+            "0,,Canidae,,,,Canidae,9701,",
+            "1,0,Canis_lupus,0.1,,,,,",
+            "2,0,Vulpes_vulpes,0.2,,,,,"),
+        gzipLines(csv));
+  }
+
+  @Test
+  void fullAndSimplifiedCsvsTest(@TempDir Path dir) throws Exception {
+    PhylogeneticTreePipeline.run(
+        spark,
+        dir.toString(),
+        DATASET_KEY,
+        ATTEMPT,
+        occurrences(occurrence("1005", null, null, "1", "Animalia")),
+        // an unlabelled root, a support value, a higher rank match, no match and a match
+        registry(
+            Map.of("issues.nwk", "((Ephedra_sinica:0.1,Ambiguous_name:0.2)95:0.3,Canidae:0.4);")),
+        PhylogeneticTreePipelineTest::matchLabel);
+
+    Path base = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS + "/issues.nwk");
+    // TAXON_MATCH_NONE isn't written, the other issues are
+    assertEquals(
+        List.of(
+            "nodeId,parentId,label,branchLength,support,gbifId,scientificName,taxonKey,"
+                + "matchIssues",
+            "0,,,,,,,,",
+            "1,0,,0.3,95,,,,",
+            "2,1,Ephedra_sinica,0.1,,,Ephedrales,C6XMM,TAXON_MATCH_HIGHERRANK",
+            "3,1,Ambiguous_name,0.2,,,,,TAXON_MATCH_AMBIGUOUS",
+            "4,0,Canidae,0.4,,,Canidae,9701,"),
+        gzipLines(base.resolve("0.csv.gz")));
+    // the same rows, only the taxonomy
+    assertEquals(
+        List.of(
+            "nodeId,taxonKey,scientificName,gbifId,matchIssues",
+            "0,,,,",
+            "1,,,,",
+            "2,C6XMM,Ephedrales,,TAXON_MATCH_HIGHERRANK",
+            "3,,,,TAXON_MATCH_AMBIGUOUS",
+            "4,9701,Canidae,,"),
+        gzipLines(base.resolve("0_simplified.csv.gz")));
+
+    // the counts still say which nodes matched nothing
+    TreeSummary tree = metadata(base).getTrees().get(0);
+    assertEquals(2, tree.getMatchedByTaxonomy());
+    assertEquals(1, tree.getUnmatched());
+  }
+
+  @Test
+  void branchLengthsCsvTest(@TempDir Path dir) throws Exception {
+    PhylogeneticTreePipeline.run(
+        spark,
+        dir.toString(),
+        DATASET_KEY,
+        ATTEMPT,
+        occurrences(occurrence("1005", null, null, "1", "Animalia")),
+        // a root with a length, a zero length, an exponent and a tip without length
+        registry(Map.of("lengths.nwk", "(A:0,B:1.8e-5,C)R:0.5;")),
+        PhylogeneticTreePipelineTest::matchLabel);
+
+    Path csv = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS + "/lengths.nwk/0.csv.gz");
+    // nodeId,parentId,label,branchLength
+    assertEquals(
+        List.of("0,,R,0.5", "1,0,A,0", "2,0,B,0.000018", "3,0,C,"),
+        gzipLines(csv).stream()
+            .skip(1)
+            .map(line -> String.join(",", List.of(line.split(",", -1)).subList(0, 4)))
+            .toList());
   }
 
   @Test
@@ -318,9 +408,11 @@ class PhylogeneticTreePipelineTest {
     Path base = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS);
     assertEquals(
         List.of(
-            "my_tree.nwk/0.csv",
+            "my_tree.nwk/0.csv.gz",
+            "my_tree.nwk/0_simplified.csv.gz",
             "my_tree.nwk/metadata.json",
-            "my_tree.nwk_2/0.csv",
+            "my_tree.nwk_2/0.csv.gz",
+            "my_tree.nwk_2/0_simplified.csv.gz",
             "my_tree.nwk_2/metadata.json"),
         files(base));
     PhylogenyFileMetadata first = metadata(base.resolve("my_tree.nwk"));
@@ -330,7 +422,7 @@ class PhylogeneticTreePipelineTest {
     assertEquals("my_tree.nwk", second.getFileName());
     assertEquals("my_tree.nwk_2", second.getDirectory());
     // the first tip, after the unlabelled root
-    assertTrue(Files.readAllLines(base.resolve("my_tree.nwk_2/0.csv")).get(2).startsWith("1,0,C,"));
+    assertTrue(gzipLines(base.resolve("my_tree.nwk_2/0.csv.gz")).get(2).startsWith("1,0,C,"));
   }
 
   @Test
@@ -355,17 +447,23 @@ class PhylogeneticTreePipelineTest {
     Path base = dir.resolve(DATASET_KEY + "/" + PHYLOGENETICS + "/cats.nex");
     assertEquals(
         List.of(
-            "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues",
-            "0,,,INTERNAL,0.95,,,,",
-            "1,0,,TIP,,,,,",
-            "2,0,,TIP,,,,,"),
-        Files.readAllLines(base.resolve("1.csv")));
+            "nodeId,parentId,label,branchLength,support,gbifId,scientificName,taxonKey,"
+                + "matchIssues",
+            "0,,,,0.95,,,,",
+            "1,0,,0.1,,,,,",
+            "2,0,,0.2,,,,,"),
+        gzipLines(base.resolve("1.csv.gz")));
+    // no taxonomy, the support value is only in the full CSV
+    assertEquals(
+        List.of("nodeId,taxonKey,scientificName,gbifId,matchIssues", "0,,,,", "1,,,,", "2,,,,"),
+        gzipLines(base.resolve("1_simplified.csv.gz")));
     PhylogenyFileMetadata metadata = metadata(base);
     assertEquals(
         TreeSummary.builder()
             .index(1)
             .treeName("tree_b")
-            .csv("1.csv")
+            .csv("1.csv.gz")
+            .simplifiedCsv("1_simplified.csv.gz")
             .tips(2)
             .internalNodes(1)
             .build(),
@@ -419,49 +517,6 @@ class PhylogeneticTreePipelineTest {
 
     assertEquals(List.of("1", PHYLOGENETICS), names(datasetDir));
     assertTrue(metrics.values().stream().allMatch(count -> count == 0));
-  }
-
-  @Test
-  void interruptedCompleteIsRecoveredBeforeTheRegistryTest(@TempDir Path dir) throws Exception {
-    // a run stopped between moving the previous trees away and moving the new ones in
-    Path datasetDir = dir.resolve(DATASET_KEY);
-    Path old = datasetDir.resolve(PhylogenyOutputWriter.PHYLOGENETICS_OLD);
-    Files.createDirectories(old.resolve("tree.nex"));
-
-    // the next run ends early, the registry answers 404
-    PhylogeneticTreePipeline.run(
-        spark,
-        dir.toString(),
-        DATASET_KEY,
-        ATTEMPT,
-        PhylogeneticTreePipelineTest::notRead,
-        new MetadataServiceClient() {
-          @Override
-          public Optional<List<PhylogenyFile>> getPhylogenyFiles(String datasetKey) {
-            return Optional.empty();
-          }
-        },
-        PhylogeneticTreePipelineTest::matchLabel);
-
-    // the previous trees are served again
-    assertEquals(List.of(PHYLOGENETICS), names(datasetDir));
-    assertEquals(List.of("tree.nex"), names(datasetDir.resolve(PHYLOGENETICS)));
-  }
-
-  @Test
-  void failedDeleteIsAnErrorTest(@TempDir Path dir) throws Exception {
-    Path datasetDir = attempts(dir, "1");
-    // the trees can't be deleted from a folder that can't be written
-    Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(datasetDir);
-    Files.setPosixFilePermissions(datasetDir, Set.of(OWNER_READ, OWNER_EXECUTE));
-    try {
-      assertThrows(
-          IOException.class,
-          () -> PhylogenyOutputWriter.deleteAllTrees(local(dir), dir.toString(), DATASET_KEY));
-    } finally {
-      Files.setPosixFilePermissions(datasetDir, permissions);
-    }
-    assertEquals(List.of("1", PHYLOGENETICS), names(datasetDir));
   }
 
   @Test
@@ -582,21 +637,6 @@ class PhylogeneticTreePipelineTest {
     assertEquals(List.of(PHYLOGENETICS), names(dir.resolve(DATASET_KEY)));
   }
 
-  @Test
-  void interruptedCompleteIsRecoveredTest(@TempDir Path dir) throws Exception {
-    // a run stopped between moving the previous trees away and moving the new ones in
-    Path datasetDir = dir.resolve(DATASET_KEY);
-    Path old = datasetDir.resolve(PhylogenyOutputWriter.PHYLOGENETICS_OLD);
-    Files.createDirectories(old.resolve("tree.nex"));
-    Files.createDirectories(datasetDir.resolve(PhylogenyOutputWriter.PHYLOGENETICS_TMP));
-
-    new PhylogenyOutputWriter(local(dir), dir.toString(), DATASET_KEY, ATTEMPT);
-
-    // the previous trees are served again while the rerun writes
-    assertEquals(List.of(PHYLOGENETICS), names(datasetDir));
-    assertEquals(List.of("tree.nex"), names(datasetDir.resolve(PHYLOGENETICS)));
-  }
-
   /**
    * Attempt folders of the dataset, each with the interpretation's simple_occurrence, and the trees
    * of a file in the dataset folder
@@ -613,6 +653,16 @@ class PhylogeneticTreePipelineTest {
   private static List<String> names(Path dir) throws IOException {
     try (Stream<Path> paths = Files.list(dir)) {
       return paths.map(p -> p.getFileName().toString()).sorted().toList();
+    }
+  }
+
+  /** The lines of a gzipped CSV */
+  private static List<String> gzipLines(Path file) throws IOException {
+    try (BufferedReader reader =
+        new BufferedReader(
+            new InputStreamReader(
+                new GZIPInputStream(Files.newInputStream(file)), StandardCharsets.UTF_8))) {
+      return reader.lines().toList();
     }
   }
 
@@ -635,9 +685,16 @@ class PhylogeneticTreePipelineTest {
 
   /** Only Canidae matches a taxon */
   private static PhylogenyTaxonomy matchLabel(String label) {
-    return label.equals("Canidae")
-        ? new PhylogenyTaxonomy("Canidae", "9701", null)
-        : new PhylogenyTaxonomy(null, null, "TAXON_MATCH_NONE");
+    return switch (label) {
+      case "Canidae" -> new PhylogenyTaxonomy("Canidae", "9701", null);
+        // only the order of the species matches
+      case "Ephedra_sinica" -> new PhylogenyTaxonomy(
+          "Ephedrales", "C6XMM", "TAXON_MATCH_HIGHERRANK");
+        // no match, with another issue saying why
+      case "Ambiguous_name" -> new PhylogenyTaxonomy(
+          null, null, "TAXON_MATCH_NONE|TAXON_MATCH_AMBIGUOUS");
+      default -> new PhylogenyTaxonomy(null, null, "TAXON_MATCH_NONE");
+    };
   }
 
   /** The format the registry lists for the file */

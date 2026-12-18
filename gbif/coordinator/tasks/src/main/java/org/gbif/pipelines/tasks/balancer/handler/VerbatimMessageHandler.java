@@ -26,7 +26,9 @@ import org.gbif.pipelines.common.PipelinesVariables.Pipeline;
 import org.gbif.pipelines.common.PipelinesVariables.Pipeline.Conversion;
 import org.gbif.pipelines.common.configs.StepConfiguration;
 import org.gbif.pipelines.common.utils.HdfsUtils;
+import org.gbif.pipelines.core.config.model.WsConfig;
 import org.gbif.pipelines.core.pojo.HdfsConfigs;
+import org.gbif.pipelines.core.ws.metadata.MetadataServiceClient;
 import org.gbif.pipelines.tasks.balancer.BalancerConfiguration;
 import org.gbif.pipelines.tasks.verbatims.dwca.DwcaToAvroConfiguration;
 
@@ -132,7 +134,7 @@ public class VerbatimMessageHandler {
 
       long recordsNumber = recordNumberOpt.get();
 
-      String runner = computeRunner(config, m).name();
+      String runner = withPhylogeny(config, m, computeRunner(config, m)).name();
 
       ValidationResult result = m.getValidationResult();
       if (result != null) {
@@ -206,6 +208,72 @@ public class VerbatimMessageHandler {
     }
 
     throw new IllegalStateException("Runner computation is failed " + datasetId);
+  }
+
+  /** The interpret type of a run that only builds the trees, OccurrenceInterpretType.PHYLOGENY */
+  static final String PHYLOGENY = "PHYLOGENY";
+
+  /**
+   * Whether the run only builds the trees: a single interpret type, PHYLOGENY in any case and with
+   * spaces around, as OccurrenceInterpretType.fromString reads it in the pipeline and the
+   * coordinator, which the balancer can't use (spark-jobs).
+   */
+  static boolean onlyPhylogeny(Set<String> interpretTypes) {
+    return interpretTypes != null
+        && interpretTypes.size() == 1
+        && interpretTypes.stream()
+            .allMatch(type -> type != null && PHYLOGENY.equalsIgnoreCase(type.trim()));
+  }
+
+  /**
+   * Sends a run that only builds the phylogenetic trees (PHYLOGENY interpret type) of a dataset
+   * with big trees to the distributed pipeline, whatever its number of records: the trees are built
+   * on the driver and each label is matched against the name matching service, which takes long
+   * with millions of nodes. Other runs, e.g. a full interpretation, keep their runner. A failure to
+   * check the trees keeps the runner.
+   */
+  static StepRunner withPhylogeny(
+      BalancerConfiguration config, PipelinesVerbatimMessage message, StepRunner runner) {
+    if (runner != StepRunner.STANDALONE || !onlyPhylogeny(message.getInterpretTypes())) {
+      return runner;
+    }
+    String datasetKey = message.getDatasetUuid().toString();
+    String registryUrl = registryUrl(config);
+    long nodes;
+    try {
+      nodes = registryClient(registryUrl).getPhylogenyLabelledNodeCount(datasetKey);
+    } catch (RuntimeException e) {
+      log.warn(
+          "DatasetID: {}, PHYLOGENY run, can't get its phylogenetic trees from {}, runner {} kept",
+          datasetKey,
+          registryUrl,
+          runner,
+          e);
+      return runner;
+    }
+    StepRunner chosen =
+        nodes > config.switchPhylogenyLabelledNodesNumber ? StepRunner.DISTRIBUTED : runner;
+    // 0 nodes when the registry has no trees or doesn't know the dataset (404), e.g. a wrong URL
+    log.info(
+        "DatasetID: {}, PHYLOGENY run, phylogenetic tree labelled nodes: {} (from {}), switchPhylogenyLabelledNodesNumber: {}, Chosen Runner type: {}",
+        datasetKey,
+        nodes,
+        registryUrl,
+        config.switchPhylogenyLabelledNodesNumber,
+        chosen);
+    return chosen;
+  }
+
+  /** The client's paths start with /v1/, a base URL with a path must end in / */
+  private static String registryUrl(BalancerConfiguration config) {
+    String url = config.stepConfig.registry.wsUrl;
+    return url.endsWith("/") ? url : url + "/";
+  }
+
+  private static MetadataServiceClient registryClient(String registryUrl) {
+    WsConfig wsConfig = new WsConfig();
+    wsConfig.setWsUrl(registryUrl);
+    return MetadataServiceClient.create(wsConfig);
   }
 
   /** Reads number of records from a metadata file */
