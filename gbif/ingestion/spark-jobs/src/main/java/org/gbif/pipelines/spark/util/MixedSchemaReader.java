@@ -30,7 +30,12 @@ import org.apache.spark.api.java.JavaSparkContext;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.types.ArrayType;
+import org.apache.spark.sql.types.DataType;
 import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.MapType;
+import org.apache.spark.sql.types.StructField;
+import org.apache.spark.sql.types.StructType;
 import scala.Tuple2;
 
 /**
@@ -38,7 +43,8 @@ import scala.Tuple2;
  * a newer version, but not a field widened from float to double (e.g. geologicalContext.range,
  * pipelines#1455): the read fails with CANNOT_MERGE_SCHEMAS, and the parquet readers of Spark 3.5
  * can't read a float as a double either. Then the directories are read in groups of the same float
- * fields, those widened to double, and the groups unioned by name.
+ * fields with the merged schema of all of them, those widened to double, and the groups unioned by
+ * name.
  *
  * <p>Only the fields of nested structs are widened, not those inside arrays or maps.
  */
@@ -94,10 +100,93 @@ public final class MixedSchemaReader {
         (floats, group) ->
             log.info("Reading {} directories widening the float fields {}", group.size(), floats));
 
+    // The groups can differ in more than the widened fields, e.g. a field added to the structs of a
+    // map, which unionByName can't fill in. Each group is read with the merged schema of all the
+    // groups instead (with its float fields kept as float), so their schemas are the same once
+    // widened.
+    StructType target =
+        groups.values().stream()
+            .map(group -> merged(spark, group.toArray(String[]::new)).schema())
+            .reduce((a, b) -> (StructType) mergeTypes(a, b))
+            .orElseThrow();
+
     return groups.entrySet().stream()
-        .map(g -> widen(merged(spark, g.getValue().toArray(String[]::new)), g.getKey()))
+        .map(
+            g -> {
+              StructType schema = target;
+              for (String field : g.getKey()) {
+                schema = withType(schema, field, DataTypes.FloatType);
+              }
+              Dataset<Row> group =
+                  spark.read().schema(schema).parquet(g.getValue().toArray(String[]::new));
+              return widen(group, g.getKey());
+            })
         .reduce((a, b) -> a.unionByName(b, true))
         .orElseThrow();
+  }
+
+  /**
+   * Merges two schemas: the fields of both structs, also those of structs in arrays and maps, and
+   * float with double as double.
+   */
+  static DataType mergeTypes(DataType a, DataType b) {
+    if (isFloatingPoint(a) && isFloatingPoint(b)) {
+      return a.equals(DataTypes.FloatType) && b.equals(DataTypes.FloatType)
+          ? DataTypes.FloatType
+          : DataTypes.DoubleType;
+    }
+    if (a instanceof StructType sa && b instanceof StructType sb) {
+      Map<String, StructField> fields = new LinkedHashMap<>();
+      for (StructField f : sa.fields()) {
+        fields.put(f.name(), f);
+      }
+      for (StructField f : sb.fields()) {
+        fields.merge(
+            f.name(),
+            f,
+            (x, y) ->
+                new StructField(
+                    x.name(),
+                    mergeTypes(x.dataType(), y.dataType()),
+                    x.nullable() || y.nullable(),
+                    x.metadata()));
+      }
+      return new StructType(fields.values().toArray(StructField[]::new));
+    }
+    if (a instanceof ArrayType aa && b instanceof ArrayType ab) {
+      return new ArrayType(
+          mergeTypes(aa.elementType(), ab.elementType()), aa.containsNull() || ab.containsNull());
+    }
+    if (a instanceof MapType ma && b instanceof MapType mb) {
+      return new MapType(
+          mergeTypes(ma.keyType(), mb.keyType()),
+          mergeTypes(ma.valueType(), mb.valueType()),
+          ma.valueContainsNull() || mb.valueContainsNull());
+    }
+    if (a.equals(b)) {
+      return a;
+    }
+    throw new IllegalStateException("Can't merge the types " + a.sql() + " and " + b.sql());
+  }
+
+  private static boolean isFloatingPoint(DataType t) {
+    return t.equals(DataTypes.FloatType) || t.equals(DataTypes.DoubleType);
+  }
+
+  /** Sets the type of a field, a dotted path of nested structs */
+  static StructType withType(StructType schema, String field, DataType type) {
+    int dot = field.indexOf('.');
+    String name = dot < 0 ? field : field.substring(0, dot);
+    StructField[] fields = schema.fields().clone();
+    for (int i = 0; i < fields.length; i++) {
+      StructField f = fields[i];
+      if (f.name().equals(name)) {
+        DataType t =
+            dot < 0 ? type : withType((StructType) f.dataType(), field.substring(dot + 1), type);
+        fields[i] = new StructField(f.name(), t, f.nullable(), f.metadata());
+      }
+    }
+    return new StructType(fields);
   }
 
   /** Casts the given fields, dotted paths of nested structs, to double */
