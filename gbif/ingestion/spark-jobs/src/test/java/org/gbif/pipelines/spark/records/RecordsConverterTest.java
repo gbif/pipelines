@@ -80,6 +80,40 @@ public class RecordsConverterTest {
     assertEquals(API_MAPPER.writeValueAsString(wsConverter.toVerbatim(hit)), record.verbatimJson());
   }
 
+  /** Blackbird only changes how the API objects are read, not the JSON written */
+  @Test
+  public void generatedAccessorsWriteTheSameJson() throws Exception {
+    ObjectMapper reflection = RecordsConverter.createApiMapper(false);
+
+    String occurrenceSource = readResource("/records/occurrence-es-source.json");
+    Hit<Map<String, Object>> occurrenceHit = hit(occurrenceSource, "1", "all");
+    SearchHitOccurrenceConverter occurrences =
+        new SearchHitOccurrenceConverter(OccurrenceEsField.buildFieldMapper(), true);
+    ApiRecord occurrence = RecordsConverter.forOccurrences().convert(occurrenceSource);
+    assertEquals(
+        reflection.writeValueAsString(occurrences.apply(occurrenceHit)),
+        occurrence.interpretedJson());
+    assertEquals(
+        reflection.writeValueAsString(occurrences.toVerbatimOccurrence(occurrenceHit)),
+        occurrence.verbatimJson());
+
+    String eventSource = readResource("/records/event-es-source.json");
+    Hit<Map<String, Object>> eventHit =
+        hit(
+            eventSource,
+            EVENT_INTERNAL_ID,
+            "derivedMetadata.taxonomicCoverage",
+            "all",
+            "index_name",
+            "datasetKey",
+            "count");
+    SearchHitEventConverter events =
+        new SearchHitEventConverter(EventEsField.buildFieldMapper(), true);
+    ApiRecord event = RecordsConverter.forEvents().convert(eventSource);
+    assertEquals(reflection.writeValueAsString(events.apply(eventHit)), event.interpretedJson());
+    assertEquals(reflection.writeValueAsString(events.toVerbatim(eventHit)), event.verbatimJson());
+  }
+
   @Test
   public void recordsRoundTrip() throws Exception {
     ApiRecord occurrence =

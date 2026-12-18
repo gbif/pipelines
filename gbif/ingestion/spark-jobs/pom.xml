@@ -11,6 +11,7 @@
     <modelVersion>4.0.0</modelVersion>
     <artifactId>spark-jobs</artifactId>
     <properties>
+    <spark-runtime-jackson.version>2.15.2</spark-runtime-jackson.version>
         <!-- Ensure Java 17 is used so text blocks are supported -->
         <maven.compiler.source>17</maven.compiler.source>
         <maven.compiler.target>17</maven.compiler.target>
@@ -377,11 +378,12 @@
             <version>${jackson.version}</version>
             <scope>provided</scope>
         </dependency>
-        <!-- not in the Spark image, bundled: must match the jackson-databind the image provides -->
+        <!-- not in the Spark image, bundled: its version must be the jackson-databind of the image
+             (/stackable/spark/jars, 2.15.2 for Spark 3.5.1), a newer module fails against it -->
         <dependency>
             <groupId>com.fasterxml.jackson.module</groupId>
             <artifactId>jackson-module-blackbird</artifactId>
-            <version>${jackson.version}</version>
+            <version>${spark-runtime-jackson.version}</version>
         </dependency>
         <dependency>
             <groupId>com.fasterxml.jackson.module</groupId>

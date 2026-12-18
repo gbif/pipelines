@@ -42,7 +42,7 @@ public abstract class RecordsConverter implements Serializable {
   private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
   /** Same configuration as the occurrence-ws and event-ws ObjectMapper */
-  public static final ObjectMapper API_MAPPER = createApiMapper();
+  public static final ObjectMapper API_MAPPER = createApiMapper(true);
 
   private static final ObjectMapper SOURCE_MAPPER = new ObjectMapper();
 
@@ -161,7 +161,11 @@ public abstract class RecordsConverter implements Serializable {
     }
   }
 
-  private static ObjectMapper createApiMapper() {
+  /**
+   * @param generatedAccessors whether Jackson reads the API objects with generated accessors
+   *     (Blackbird) or by reflection, the output is the same
+   */
+  static ObjectMapper createApiMapper(boolean generatedAccessors) {
     ObjectMapper mapper = new ObjectMapper();
     mapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
     mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
@@ -171,8 +175,9 @@ public abstract class RecordsConverter implements Serializable {
     Mixins.getPredefinedMixins().forEach(mapper::addMixIn);
     mapper.addMixIn(Occurrence.class, ThreadSafeOccurrenceMixin.class);
     mapper.registerModule(new JavaTimeModule());
-    // generated accessors instead of reflection, same output
-    mapper.registerModule(new BlackbirdModule());
+    if (generatedAccessors) {
+      mapper.registerModule(new BlackbirdModule());
+    }
     return mapper;
   }
 
