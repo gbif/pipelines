@@ -36,14 +36,11 @@ public class OccurrenceRecordsConverter extends RecordsConverter {
     return RecordsTableKey.occurrenceRowKey(Long.parseLong(requiredKey(source).toString()));
   }
 
+  /** Both views in one pass, the verbatim extensions are parsed once for the two */
   @Override
-  protected Object interpreted(Hit<Map<String, Object>> hit) {
-    return getConverter().apply(hit);
-  }
-
-  @Override
-  protected Object verbatim(Hit<Map<String, Object>> hit) {
-    return getConverter().toVerbatimOccurrence(hit);
+  protected Views views(Hit<Map<String, Object>> hit) {
+    SearchHitOccurrenceConverter.OccurrenceViews views = getConverter().toViews(hit);
+    return new Views(views.interpreted(), views.verbatim());
   }
 
   private SearchHitOccurrenceConverter getConverter() {

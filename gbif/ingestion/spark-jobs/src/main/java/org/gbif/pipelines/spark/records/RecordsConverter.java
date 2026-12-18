@@ -11,12 +11,15 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.fasterxml.jackson.module.blackbird.BlackbirdModule;
 import java.io.IOException;
 import java.io.Serial;
 import java.io.Serializable;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -43,12 +46,45 @@ public abstract class RecordsConverter implements Serializable {
 
   private static final ObjectMapper SOURCE_MAPPER = new ObjectMapper();
 
-  /** API JSON representations of a record, keyed by its HBase row key */
-  public record ApiRecord(String rowKey, String interpreted, String verbatim)
+  /**
+   * API JSON representations of a record, as UTF-8 bytes, keyed by its HBase row key. The bytes are
+   * what the table stores, written once by Jackson without a String in between.
+   */
+  public record ApiRecord(String rowKey, byte[] interpreted, byte[] verbatim)
       implements Serializable {
 
     @Serial private static final long serialVersionUID = 1L;
+
+    public String interpretedJson() {
+      return new String(interpreted, StandardCharsets.UTF_8);
+    }
+
+    public String verbatimJson() {
+      return new String(verbatim, StandardCharsets.UTF_8);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof ApiRecord other
+          && rowKey.equals(other.rowKey)
+          && Arrays.equals(interpreted, other.interpreted)
+          && Arrays.equals(verbatim, other.verbatim);
+    }
+
+    @Override
+    public int hashCode() {
+      return 31 * (31 * rowKey.hashCode() + Arrays.hashCode(interpreted))
+          + Arrays.hashCode(verbatim);
+    }
+
+    @Override
+    public String toString() {
+      return "ApiRecord[rowKey=" + rowKey + "]";
+    }
   }
+
+  /** The interpreted and verbatim API objects of a record, before they are written as JSON */
+  protected record Views(Object interpreted, Object verbatim) {}
 
   public static RecordsConverter forOccurrences() {
     return new OccurrenceRecordsConverter();
@@ -78,10 +114,11 @@ public abstract class RecordsConverter implements Serializable {
       String rowKey = rowKey(source);
       Hit<Map<String, Object>> hit = Hit.of(h -> h.index(indexName()).id(rowKey).source(source));
 
+      Views views = views(hit);
       return new ApiRecord(
           rowKey,
-          API_MAPPER.writeValueAsString(interpreted(hit)),
-          API_MAPPER.writeValueAsString(verbatim(hit)));
+          API_MAPPER.writeValueAsBytes(views.interpreted()),
+          API_MAPPER.writeValueAsBytes(views.verbatim()));
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -100,9 +137,11 @@ public abstract class RecordsConverter implements Serializable {
 
   protected abstract String rowKey(Map<String, Object> source);
 
-  protected abstract Object interpreted(Hit<Map<String, Object>> hit);
-
-  protected abstract Object verbatim(Hit<Map<String, Object>> hit);
+  /**
+   * Both API objects of a record, built together so implementations can share the work the two have
+   * in common (e.g. parsing the verbatim extensions)
+   */
+  protected abstract Views views(Hit<Map<String, Object>> hit);
 
   protected Object requiredKey(Map<String, Object> source) {
     Object key = source.get(keyField());
@@ -132,6 +171,8 @@ public abstract class RecordsConverter implements Serializable {
     Mixins.getPredefinedMixins().forEach(mapper::addMixIn);
     mapper.addMixIn(Occurrence.class, ThreadSafeOccurrenceMixin.class);
     mapper.registerModule(new JavaTimeModule());
+    // generated accessors instead of reflection, same output
+    mapper.registerModule(new BlackbirdModule());
     return mapper;
   }
 

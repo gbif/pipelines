@@ -303,18 +303,25 @@ class RecordsTable {
                   RecordsConverter.ApiRecord record = convert(converter, row);
                   // both families in the same Put, the row is written atomically
                   Put put = new Put(Bytes.toBytes(record.rowKey()));
-                  addColumn(put, ATTEMPT_COLUMN, String.valueOf((Integer) row.getAs(LOAD_ATTEMPT)));
-                  addColumn(put, DATASET_KEY_COLUMN, row.getAs(LOAD_DATASET_KEY));
-                  addColumn(put, INTERPRETED_COLUMN, record.interpreted());
-                  addColumn(put, VERBATIM_COLUMN, record.verbatim());
+                  Map<String, byte[]> values = columnValues(row, record);
+                  values.forEach((column, value) -> addColumn(put, column, value));
                   mutator.mutate(put);
                 }
               }
             });
   }
 
-  private static void addColumn(Put put, String column, String value) {
-    put.addColumn(Bytes.toBytes(family(column)), Bytes.toBytes(column), Bytes.toBytes(value));
+  private static void addColumn(Put put, String column, byte[] value) {
+    put.addColumn(Bytes.toBytes(family(column)), Bytes.toBytes(column), value);
+  }
+
+  /** The value of each column of a record, as stored, the JSON as Jackson wrote it */
+  static Map<String, byte[]> columnValues(Row prepared, RecordsConverter.ApiRecord record) {
+    return Map.of(
+        ATTEMPT_COLUMN, Bytes.toBytes(String.valueOf((Integer) prepared.getAs(LOAD_ATTEMPT))),
+        DATASET_KEY_COLUMN, Bytes.toBytes((String) prepared.getAs(LOAD_DATASET_KEY)),
+        INTERPRETED_COLUMN, record.interpreted(),
+        VERBATIM_COLUMN, record.verbatim());
   }
 
   private void bulkLoad(
@@ -402,18 +409,13 @@ class RecordsTable {
             .mapToPair(
                 row -> {
                   RecordsConverter.ApiRecord record = convert(converter, row);
-                  Map<String, String> values =
-                      Map.of(
-                          ATTEMPT_COLUMN, String.valueOf((Integer) row.getAs(LOAD_ATTEMPT)),
-                          DATASET_KEY_COLUMN, row.getAs(LOAD_DATASET_KEY),
-                          INTERPRETED_COLUMN, record.interpreted(),
-                          VERBATIM_COLUMN, record.verbatim());
-                  // encoded once here, the shuffle and the KeyValues carry the bytes
-                  return new Tuple2<>(
-                      record.rowKey(),
-                      HFILE_COLUMNS.stream()
-                          .map(c -> Bytes.toBytes(values.get(c)))
-                          .toArray(byte[][]::new));
+                  Map<String, byte[]> values = columnValues(row, record);
+                  // encoded once by Jackson, the shuffle and the KeyValues carry the bytes
+                  byte[][] cells = new byte[HFILE_COLUMNS.size()][];
+                  for (int i = 0; i < cells.length; i++) {
+                    cells[i] = values.get(HFILE_COLUMNS.get(i));
+                  }
+                  return new Tuple2<>(record.rowKey(), cells);
                 })
             .repartitionAndSortWithinPartitions(
                 new RegionPartitioner(regionLocator.getStartKeys(), partitions));

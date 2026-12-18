@@ -37,13 +37,9 @@ public class EventRecordsConverter extends RecordsConverter {
   }
 
   @Override
-  protected Object interpreted(Hit<Map<String, Object>> hit) {
-    return getConverter().apply(hit);
-  }
-
-  @Override
-  protected Object verbatim(Hit<Map<String, Object>> hit) {
-    return getConverter().toVerbatim(hit);
+  protected Views views(Hit<Map<String, Object>> hit) {
+    SearchHitEventConverter converter = getConverter();
+    return new Views(converter.apply(hit), converter.toVerbatim(hit));
   }
 
   private SearchHitEventConverter getConverter() {
