@@ -55,26 +55,41 @@ public class OccurrenceInterpretationDistributedCallback extends OccurrenceInter
    * keeps the records.
    */
   private long sizeNumber(PipelinesVerbatimMessage message, long recordsNumber) {
-    if (pipelinesConfig.isBypassRegistry() || !onlyPhylogeny(message.getInterpretTypes())) {
+    if (!onlyPhylogeny(message.getInterpretTypes())) {
       return recordsNumber;
     }
     String datasetKey = message.getDatasetUuid().toString();
+    if (pipelinesConfig.isBypassRegistry()) {
+      log.info(
+          "DatasetID: {}, PHYLOGENY run, registry bypassed, resources by its {} records",
+          datasetKey,
+          recordsNumber);
+      return recordsNumber;
+    }
+    String registryUrl = pipelinesConfig.getGbifApi().getWsUrl();
     try {
       long nodes =
           MetadataServiceClient.create(pipelinesConfig.getGbifApi())
               .getPhylogenyLabelledNodeCount(datasetKey);
-      if (nodes > recordsNumber) {
-        log.info(
-            "Resources of {} chosen by its {} labelled phylogenetic tree nodes, not its {} records",
-            datasetKey,
-            nodes,
-            recordsNumber);
-        return nodes;
-      }
+      long size = Math.max(nodes, recordsNumber);
+      // 0 nodes when the registry has no trees or doesn't know the dataset (404), e.g. a wrong URL
+      log.info(
+          "DatasetID: {}, PHYLOGENY run, phylogenetic tree labelled nodes: {} (from {}), records: {}, resources by {}",
+          datasetKey,
+          nodes,
+          registryUrl,
+          recordsNumber,
+          size);
+      return size;
     } catch (RuntimeException e) {
-      log.warn("Can't get the phylogenetic trees of {}, resources by records", datasetKey, e);
+      log.warn(
+          "DatasetID: {}, PHYLOGENY run, can't get its phylogenetic trees from {}, resources by its {} records",
+          datasetKey,
+          registryUrl,
+          recordsNumber,
+          e);
+      return recordsNumber;
     }
-    return recordsNumber;
   }
 
   /** Whether the run only builds the trees, as OccurrenceInterpretationPipeline reads its types */

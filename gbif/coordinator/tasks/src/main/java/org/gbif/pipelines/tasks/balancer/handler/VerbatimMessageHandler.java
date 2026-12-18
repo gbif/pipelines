@@ -238,30 +238,41 @@ public class VerbatimMessageHandler {
       return runner;
     }
     String datasetKey = message.getDatasetUuid().toString();
+    String registryUrl = registryUrl(config);
     long nodes;
     try {
-      nodes = registryClient(config).getPhylogenyLabelledNodeCount(datasetKey);
+      nodes = registryClient(registryUrl).getPhylogenyLabelledNodeCount(datasetKey);
     } catch (RuntimeException e) {
-      log.warn("Can't get the phylogenetic trees of {}, runner {} kept", datasetKey, runner, e);
+      log.warn(
+          "DatasetID: {}, PHYLOGENY run, can't get its phylogenetic trees from {}, runner {} kept",
+          datasetKey,
+          registryUrl,
+          runner,
+          e);
       return runner;
     }
-    if (nodes > config.switchPhylogenyLabelledNodesNumber) {
-      log.info(
-          "DatasetID: {}, phylogenetic tree labelled nodes: {}, switchPhylogenyLabelledNodesNumber: {}, Chosen Runner type: {}",
-          datasetKey,
-          nodes,
-          config.switchPhylogenyLabelledNodesNumber,
-          StepRunner.DISTRIBUTED);
-      return StepRunner.DISTRIBUTED;
-    }
-    return runner;
+    StepRunner chosen =
+        nodes > config.switchPhylogenyLabelledNodesNumber ? StepRunner.DISTRIBUTED : runner;
+    // 0 nodes when the registry has no trees or doesn't know the dataset (404), e.g. a wrong URL
+    log.info(
+        "DatasetID: {}, PHYLOGENY run, phylogenetic tree labelled nodes: {} (from {}), switchPhylogenyLabelledNodesNumber: {}, Chosen Runner type: {}",
+        datasetKey,
+        nodes,
+        registryUrl,
+        config.switchPhylogenyLabelledNodesNumber,
+        chosen);
+    return chosen;
   }
 
-  private static MetadataServiceClient registryClient(BalancerConfiguration config) {
-    WsConfig wsConfig = new WsConfig();
-    // the client's paths start with /v1/, a base URL with a path must end in /
+  /** The client's paths start with /v1/, a base URL with a path must end in / */
+  private static String registryUrl(BalancerConfiguration config) {
     String url = config.stepConfig.registry.wsUrl;
-    wsConfig.setWsUrl(url.endsWith("/") ? url : url + "/");
+    return url.endsWith("/") ? url : url + "/";
+  }
+
+  private static MetadataServiceClient registryClient(String registryUrl) {
+    WsConfig wsConfig = new WsConfig();
+    wsConfig.setWsUrl(registryUrl);
     return MetadataServiceClient.create(wsConfig);
   }
 
