@@ -160,11 +160,15 @@ public class ParquetExportTest {
     assertEquals(
         Map.of("DK", 7, "PT", 1, "UNKNOWN", 1),
         MAPPER.convertValue(manifest.get("countries"), Map.class));
+    assertTrue(manifest.get("countryCuts").asBoolean());
     String cuts = root + "/" + CountryCuts.DIRECTORY;
     String dk = cuts + "/occurrence/" + CountryCuts.COUNTRY + "=DK";
     // in files of at most 2 records
     assertEquals(List.of(10L, 30L, 40L, 50L, 70L, 80L, 90L), allKeys(dk));
-    assertEquals(4, parquetFiles(dk).size());
+    assertTrue(parquetFiles(dk).size() >= 4);
+    for (File f : parquetFiles(dk)) {
+      assertTrue(f.getName(), keys(f.getAbsolutePath()).size() <= 2);
+    }
     assertEquals(
         List.of(20L, 20L),
         allKeys(cuts + "/ext_measurement_or_fact/" + CountryCuts.COUNTRY + "=PT"));
@@ -191,6 +195,17 @@ public class ParquetExportTest {
     Row m = spark.read().parquet(root + "/multimedia").where("gbifID = 30").first();
     assertEquals("StillImage", m.getAs("type"));
     assertEquals("https://example.org/30.jpg", m.getAs("identifier"));
+
+    // a single country: counted in the manifest, but not cut
+    ParquetExport.writeOccurrenceExport(
+        spark, config, occurrences.filter("location.countryCode = 'DK'"), metadata, attempt);
+    JsonNode single =
+        MAPPER.readTree(
+            Files.readString(
+                new File(root, ParquetExport.MANIFEST).toPath(), StandardCharsets.UTF_8));
+    assertEquals(Map.of("DK", 7), MAPPER.convertValue(single.get("countries"), Map.class));
+    assertFalse(single.get("countryCuts").asBoolean());
+    assertFalse(new File(root, CountryCuts.DIRECTORY).exists());
 
     // written again: replaced, no stale tables
     config.getTableBuildConfig().setClassifications(Map.of());

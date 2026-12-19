@@ -3,9 +3,11 @@ package org.gbif.pipelines.spark.export;
 import static org.apache.spark.sql.functions.coalesce;
 import static org.apache.spark.sql.functions.col;
 import static org.apache.spark.sql.functions.lit;
+import static org.apache.spark.sql.functions.trim;
+import static org.apache.spark.sql.functions.upper;
+import static org.apache.spark.sql.functions.when;
 
 import java.util.Collection;
-import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import lombok.extern.slf4j.Slf4j;
@@ -24,9 +26,12 @@ import org.gbif.pipelines.core.config.model.ParquetExportConfig;
  * </pre>
  *
  * <p>{@code UNKNOWN} for records without a country. Each table holds the same columns as the table
- * of the whole export, written with Spark's {@code partitionBy}: each country is written by one
- * task, unsorted, in files of at most {@code recordsPerFile} rows. The cuts are made from the
- * tables already written, read back, so the records are not interpreted again.
+ * of the whole export, written with Spark's {@code partitionBy}, unsorted, in files of at most
+ * {@code recordsPerFile} rows. A dataset of a single country gets no cuts: they would copy the
+ * export. The rows are distributed with a REBALANCE hint, as the country splits of {@code
+ * CountrySplitUtil} on feature/1533-typed-parquet-structs, so a large country is written by several
+ * tasks, not one. The cuts are made from the tables already written, read back, so the records are
+ * not interpreted again.
  */
 @Slf4j
 public final class CountryCuts {
@@ -40,19 +45,31 @@ public final class CountryCuts {
   private CountryCuts() {}
 
   /**
-   * Cuts the written tables of an occurrence export at {@code root} by country. Returns country
-   * code -> records.
+   * Cuts the written tables of an occurrence export at {@code root} by country, when its records
+   * are in more than one country. Returns country code -> records either way.
    */
   public static Map<String, Long> write(
       SparkSession spark, ParquetExportConfig config, String root, Collection<String> tables) {
     long start = System.currentTimeMillis();
     String base = root + "/" + DIRECTORY;
-    Column country = coalesce(col("countryCode"), lit(UNKNOWN));
+    Column code = upper(trim(col("countryCode")));
+    Column country = coalesce(when(code.notEqual(lit("")), code), lit(UNKNOWN));
     Dataset<Row> countries =
         spark
             .read()
             .parquet(root + "/" + ParquetExport.OCCURRENCE)
             .select(col(ParquetExport.GBIF_ID), country.as(COUNTRY));
+
+    Map<String, Long> counts = new TreeMap<>();
+    countries
+        .groupBy(COUNTRY)
+        .count()
+        .collectAsList()
+        .forEach(r -> counts.put(r.getString(0), r.getLong(1)));
+    if (counts.size() < 2) {
+      log.info("The export {} has records of {} only, it is not cut by country", root, counts);
+      return counts;
+    }
 
     for (String table : tables) {
       Dataset<Row> rows = spark.read().parquet(root + "/" + table);
@@ -60,21 +77,15 @@ public final class CountryCuts {
           table.equals(ParquetExport.OCCURRENCE)
               ? rows.withColumn(COUNTRY, country)
               : rows.join(countries, ParquetExport.GBIF_ID);
-      // one task per country, so each country has few files
-      ParquetExport.parquet(cut.repartition(col(COUNTRY)), config)
+      // REBALANCE rather than repartition: grouping by country alone puts all of a large
+      // country's rows in one task; with adaptive execution REBALANCE splits such partitions into
+      // tasks of about spark.sql.adaptive.advisoryPartitionSizeInBytes, still giving few files per
+      // country. The hint needs the expression: Spark 3.5 doesn't unwrap a Column passed to hint().
+      ParquetExport.parquet(cut.hint("rebalance", col(COUNTRY).expr()), config)
           .partitionBy(COUNTRY)
           .parquet(base + "/" + table);
     }
 
-    Map<String, Long> counts = new TreeMap<>();
-    List<Row> byCountry =
-        spark
-            .read()
-            .parquet(base + "/" + ParquetExport.OCCURRENCE)
-            .groupBy(COUNTRY)
-            .count()
-            .collectAsList();
-    byCountry.forEach(r -> counts.put(r.getString(0), r.getLong(1)));
     log.info(
         "Cut the export {} into {} countries in {} secs",
         root,

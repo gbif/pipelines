@@ -88,8 +88,9 @@ import scala.Tuple2;
  *     ext_&lt;extension&gt;/                       the verbatim rows of each extension the dataset has,
  *                                            e.g. ext_measurement_or_fact, one row per row
  *     country/&lt;table&gt;/export_country=&lt;CC&gt;/  for a dataset of more than countrySplitThreshold
- *                                            records, the same tables partitioned by country,
- *                                            see {@link CountryCuts}
+ *                                            records in more than one country, the same
+ *                                            tables partitioned by country, see {@link
+ *                                            CountryCuts}
  *   &lt;attempt&gt;/event_parquet_export/           events, keyed by eventID
  *     _export.json, _SUCCESS
  *     event/                                 the interpreted event, one row per eventID
@@ -913,10 +914,12 @@ public final class ParquetExport {
     // table -> rows
     ObjectNode tableNode = node.putObject("tables");
     tables.forEach((table, rows) -> tableNode.putObject(table).put("rows", rows));
-    // the cuts by country, when the export has them: country code -> records
+    // a large dataset's records by country: country code -> records, and whether the export is cut
+    // by country (only when they are in more than one)
     if (!countries.isEmpty()) {
       ObjectNode countryNode = node.putObject("countries");
       countries.forEach(countryNode::put);
+      node.put("countryCuts", countries.size() > 1);
     }
     return MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(node);
   }
