@@ -87,10 +87,9 @@ import scala.Tuple2;
  *     multimedia/                            the interpreted media items, one row per item
  *     ext_&lt;extension&gt;/                       the verbatim rows of each extension the dataset has,
  *                                            e.g. ext_measurement_or_fact, one row per row
- *     country/&lt;table&gt;/export_country=&lt;CC&gt;/  for a dataset of more than countrySplitThreshold
+ *     by_country/&lt;CC&gt;/&lt;table&gt;/        for a dataset of more than countrySplitThreshold
  *                                            records in more than one country, the same
- *                                            tables partitioned by country, see {@link
- *                                            CountryCuts}
+ *                                            tables cut by country, see {@link CountryCuts}
  *   &lt;attempt&gt;/event_parquet_export/           events, keyed by eventID
  *     _export.json, _SUCCESS
  *     event/                                 the interpreted event, one row per eventID

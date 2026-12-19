@@ -162,20 +162,21 @@ public class ParquetExportTest {
         MAPPER.convertValue(manifest.get("countries"), Map.class));
     assertTrue(manifest.get("countryCuts").asBoolean());
     String cuts = root + "/" + CountryCuts.DIRECTORY;
-    String dk = cuts + "/occurrence/" + CountryCuts.COUNTRY + "=DK";
+    String dk = cuts + "/DK/occurrence";
     // in files of at most 2 records
     assertEquals(List.of(10L, 30L, 40L, 50L, 70L, 80L, 90L), allKeys(dk));
     assertTrue(parquetFiles(dk).size() >= 4);
     for (File f : parquetFiles(dk)) {
       assertTrue(f.getName(), keys(f.getAbsolutePath()).size() <= 2);
     }
+    assertEquals(List.of(20L, 20L), allKeys(cuts + "/PT/ext_measurement_or_fact"));
+    assertEquals(List.of(60L), allKeys(cuts + "/UNKNOWN/occurrence"));
+    // one directory per country and table, with the same columns as the whole export
+    assertEquals(1, spark.read().parquet(cuts + "/PT/verbatim").count());
     assertEquals(
-        List.of(20L, 20L),
-        allKeys(cuts + "/ext_measurement_or_fact/" + CountryCuts.COUNTRY + "=PT"));
-    assertEquals(List.of(60L), allKeys(cuts + "/occurrence/" + CountryCuts.COUNTRY + "=UNKNOWN"));
-    // readable as one partitioned table
-    assertEquals(
-        1, spark.read().parquet(cuts + "/verbatim").where(CountryCuts.COUNTRY + " = 'PT'").count());
+        List.of(spark.read().parquet(root + "/verbatim").columns()),
+        List.of(spark.read().parquet(cuts + "/PT/verbatim").columns()));
+    assertFalse(new File(cuts, "_staging").exists());
 
     // extensions: one row per extension row, numbered in their order
     List<Row> mof =
