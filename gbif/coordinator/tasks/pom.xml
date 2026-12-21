@@ -154,6 +154,17 @@
       <artifactId>dwc-dp-descriptor</artifactId>
       <version>${dwc-dp-analyser.version}</version>
     </dependency>
+    <!-- Replies of validator steps dispatched by the flow-orchestrator (OrchestratorReplies) -->
+    <dependency>
+      <groupId>org.gbif</groupId>
+      <artifactId>flow-orchestrator-client</artifactId>
+    </dependency>
+    <!-- EML checks of the archive validator (bundled schemas, GBIF quality rules) -->
+    <dependency>
+      <groupId>org.gbif</groupId>
+      <artifactId>gbif-eml-validation</artifactId>
+      <version>${gbif-eml-validation.version}</version>
+    </dependency>
     <dependency>
       <groupId>org.gbif.common</groupId>
       <artifactId>gbif-postal-service</artifactId>
