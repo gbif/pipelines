@@ -1,0 +1,27 @@
+message material_sample {
+  optional binary eventID (STRING);
+  required int32 rowNumber;
+  optional binary materialSampleType (STRING);
+  optional binary concentration (STRING);
+  optional binary concentrationUnit (STRING);
+  optional binary methodDeterminationConcentrationAndRatios (STRING);
+  optional binary ratioOfAbsorbance260_230 (STRING);
+  optional binary ratioOfAbsorbance260_280 (STRING);
+  optional binary volume (STRING);
+  optional binary volumeUnit (STRING);
+  optional binary weight (STRING);
+  optional binary weightUnit (STRING);
+  optional binary methodDeterminationWeight (STRING);
+  optional binary purificationMethod (STRING);
+  optional binary qualityCheckDate (STRING);
+  optional binary quality (STRING);
+  optional binary qualityRemarks (STRING);
+  optional binary samp_size (STRING);
+  optional binary sieving (STRING);
+  optional binary DNADNAHybridization (STRING);
+  optional binary DNAMeltingPoint (STRING);
+  optional binary estimated_size (STRING);
+  optional binary pool_dna_extracts (STRING);
+  optional binary sampleDesignation (STRING);
+  optional binary otherTerms (STRING);
+}

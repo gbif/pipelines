@@ -45,14 +45,21 @@ public final class ExportTerms implements Serializable {
   public static final class ExtensionTableDef implements Serializable {
     private static final long serialVersionUID = 1L;
 
-    /** Directory name, e.g. ext_measurement_or_fact */
+    /** Table name, e.g. measurement_or_fact */
+    public final String name;
+
+    /**
+     * Directory of the table, relative to the export's root, e.g. extensions/measurement_or_fact.
+     * Also its name in the manifest.
+     */
     public final String directory;
 
     public final String rowType;
     public final List<TermColumn> terms;
 
-    ExtensionTableDef(String directory, String rowType, List<TermColumn> terms) {
-      this.directory = directory;
+    ExtensionTableDef(String name, String rowType, List<TermColumn> terms) {
+      this.name = name;
+      this.directory = EXTENSIONS_DIRECTORY + "/" + name;
       this.rowType = rowType;
       this.terms = terms;
     }
@@ -104,9 +111,16 @@ public final class ExportTerms implements Serializable {
     return null;
   }
 
-  /** e.g. MEASUREMENT_OR_FACT -> ext_measurement_or_fact */
-  static String directoryName(Extension extension) {
-    return "ext_" + extension.name().toLowerCase(Locale.ROOT);
+  /**
+   * Directory of the extension tables, under the export's root (and under each country's directory
+   * of {@link CountryCuts}). Their own names would clash with the interpreted tables (occurrence,
+   * multimedia, humboldt), so they sit apart.
+   */
+  public static final String EXTENSIONS_DIRECTORY = "extensions";
+
+  /** e.g. MEASUREMENT_OR_FACT -> measurement_or_fact, in extensions/measurement_or_fact */
+  static String tableName(Extension extension) {
+    return extension.name().toLowerCase(Locale.ROOT);
   }
 
   private static List<ExtensionTableDef> extensions(Set<String> reserved) {
@@ -122,9 +136,7 @@ public final class ExportTerms implements Serializable {
       }
       defs.add(
           new ExtensionTableDef(
-              directoryName(extension),
-              extension.getRowType(),
-              termColumns(qualifiedNames, reserved)));
+              tableName(extension), extension.getRowType(), termColumns(qualifiedNames, reserved)));
     }
     defs.sort((a, b) -> a.directory.compareTo(b.directory));
     return Collections.unmodifiableList(defs);

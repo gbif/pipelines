@@ -1,0 +1,14 @@
+message germplasm_measurement_trait {
+  optional binary eventID (STRING);
+  required int32 rowNumber;
+  optional binary measurementTraitID (STRING);
+  optional binary measurementTraitIdentifier (STRING);
+  optional binary measurementTraitName (STRING);
+  optional binary measurementTraitCategory (STRING);
+  optional binary measurementTraitScale (STRING);
+  optional binary measurementTraitSource (STRING);
+  optional binary measurementTraitRemarks (STRING);
+  optional binary measurementType (STRING);
+  optional binary measurementMethod (STRING);
+  optional binary otherTerms (STRING);
+}

@@ -28,6 +28,7 @@ import org.gbif.pipelines.core.config.model.ParquetExportConfig;
  *
  * <pre>
  *   parquet_export/by_country/&lt;CC&gt;/&lt;table&gt;/part-*.parquet
+ *   parquet_export/by_country/&lt;CC&gt;/extensions/&lt;extension&gt;/part-*.parquet
  * </pre>
  *
  * <p>{@code UNKNOWN} for records without a country. Each table holds the same columns as the table

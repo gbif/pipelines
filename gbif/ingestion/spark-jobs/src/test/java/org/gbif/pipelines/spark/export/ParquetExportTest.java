@@ -103,7 +103,11 @@ public class ParquetExportTest {
     assertEquals("3", manifest.get("attempt").asText());
     assertEquals(
         List.of(
-            "occurrence", "verbatim", "multimedia", "ext_measurement_or_fact", "ext_multimedia"),
+            "occurrence",
+            "verbatim",
+            "multimedia",
+            "extensions/measurement_or_fact",
+            "extensions/multimedia"),
         fieldNames(manifest.get("tables")));
     assertTrue(
         "files " + parquetFiles(root + "/occurrence").size(),
@@ -125,7 +129,8 @@ public class ParquetExportTest {
       }
     }
     assertEquals(9, manifest.get("tables").get("occurrence").get("rows").asLong());
-    assertEquals(16, manifest.get("tables").get("ext_measurement_or_fact").get("rows").asLong());
+    assertEquals(
+        16, manifest.get("tables").get("extensions/measurement_or_fact").get("rows").asLong());
 
     // occurrence: camel case names, one column group per configured checklist
     Row r = spark.read().parquet(root + "/occurrence").where("gbifID = 30").first();
@@ -169,7 +174,7 @@ public class ParquetExportTest {
     for (File f : parquetFiles(dk)) {
       assertTrue(f.getName(), keys(f.getAbsolutePath()).size() <= 2);
     }
-    assertEquals(List.of(20L, 20L), allKeys(cuts + "/PT/ext_measurement_or_fact"));
+    assertEquals(List.of(20L, 20L), allKeys(cuts + "/PT/extensions/measurement_or_fact"));
     assertEquals(List.of(60L), allKeys(cuts + "/UNKNOWN/occurrence"));
     // one directory per country and table, with the same columns as the whole export
     assertEquals(1, spark.read().parquet(cuts + "/PT/verbatim").count());
@@ -177,12 +182,23 @@ public class ParquetExportTest {
         List.of(spark.read().parquet(root + "/verbatim").columns()),
         List.of(spark.read().parquet(cuts + "/PT/verbatim").columns()));
     assertFalse(new File(cuts, "_staging").exists());
+    // the extension tables in their own directory, apart from the interpreted multimedia
+    assertTrue(new File(root, "extensions/multimedia").isDirectory());
+    assertFalse(new File(root, "ext_multimedia").exists());
+    assertEquals(
+        "measurement_or_fact",
+        MAPPER
+            .readTree(
+                new File(root + "/extensions/measurement_or_fact", ParquetSchemas.DESCRIPTOR_FILE))
+            .get("parquetSchema")
+            .asText()
+            .split(" ")[1]);
 
     // extensions: one row per extension row, numbered in their order
     List<Row> mof =
         spark
             .read()
-            .parquet(root + "/ext_measurement_or_fact")
+            .parquet(root + "/extensions/measurement_or_fact")
             .where("gbifID = 30")
             .select("rowNumber", "measurementType", "measurementValue")
             .orderBy("rowNumber")
@@ -217,7 +233,7 @@ public class ParquetExportTest {
         List.of(10L, 10L),
         spark
             .read()
-            .parquet(root + "/ext_measurement_or_fact")
+            .parquet(root + "/extensions/measurement_or_fact")
             .select("gbifID")
             .as(Encoders.LONG())
             .collectAsList());
@@ -243,7 +259,7 @@ public class ParquetExportTest {
         assertEquals(
             resource + " differs from the code: bump ParquetExport.VERSION and run ExportSchemas",
             new String(in.readAllBytes(), StandardCharsets.UTF_8),
-            ParquetSchemas.toParquetMessage(e.getKey(), e.getValue()));
+            ParquetSchemas.toParquetMessage(ParquetExport.messageName(e.getKey()), e.getValue()));
       }
     }
   }

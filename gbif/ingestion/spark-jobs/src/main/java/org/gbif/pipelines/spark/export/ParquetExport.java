@@ -85,19 +85,23 @@ import scala.Tuple2;
  *     occurrence/                            the interpreted occurrence, one row per gbifID
  *     verbatim/                              the verbatim core record, one row per gbifID
  *     multimedia/                            the interpreted media items, one row per item
- *     ext_&lt;extension&gt;/                       the verbatim rows of each extension the dataset has,
- *                                            e.g. ext_measurement_or_fact, one row per row
+ *     extensions/&lt;extension&gt;/                the verbatim rows of each extension the dataset has,
+ *                                            e.g. extensions/measurement_or_fact, one row per row
+ *                                            (named ext_&lt;extension&gt;/ at the root before 1.2.0)
  *     by_country/&lt;CC&gt;/&lt;table&gt;/        for a dataset of more than countrySplitThreshold
  *                                            records in more than one country, the same
  *                                            tables cut by country, see {@link CountryCuts}
  *   &lt;attempt&gt;/event_parquet_export/           events, keyed by eventID
  *     _export.json, _SUCCESS
  *     event/                                 the interpreted event, one row per eventID
- *     verbatim/, multimedia/, ext_&lt;extension&gt;/
+ *     verbatim/, multimedia/, extensions/&lt;extension&gt;/
  *     humboldt/                              the interpreted Humboldt items, one row per item
  *     taxon_coverage/                        the taxa found under the event, one row per taxon and
  *                                            checklist
  * </pre>
+ *
+ * <p>A table's name, in the manifest and in {@code by_country/<CC>/}, is its directory relative to
+ * the export's root, e.g. {@code extensions/multimedia} beside the interpreted {@code multimedia}.
  *
  * <p>The occurrence and event tables are the HDFS (download) records of {@link
  * OccurrenceHdfsRecordConverter} and {@link EventHdfsRecordConverter} without their verbatim
@@ -115,7 +119,7 @@ import scala.Tuple2;
 @Slf4j
 public final class ParquetExport {
 
-  public static final String VERSION = "1.1.0";
+  public static final String VERSION = "1.2.0";
 
   public static final String GBIF_ID = "gbifID";
   public static final String EVENT_ID = "eventID";
@@ -879,7 +883,7 @@ public final class ParquetExport {
       node.put("name", table);
       node.put("version", VERSION);
       node.put("key", keyColumn);
-      node.put("parquetSchema", ParquetSchemas.toParquetMessage(table, schema));
+      node.put("parquetSchema", ParquetSchemas.toParquetMessage(messageName(table), schema));
       if (terms != null) {
         ObjectNode termNode = node.putObject("terms");
         terms.forEach(termNode::put);
@@ -957,6 +961,14 @@ public final class ParquetExport {
       }
     }
     return true;
+  }
+
+  /**
+   * The name of a table's Parquet message: the last part of its directory, e.g.
+   * extensions/multimedia -> multimedia.
+   */
+  public static String messageName(String table) {
+    return table.substring(table.lastIndexOf('/') + 1);
   }
 
   /** The known extension directories, for the generated schemas. */

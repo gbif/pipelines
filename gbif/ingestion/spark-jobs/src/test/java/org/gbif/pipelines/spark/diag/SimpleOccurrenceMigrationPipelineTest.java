@@ -145,7 +145,7 @@ public class SimpleOccurrenceMigrationPipelineTest {
     List<Row> mof =
         spark
             .read()
-            .parquet(exportA + "/ext_measurement_or_fact")
+            .parquet(exportA + "/extensions/measurement_or_fact")
             .select("gbifID", "rowNumber", "measurementType")
             .collectAsList();
     assertEquals(6, mof.size());

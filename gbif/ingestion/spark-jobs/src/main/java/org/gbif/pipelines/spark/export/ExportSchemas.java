@@ -29,6 +29,7 @@ import org.gbif.pipelines.spark.schema.ParquetSchemas;
  * <pre>
  *   src/main/resources/schemas/parquet_export/&lt;version&gt;/occurrence/&lt;table&gt;.parquet-schema.txt
  *   src/main/resources/schemas/parquet_export/&lt;version&gt;/event/&lt;table&gt;.parquet-schema.txt
+ *   src/main/resources/schemas/parquet_export/&lt;version&gt;/&lt;export&gt;/extensions/&lt;extension&gt;.parquet-schema.txt
  * </pre>
  *
  * with a {@code .spark-schema.json} beside each, and {@code ExportSchemasTest} fails when they
@@ -137,7 +138,7 @@ public final class ExportSchemas {
       Files.createDirectories(message.getParent());
       Files.writeString(
           message,
-          ParquetSchemas.toParquetMessage(e.getKey(), e.getValue()),
+          ParquetSchemas.toParquetMessage(ParquetExport.messageName(e.getKey()), e.getValue()),
           StandardCharsets.UTF_8);
       Files.writeString(
           sparkJson,

@@ -1,0 +1,18 @@
+message reference {
+  optional binary eventID (STRING);
+  required int32 rowNumber;
+  optional binary identifier (STRING);
+  optional binary bibliographicCitation (STRING);
+  optional binary title (STRING);
+  optional binary creator (STRING);
+  optional binary date (STRING);
+  optional binary source (STRING);
+  optional binary description (STRING);
+  optional binary subject (STRING);
+  optional binary language (STRING);
+  optional binary rights (STRING);
+  optional binary taxonRemarks (STRING);
+  optional binary type (STRING);
+  optional binary datasetID (STRING);
+  optional binary otherTerms (STRING);
+}

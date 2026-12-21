@@ -1,0 +1,23 @@
+message chronometric_age {
+  optional binary eventID (STRING);
+  required int32 rowNumber;
+  optional binary chronometricAgeID (STRING);
+  optional binary verbatimChronometricAge (STRING);
+  optional binary chronometricAgeProtocol (STRING);
+  optional binary uncalibratedChronometricAge (STRING);
+  optional binary chronometricAgeConversionProtocol (STRING);
+  optional binary earliestChronometricAge (STRING);
+  optional binary earliestChronometricAgeReferenceSystem (STRING);
+  optional binary latestChronometricAge (STRING);
+  optional binary latestChronometricAgeReferenceSystem (STRING);
+  optional binary chronometricAgeUncertaintyInYears (STRING);
+  optional binary chronometricAgeUncertaintyMethod (STRING);
+  optional binary materialDated (STRING);
+  optional binary materialDatedID (STRING);
+  optional binary materialDatedRelationship (STRING);
+  optional binary chronometricAgeDeterminedBy (STRING);
+  optional binary chronometricAgeDeterminedDate (STRING);
+  optional binary chronometricAgeReferences (STRING);
+  optional binary chronometricAgeRemarks (STRING);
+  optional binary otherTerms (STRING);
+}

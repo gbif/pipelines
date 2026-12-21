@@ -1,0 +1,10 @@
+message identifier {
+  optional int64 gbifID;
+  required int32 rowNumber;
+  optional binary identifier (STRING);
+  optional binary title (STRING);
+  optional binary subject (STRING);
+  optional binary format (STRING);
+  optional binary datasetID (STRING);
+  optional binary otherTerms (STRING);
+}

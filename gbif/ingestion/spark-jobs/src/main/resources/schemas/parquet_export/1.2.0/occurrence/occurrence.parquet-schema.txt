@@ -1,0 +1,527 @@
+message occurrence {
+  optional int64 gbifID;
+  optional binary id (STRING);
+  optional binary coreId (STRING);
+  optional binary acceptedNameUsage (STRING);
+  optional binary acceptedNameUsageID (STRING);
+  optional binary acceptedScientificName (STRING);
+  optional binary acceptedTaxonKey (STRING);
+  optional binary accessRights (STRING);
+  optional binary associatedOccurrences (STRING);
+  optional binary associatedOrganisms (STRING);
+  optional binary associatedReferences (STRING);
+  optional group associatedSequences (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary associatedTaxa (STRING);
+  optional binary basisOfRecord (STRING);
+  optional binary bed (STRING);
+  optional binary behavior (STRING);
+  optional binary bibliographicCitation (STRING);
+  optional group biostratigraphy (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary caste (STRING);
+  optional binary catalogNumber (STRING);
+  optional group checklistKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary class (STRING);
+  optional binary classKey (STRING);
+  optional binary collectionCode (STRING);
+  optional binary collectionID (STRING);
+  optional binary collectionKey (STRING);
+  optional binary continent (STRING);
+  optional double coordinatePrecision;
+  optional double coordinateUncertaintyInMeters;
+  optional binary countryCode (STRING);
+  optional binary county (STRING);
+  optional int32 crawlId;
+  optional binary cultivarEpithet (STRING);
+  optional binary dataGeneralizations (STRING);
+  optional group datasetCategory (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group datasetID (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary datasetKey (STRING);
+  optional group datasetName (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary datasetTitle (STRING);
+  optional binary dateIdentified (STRING);
+  optional int32 day;
+  optional double decimalLatitude;
+  optional double decimalLongitude;
+  optional binary degreeOfEstablishment (STRING);
+  optional group degreeOfEstablishmentLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional double depth;
+  optional double depthAccuracy;
+  optional binary disposition (STRING);
+  optional double distanceFromCentroidInMeters;
+  optional group dnaSequenceID (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group dwcaExtension (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary dynamicProperties (STRING);
+  optional binary earliestAgeOrLowestStage (STRING);
+  optional group earliestAgeOrLowestStageLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary earliestEonOrLowestEonothem (STRING);
+  optional group earliestEonOrLowestEonothemLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary earliestEpochOrLowestSeries (STRING);
+  optional group earliestEpochOrLowestSeriesLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary earliestEraOrLowestErathem (STRING);
+  optional group earliestEraOrLowestErathemLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary earliestPeriodOrLowestSystem (STRING);
+  optional group earliestPeriodOrLowestSystemLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional double elevation;
+  optional double elevationAccuracy;
+  optional int32 endDayOfYear;
+  optional group environments (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary establishmentMeans (STRING);
+  optional group establishmentMeansLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary eventDate (STRING);
+  optional binary eventDateGte (STRING);
+  optional binary eventDateLte (STRING);
+  optional binary eventID (STRING);
+  optional binary eventRemarks (STRING);
+  optional binary eventTime (STRING);
+  optional binary eventType (STRING);
+  optional group eventTypeLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary family (STRING);
+  optional binary familyKey (STRING);
+  optional binary fieldNotes (STRING);
+  optional binary fieldNumber (STRING);
+  optional binary footprintSpatialFit (STRING);
+  optional binary footprintSRS (STRING);
+  optional binary footprintWKT (STRING);
+  optional binary formation (STRING);
+  optional binary fragmentCreated (STRING);
+  optional binary gbifRegion (STRING);
+  optional binary genericName (STRING);
+  optional binary genus (STRING);
+  optional binary genusKey (STRING);
+  optional binary geologicalContextID (STRING);
+  optional double geologicalTimeGt;
+  optional double geologicalTimeLte;
+  optional group georeferencedBy (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary georeferencedDate (STRING);
+  optional binary georeferenceProtocol (STRING);
+  optional binary georeferenceRemarks (STRING);
+  optional binary georeferenceSources (STRING);
+  optional binary georeferenceVerificationStatus (STRING);
+  optional binary group (STRING);
+  optional binary habitat (STRING);
+  optional boolean hasCoordinate;
+  optional boolean hasGeospatialIssues;
+  optional binary higherClassification (STRING);
+  optional group higherGeography (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary higherGeographyID (STRING);
+  optional binary highestBiostratigraphicZone (STRING);
+  optional binary hostingOrganizationKey (STRING);
+  optional binary identificationID (STRING);
+  optional binary identificationQualifier (STRING);
+  optional binary identificationReferences (STRING);
+  optional binary identificationRemarks (STRING);
+  optional binary identificationVerificationStatus (STRING);
+  optional group identifiedBy (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group identifiedByID (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional int32 identifierCount;
+  optional int32 individualCount;
+  optional binary informationWithheld (STRING);
+  optional binary infragenericEpithet (STRING);
+  optional binary infraspecificEpithet (STRING);
+  optional binary installationKey (STRING);
+  optional binary institutionCode (STRING);
+  optional binary institutionID (STRING);
+  optional binary institutionKey (STRING);
+  optional boolean isInCluster;
+  optional binary isInvasive (STRING);
+  optional binary island (STRING);
+  optional binary islandGroup (STRING);
+  optional boolean isSequenced;
+  optional group issue (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary iucnRedListCategory (STRING);
+  optional group kbaSiteID (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary kingdom (STRING);
+  optional binary kingdomKey (STRING);
+  optional binary language (STRING);
+  optional binary lastCrawled (STRING);
+  optional binary lastInterpreted (STRING);
+  optional binary lastParsed (STRING);
+  optional binary latestAgeOrHighestStage (STRING);
+  optional group latestAgeOrHighestStageLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary latestEonOrHighestEonothem (STRING);
+  optional group latestEonOrHighestEonothemLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary latestEpochOrHighestSeries (STRING);
+  optional group latestEpochOrHighestSeriesLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary latestEraOrHighestErathem (STRING);
+  optional group latestEraOrHighestErathemLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary latestPeriodOrHighestSystem (STRING);
+  optional group latestPeriodOrHighestSystemLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary level0Gid (STRING);
+  optional binary level0Name (STRING);
+  optional binary level1Gid (STRING);
+  optional binary level1Name (STRING);
+  optional binary level2Gid (STRING);
+  optional binary level2Name (STRING);
+  optional binary level3Gid (STRING);
+  optional binary level3Name (STRING);
+  optional binary license (STRING);
+  optional binary lifeStage (STRING);
+  optional group lifeStageLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary lithostratigraphicTerms (STRING);
+  optional group lithostratigraphy (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary locality (STRING);
+  optional binary locationAccordingTo (STRING);
+  optional binary locationID (STRING);
+  optional binary locationRemarks (STRING);
+  optional binary lowestBiostratigraphicZone (STRING);
+  optional group marineRegionID (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary materialEntityID (STRING);
+  optional binary materialEntityRemarks (STRING);
+  optional binary materialSampleID (STRING);
+  optional binary maximumDistanceAboveSurfaceInMeters (STRING);
+  optional group measurementType (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group measurementTypeID (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group mediaType (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary member (STRING);
+  optional binary minimumDistanceAboveSurfaceInMeters (STRING);
+  optional binary modified (STRING);
+  optional int32 month;
+  optional binary municipality (STRING);
+  optional binary nameAccordingTo (STRING);
+  optional binary nameAccordingToID (STRING);
+  optional binary namePublishedIn (STRING);
+  optional binary namePublishedInID (STRING);
+  optional binary namePublishedInYear (STRING);
+  optional group networkKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary nomenclaturalCode (STRING);
+  optional binary nomenclaturalStatus (STRING);
+  optional group nonTaxonomicIssue (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary occurrenceID (STRING);
+  optional binary occurrenceRemarks (STRING);
+  optional binary occurrenceStatus (STRING);
+  optional binary order (STRING);
+  optional binary orderKey (STRING);
+  optional binary organismID (STRING);
+  optional binary organismName (STRING);
+  optional double organismQuantity;
+  optional binary organismQuantityType (STRING);
+  optional binary organismRemarks (STRING);
+  optional binary organismScope (STRING);
+  optional binary originalNameUsage (STRING);
+  optional binary originalNameUsageID (STRING);
+  optional group otherCatalogNumbers (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary ownerInstitutionCode (STRING);
+  optional binary parentEventGbifID (STRING);
+  optional binary parentEventID (STRING);
+  optional binary parentNameUsage (STRING);
+  optional binary parentNameUsageID (STRING);
+  optional binary pathway (STRING);
+  optional group pathwayLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary phylum (STRING);
+  optional binary phylumKey (STRING);
+  optional binary pointRadiusSpatialFit (STRING);
+  optional group preparations (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary previousIdentifications (STRING);
+  optional binary programmeAcronym (STRING);
+  optional group projectID (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary protocol (STRING);
+  optional binary publishedByGbifRegion (STRING);
+  optional binary publisher (STRING);
+  optional binary publishingCountry (STRING);
+  optional binary publishingOrgKey (STRING);
+  optional group recordedBy (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group recordedByID (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary recordNumber (STRING);
+  optional binary references (STRING);
+  optional double relativeOrganismQuantity;
+  optional boolean repatriated;
+  optional binary reproductiveCondition (STRING);
+  optional binary rightsHolder (STRING);
+  optional binary sampleSizeUnit (STRING);
+  optional double sampleSizeValue;
+  optional binary samplingEffort (STRING);
+  optional group samplingProtocol (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary scientificName (STRING);
+  optional binary scientificNameID (STRING);
+  optional binary sex (STRING);
+  optional group sexLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary species (STRING);
+  optional binary speciesKey (STRING);
+  optional binary specificEpithet (STRING);
+  optional int32 startDayOfYear;
+  optional binary stateProvince (STRING);
+  optional binary subfamily (STRING);
+  optional binary subfamilyKey (STRING);
+  optional binary subgenus (STRING);
+  optional binary subgenusKey (STRING);
+  optional binary subtribe (STRING);
+  optional binary subtribeKey (STRING);
+  optional binary superfamily (STRING);
+  optional binary superfamilyKey (STRING);
+  optional binary taxonConceptID (STRING);
+  optional binary taxonID (STRING);
+  optional binary taxonKey (STRING);
+  optional group taxonKeys (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group taxonomicIssue (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary taxonomicStatus (STRING);
+  optional binary taxonRank (STRING);
+  optional binary taxonRemarks (STRING);
+  optional binary tribe (STRING);
+  optional binary tribeKey (STRING);
+  optional binary type (STRING);
+  optional group typeStatus (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group typeStatusLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary typifiedName (STRING);
+  optional binary unitQualifier (STRING);
+  optional binary verbatimCoordinateSystem (STRING);
+  optional binary verbatimDepth (STRING);
+  optional binary verbatimElevation (STRING);
+  optional binary verbatimEventDate (STRING);
+  optional binary verbatimIdentification (STRING);
+  optional binary verbatimLabel (STRING);
+  optional binary verbatimLocality (STRING);
+  optional binary verbatimSRS (STRING);
+  optional binary verbatimTaxonRank (STRING);
+  optional binary vernacularName (STRING);
+  optional binary verticalDatum (STRING);
+  optional binary vitality (STRING);
+  optional binary waterBody (STRING);
+  optional binary xmlSchema (STRING);
+  optional int32 year;
+  optional binary gbif_taxonKey (STRING);
+  optional binary gbif_scientificName (STRING);
+  optional binary gbif_acceptedTaxonKey (STRING);
+  optional binary gbif_acceptedNameUsageID (STRING);
+  optional binary gbif_acceptedScientificName (STRING);
+  optional binary gbif_taxonRank (STRING);
+  optional binary gbif_genericName (STRING);
+  optional binary gbif_infragenericEpithet (STRING);
+  optional binary gbif_specificEpithet (STRING);
+  optional binary gbif_infraspecificEpithet (STRING);
+  optional binary gbif_kingdomKey (STRING);
+  optional binary gbif_phylumKey (STRING);
+  optional binary gbif_classKey (STRING);
+  optional binary gbif_orderKey (STRING);
+  optional binary gbif_superfamilyKey (STRING);
+  optional binary gbif_familyKey (STRING);
+  optional binary gbif_subfamilyKey (STRING);
+  optional binary gbif_tribeKey (STRING);
+  optional binary gbif_subtribeKey (STRING);
+  optional binary gbif_genusKey (STRING);
+  optional binary gbif_subgenusKey (STRING);
+  optional binary gbif_speciesKey (STRING);
+  optional binary gbif_kingdom (STRING);
+  optional binary gbif_phylum (STRING);
+  optional binary gbif_class (STRING);
+  optional binary gbif_order (STRING);
+  optional binary gbif_superfamily (STRING);
+  optional binary gbif_family (STRING);
+  optional binary gbif_subfamily (STRING);
+  optional binary gbif_tribe (STRING);
+  optional binary gbif_subtribe (STRING);
+  optional binary gbif_genus (STRING);
+  optional binary gbif_subgenus (STRING);
+  optional binary gbif_species (STRING);
+  optional binary gbif_iucnRedListCategory (STRING);
+  optional group gbif_environments (LIST) {
+    repeated group list {
+      required binary element (STRING);
+    }
+  }
+  optional binary gbif_taxonomicStatus (STRING);
+  optional group gbif_taxonomicIssue (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group gbif_taxonKeys (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary gbif_higherClassification (STRING);
+  optional binary gbif_parentNameUsage (STRING);
+  optional binary gbif_parentNameUsageID (STRING);
+}

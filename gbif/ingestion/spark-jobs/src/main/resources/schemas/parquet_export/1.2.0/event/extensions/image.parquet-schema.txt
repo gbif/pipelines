@@ -1,0 +1,21 @@
+message image {
+  optional binary eventID (STRING);
+  required int32 rowNumber;
+  optional binary identifier (STRING);
+  optional binary references (STRING);
+  optional binary title (STRING);
+  optional binary description (STRING);
+  optional binary spatial (STRING);
+  optional binary lat (STRING);
+  optional binary long (STRING);
+  optional binary format (STRING);
+  optional binary created (STRING);
+  optional binary creator (STRING);
+  optional binary contributor (STRING);
+  optional binary publisher (STRING);
+  optional binary audience (STRING);
+  optional binary license (STRING);
+  optional binary rightsHolder (STRING);
+  optional binary datasetID (STRING);
+  optional binary otherTerms (STRING);
+}

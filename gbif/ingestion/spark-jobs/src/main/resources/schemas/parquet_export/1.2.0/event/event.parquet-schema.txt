@@ -1,0 +1,192 @@
+message event {
+  optional binary eventID (STRING);
+  optional binary accessRights (STRING);
+  optional binary bibliographicCitation (STRING);
+  optional binary collectionCode (STRING);
+  optional binary continent (STRING);
+  optional double coordinatePrecision;
+  optional double coordinateUncertaintyInMeters;
+  optional binary countryCode (STRING);
+  optional int32 crawlId;
+  optional group datasetCategory (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group datasetID (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary datasetKey (STRING);
+  optional group datasetName (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary datasetTitle (STRING);
+  optional binary dateIdentified (STRING);
+  optional int32 day;
+  optional double decimalLatitude;
+  optional double decimalLongitude;
+  optional double depth;
+  optional double depthAccuracy;
+  optional double distanceFromCentroidInMeters;
+  optional group dwcaExtension (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional double elevation;
+  optional double elevationAccuracy;
+  optional int32 endDayOfYear;
+  optional binary eventDate (STRING);
+  optional binary eventDateGte (STRING);
+  optional binary eventDateLte (STRING);
+  optional binary eventType (STRING);
+  optional group eventTypeLineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary fragmentCreated (STRING);
+  optional group fundingAttribution (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group fundingAttributionID (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary gbifID (STRING);
+  optional binary gbifRegion (STRING);
+  optional group georeferencedBy (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional boolean hasCoordinate;
+  optional boolean hasGeospatialIssues;
+  optional group higherGeography (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary hostingOrganizationKey (STRING);
+  optional int32 identifierCount;
+  optional binary installationKey (STRING);
+  optional binary institutionCode (STRING);
+  optional group issue (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group kbaSiteID (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary language (STRING);
+  optional binary lastCrawled (STRING);
+  optional binary lastInterpreted (STRING);
+  optional binary lastParsed (STRING);
+  optional binary level0Gid (STRING);
+  optional binary level0Name (STRING);
+  optional binary level1Gid (STRING);
+  optional binary level1Name (STRING);
+  optional binary level2Gid (STRING);
+  optional binary level2Name (STRING);
+  optional binary level3Gid (STRING);
+  optional binary level3Name (STRING);
+  optional binary license (STRING);
+  optional binary locality (STRING);
+  optional binary locationID (STRING);
+  optional group marineRegionID (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary maximumDepthInMeters (STRING);
+  optional binary maximumDistanceAboveSurfaceInMeters (STRING);
+  optional binary maximumElevationInMeters (STRING);
+  optional group measurementType (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group measurementTypeID (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group mediaType (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary minimumDepthInMeters (STRING);
+  optional binary minimumDistanceAboveSurfaceInMeters (STRING);
+  optional binary minimumElevationInMeters (STRING);
+  optional binary modified (STRING);
+  optional int32 month;
+  optional group networkKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional double organismQuantity;
+  optional binary organismQuantityType (STRING);
+  optional binary parentEventGbifID (STRING);
+  optional binary parentEventID (STRING);
+  optional binary programmeAcronym (STRING);
+  optional group projectID (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group projectTitle (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary protocol (STRING);
+  optional binary publishedByGbifRegion (STRING);
+  optional binary publisher (STRING);
+  optional binary publishingCountry (STRING);
+  optional binary publishingOrgKey (STRING);
+  optional binary references (STRING);
+  optional boolean repatriated;
+  optional binary rightsHolder (STRING);
+  optional binary sampleSizeUnit (STRING);
+  optional double sampleSizeValue;
+  optional group samplingProtocol (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional int32 startDayOfYear;
+  optional binary stateProvince (STRING);
+  optional binary type (STRING);
+  optional binary unitQualifier (STRING);
+  optional binary waterBody (STRING);
+  optional binary xmlSchema (STRING);
+  optional int32 year;
+  optional group lineage (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary locationInheritedFrom (STRING);
+  optional binary temporalInheritedFrom (STRING);
+  optional binary eventInheritedFrom (STRING);
+  optional group inheritedEventType (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary wktConvexHull (STRING);
+  optional binary temporalCoverageGte (STRING);
+  optional binary temporalCoverageLte (STRING);
+}

@@ -1,0 +1,253 @@
+message humboldt {
+  optional binary eventID (STRING);
+  required int32 rowNumber;
+  optional group absentTaxaChecklistKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group absentTaxaUsageKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group absentTaxaUsageName (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group absentTaxaUsageRank (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group absentTaxaAcceptedUsageKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group absentTaxaAcceptedUsageName (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group absentTaxaAcceptedUsageRank (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional int32 abundanceCap;
+  optional boolean areNonTargetTaxaFullyReported;
+  optional group compilationSourceTypes (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group compilationTypes (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary eventDurationUnit (STRING);
+  optional double eventDurationValue;
+  optional binary excludedDegreeOfEstablishmentScope (STRING);
+  optional group excludedGrowthFormScope (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group excludedHabitatScope (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary excludedLifeStageScope (STRING);
+  optional group excludedTaxonomicScopeChecklistKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group excludedTaxonomicScopeUsageKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group excludedTaxonomicScopeUsageName (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group excludedTaxonomicScopeUsageRank (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group excludedTaxonomicScopeAcceptedUsageKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group excludedTaxonomicScopeAcceptedUsageName (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group excludedTaxonomicScopeAcceptedUsageRank (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary geospatialScopeAreaUnit (STRING);
+  optional double geospatialScopeAreaValue;
+  optional boolean hasMaterialSamples;
+  optional boolean hasNonTargetOrganisms;
+  optional boolean hasNonTargetTaxa;
+  optional boolean hasVouchers;
+  optional group inventoryTypes (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional boolean isAbsenceReported;
+  optional boolean isAbundanceCapReported;
+  optional boolean isAbundanceReported;
+  optional boolean isDegreeOfEstablishmentScopeFullyReported;
+  optional boolean isGrowthFormScopeFullyReported;
+  optional boolean isLeastSpecificTargetCategoryQuantityInclusive;
+  optional boolean isLifeStageScopeFullyReported;
+  optional boolean isSamplingEffortReported;
+  optional boolean isTaxonomicScopeFullyReported;
+  optional boolean isVegetationCoverReported;
+  optional group materialSampleTypes (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group nonTargetTaxaChecklistKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group nonTargetTaxaUsageKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group nonTargetTaxaUsageName (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group nonTargetTaxaUsageRank (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group nonTargetTaxaAcceptedUsageKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group nonTargetTaxaAcceptedUsageName (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group nonTargetTaxaAcceptedUsageRank (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group protocolDescriptions (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group protocolNames (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group protocolReferences (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary samplingEffortUnit (STRING);
+  optional double samplingEffortValue;
+  optional group samplingPerformedBy (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional int32 siteCount;
+  optional binary targetDegreeOfEstablishmentScope (STRING);
+  optional group targetGrowthFormScope (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group targetHabitatScope (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary targetLifeStageScope (STRING);
+  optional group targetTaxonomicScopeChecklistKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group targetTaxonomicScopeUsageKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group targetTaxonomicScopeUsageName (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group targetTaxonomicScopeUsageRank (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group targetTaxonomicScopeAcceptedUsageKey (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group targetTaxonomicScopeAcceptedUsageName (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group targetTaxonomicScopeAcceptedUsageRank (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group taxonCompletenessProtocols (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional binary totalAreaSampledUnit (STRING);
+  optional double totalAreaSampledValue;
+  optional group verbatimSiteDescriptions (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group verbatimSiteNames (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+  optional group voucherInstitutions (LIST) {
+    repeated group list {
+      optional binary element (STRING);
+    }
+  }
+}

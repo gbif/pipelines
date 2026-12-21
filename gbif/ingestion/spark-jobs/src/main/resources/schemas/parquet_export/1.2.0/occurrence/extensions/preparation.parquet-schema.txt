@@ -1,0 +1,11 @@
+message preparation {
+  optional int64 gbifID;
+  required int32 rowNumber;
+  optional binary preparationType (STRING);
+  optional binary preparationProcess (STRING);
+  optional binary preparationMaterials (STRING);
+  optional binary preparedBy (STRING);
+  optional binary preparationDate (STRING);
+  optional binary associatedReferences (STRING);
+  optional binary otherTerms (STRING);
+}
