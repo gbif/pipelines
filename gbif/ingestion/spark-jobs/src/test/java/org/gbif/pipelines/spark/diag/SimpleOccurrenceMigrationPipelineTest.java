@@ -177,8 +177,8 @@ public class SimpleOccurrenceMigrationPipelineTest {
     // S3: the exports, keyed by dataset and attempt
     assertEquals(
         Map.of(
-            DATASET_A + "/2/" + PARQUET_EXPORT, new File(exportA).getAbsolutePath(),
-            DATASET_B + "/7/" + PARQUET_EXPORT,
+            DATASET_A + "/2", new File(exportA).getAbsolutePath(),
+            DATASET_B + "/7",
                 new File(output + "/" + DATASET_B + "/7/" + PARQUET_EXPORT).getAbsolutePath(),
             DATASET_B + "/7/" + EVENT_PARQUET_EXPORT, new File(exportB).getAbsolutePath()),
         uploads);
@@ -236,7 +236,7 @@ public class SimpleOccurrenceMigrationPipelineTest {
     String output = tmp.getRoot().getAbsolutePath() + "/output";
     writeLegacy(ingest, DATASET_A, 1, legacy("r1", 1, "DK"));
     DirectoryUploader failing =
-        (source, prefix) -> {
+        (source, prefix, keep) -> {
           throw new IOException("bucket unavailable");
         };
 
@@ -247,7 +247,7 @@ public class SimpleOccurrenceMigrationPipelineTest {
             .get(0);
     assertEquals(Status.MIGRATED, lenient.getStatus());
     assertTrue(lenient.getS3Prefixes().isEmpty());
-    assertEquals(DATASET_A + "/1/" + PARQUET_EXPORT + ": bucket unavailable", lenient.getS3Error());
+    assertEquals(DATASET_A + "/1: bucket unavailable", lenient.getS3Error());
 
     // failOnError on: the attempt fails
     AttemptResult strict =
@@ -269,7 +269,8 @@ public class SimpleOccurrenceMigrationPipelineTest {
 
   /** Records prefix -> uploaded local directory. */
   private static DirectoryUploader recorder(Map<String, String> uploads) {
-    return (source, prefix) -> uploads.put(prefix, new File(source.toUri().getPath()).getPath());
+    return (source, prefix, keep) ->
+        uploads.put(prefix, new File(source.toUri().getPath()).getPath());
   }
 
   private static LegacyOccurrence legacy(String id, long gbifId, String countryCode)

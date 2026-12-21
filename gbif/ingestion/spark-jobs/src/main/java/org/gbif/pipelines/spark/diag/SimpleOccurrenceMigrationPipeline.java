@@ -21,6 +21,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -68,10 +69,11 @@ import software.amazon.awssdk.services.s3.S3Client;
  *   <li>The exports are written from the typed records, next to them: {@code
  *       <outputPath>/<datasetKey>/<attempt>/parquet_export} and {@code event_parquet_export}.
  *   <li>When an S3 bucket is configured ({@code s3Config} in the pipelines config), the exports are
- *       uploaded to {@code s3://<bucket>/<datasetKey>/<attempt>/parquet_export/...} and {@code
- *       .../event_parquet_export/...}. With {@code failOnError} set in the S3 config, a failed
- *       upload fails the attempt; otherwise it is logged and reported in {@link
- *       AttemptResult#getS3Error()}.
+ *       uploaded: the contents of {@code parquet_export} to {@code
+ *       s3://<bucket>/<datasetKey>/<attempt>/...} (e.g. {@code .../<attempt>/occurrence/}), and
+ *       {@code event_parquet_export} to {@code .../<attempt>/event_parquet_export/...}. With {@code
+ *       failOnError} set in the S3 config, a failed upload fails the attempt; otherwise it is
+ *       logged and reported in {@link AttemptResult#getS3Error()}.
  * </ol>
  *
  * <p>The exports take the dataset's metadata (title, publisher, licence, ...) from the registry, as
@@ -136,11 +138,17 @@ public class SimpleOccurrenceMigrationPipeline {
     String s3Error;
   }
 
-  /** Uploads a directory to {@code <targetPrefix>/<relative path>} in the configured bucket. */
+  /**
+   * Uploads a directory to {@code <targetPrefix>/<relative path>} in the configured bucket,
+   * replacing what is under {@code <targetPrefix>/} except the folders {@code keep}.
+   */
   @FunctionalInterface
   public interface DirectoryUploader {
-    void upload(Path source, String targetPrefix) throws IOException;
+    void upload(Path source, String targetPrefix, Set<String> keep) throws IOException;
   }
+
+  /** A directory to upload, and the folders under its target to leave in place. */
+  private record Upload(Path source, Set<String> keep) {}
 
   @Value
   @Builder
@@ -258,13 +266,14 @@ public class SimpleOccurrenceMigrationPipeline {
         Configuration hadoopConf = spark.sparkContext().hadoopConfiguration();
         options
             .uploader(
-                (source, prefix) ->
+                (source, prefix, keep) ->
                     S3Uploader.copyDirectory(
                         client,
                         s3Config.getBucket(),
                         source.getFileSystem(hadoopConf),
                         source,
-                        prefix))
+                        prefix,
+                        keep))
             .failOnS3Error(s3Config.isFailOnError());
       } else {
         log.info("No S3 bucket configured, exports will not be copied to S3");
@@ -369,7 +378,7 @@ public class SimpleOccurrenceMigrationPipeline {
     AttemptResult.AttemptResultBuilder result =
         AttemptResult.builder().datasetKey(datasetKey).attempt(attempt);
     List<String> exports = new ArrayList<>();
-    Map<String, Path> uploads = new LinkedHashMap<>();
+    Map<String, Upload> uploads = new LinkedHashMap<>();
 
     // occurrences
     Status occurrenceStatus = Status.ABSENT;
@@ -393,8 +402,8 @@ public class SimpleOccurrenceMigrationPipeline {
       result.records(records);
       exports.add(PARQUET_EXPORT);
       uploads.put(
-          String.join("/", datasetKey, attempt, S3Uploader.OCCURRENCE_FOLDER),
-          new Path(outAttempt, PARQUET_EXPORT));
+          S3Uploader.occurrencePrefix(datasetKey, attempt),
+          new Upload(new Path(outAttempt, PARQUET_EXPORT), S3Uploader.OCCURRENCE_KEEP));
     }
     result.status(occurrenceStatus);
 
@@ -419,8 +428,8 @@ public class SimpleOccurrenceMigrationPipeline {
       result.events(eventCount);
       exports.add(EVENT_PARQUET_EXPORT);
       uploads.put(
-          String.join("/", datasetKey, attempt, S3Uploader.EVENT_FOLDER),
-          new Path(outAttempt, EVENT_PARQUET_EXPORT));
+          S3Uploader.eventPrefix(datasetKey, attempt),
+          new Upload(new Path(outAttempt, EVENT_PARQUET_EXPORT), Set.of()));
     }
     result.eventStatus(eventStatus);
     result.exports(List.copyOf(exports));
@@ -428,11 +437,11 @@ public class SimpleOccurrenceMigrationPipeline {
     if (options.getUploader() != null && !uploads.isEmpty()) {
       List<String> uploaded = new ArrayList<>();
       List<String> errors = new ArrayList<>();
-      for (Map.Entry<String, Path> upload : uploads.entrySet()) {
+      for (Map.Entry<String, Upload> upload : uploads.entrySet()) {
         String prefix = upload.getKey();
-        Path source = upload.getValue();
+        Path source = upload.getValue().source();
         try {
-          options.getUploader().upload(source, prefix);
+          options.getUploader().upload(source, prefix, upload.getValue().keep());
           uploaded.add(prefix);
         } catch (Exception e) {
           if (options.isFailOnS3Error()) {

@@ -4,8 +4,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,22 +42,29 @@ import software.amazon.awssdk.services.s3.model.S3Object;
  * org.gbif.pipelines.spark.export.ParquetExport}) are copied using the layout
  *
  * <pre>
- *   &lt;datasetUUID&gt;/&lt;attempt&gt;/parquet_export/...         (occurrence pipelines)
- *   &lt;datasetUUID&gt;/&lt;attempt&gt;/event_parquet_export/...   (event pipelines)
+ *   &lt;datasetUUID&gt;/&lt;attempt&gt;/occurrence/, verbatim/, ...  (occurrence pipelines: the
+ *                                                     contents of parquet_export)
+ *   &lt;datasetUUID&gt;/&lt;attempt&gt;/event_parquet_export/...     (event pipelines)
  * </pre>
  *
- * Within a directory the root {@code _SUCCESS} is uploaded last, so a reader that waits for it
+ * The occurrence export sits at the attempt root, so its upload replaces everything under the
+ * attempt except the event export ({@link #OCCURRENCE_KEEP}).
+ *
+ * <p>Within a directory the root {@code _SUCCESS} is uploaded last, so a reader that waits for it
  * never sees a partial copy.
  */
 @Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class S3Uploader {
 
-  /** S3 folder name for the occurrence Parquet export */
-  public static final String OCCURRENCE_FOLDER = Directories.PARQUET_EXPORT;
-
-  /** S3 folder name for the event Parquet export */
+  /** S3 folder name for the event Parquet export, under the attempt */
   public static final String EVENT_FOLDER = Directories.EVENT_PARQUET_EXPORT;
+
+  /**
+   * Folders under the attempt that an upload of the occurrence export, which is written to the
+   * attempt root, leaves in place.
+   */
+  public static final Set<String> OCCURRENCE_KEEP = Set.of(EVENT_FOLDER);
 
   private static final String SUCCESS_MARKER = "_SUCCESS";
 
@@ -68,10 +76,20 @@ public class S3Uploader {
     return config.getS3Config() != null && config.getS3Config().isConfigured();
   }
 
+  /** S3 key prefix of the occurrence export of an attempt: the attempt itself. */
+  public static String occurrencePrefix(String datasetId, String attempt) {
+    return String.join("/", datasetId, attempt);
+  }
+
+  /** S3 key prefix of the event export of an attempt. */
+  public static String eventPrefix(String datasetId, String attempt) {
+    return String.join("/", datasetId, attempt, EVENT_FOLDER);
+  }
+
   /**
-   * Copies the occurrence Parquet export of the given dataset attempt to {@code
-   * <datasetUUID>/<attempt>/parquet_export} in the configured bucket. Does nothing if S3 is not
-   * configured or the export doesn't exist.
+   * Copies the occurrence Parquet export of the given dataset attempt ({@code parquet_export}) to
+   * {@code <datasetUUID>/<attempt>/} in the configured bucket, leaving the event export there in
+   * place. Does nothing if S3 is not configured or the export doesn't exist.
    */
   public static void copyOccurrenceToS3(
       PipelinesConfig config, FileSystem fileSystem, String datasetId, Integer attempt) {
@@ -80,7 +98,9 @@ public class S3Uploader {
         fileSystem,
         datasetId,
         attempt,
-        Map.of(Directories.PARQUET_EXPORT, OCCURRENCE_FOLDER));
+        Directories.PARQUET_EXPORT,
+        occurrencePrefix(datasetId, attempt.toString()),
+        OCCURRENCE_KEEP);
   }
 
   /**
@@ -95,20 +115,23 @@ public class S3Uploader {
         fileSystem,
         datasetId,
         attempt,
-        Map.of(Directories.EVENT_PARQUET_EXPORT, EVENT_FOLDER));
+        Directories.EVENT_PARQUET_EXPORT,
+        eventPrefix(datasetId, attempt.toString()),
+        Set.of());
   }
 
   /**
-   * Copies each source directory (relative to the attempt directory) to its folder under {@code
-   * <datasetUUID>/<attempt>}. A failing copy doesn't stop the others; it fails the step only with
-   * {@code failOnError}.
+   * Copies the source directory (relative to the attempt directory) to {@code targetPrefix}. A
+   * failure fails the step only with {@code failOnError}.
    */
   private static void copyOutputToS3(
       PipelinesConfig config,
       FileSystem fileSystem,
       String datasetId,
       Integer attempt,
-      Map<String, String> directories) {
+      String directory,
+      String targetPrefix,
+      Collection<String> keep) {
 
     if (!isConfigured(config)) {
       log.debug("S3 copy not configured, skipping for dataset {}", datasetId);
@@ -116,45 +139,32 @@ public class S3Uploader {
     }
 
     S3Config s3Config = config.getS3Config();
-    List<String> failed = new ArrayList<>();
-    Exception firstError = null;
+    Path source =
+        new Path(
+            String.join("/", config.getOutputPath(), datasetId, attempt.toString(), directory));
+    Exception error = null;
     try (S3Client s3 = createClient(s3Config)) {
-      for (Map.Entry<String, String> directory : directories.entrySet()) {
-        Path source =
-            new Path(
-                String.join(
-                    "/",
-                    config.getOutputPath(),
-                    datasetId,
-                    attempt.toString(),
-                    directory.getKey()));
-        String targetPrefix = String.join("/", datasetId, attempt.toString(), directory.getValue());
-        try {
-          copyDirectory(s3, s3Config.getBucket(), fileSystem, source, targetPrefix);
-        } catch (Exception ex) {
-          log.error(
-              "Failed to copy {} to s3://{}/{}", source, s3Config.getBucket(), targetPrefix, ex);
-          failed.add(directory.getKey());
-          firstError = firstError == null ? ex : firstError;
-        }
-      }
+      copyDirectory(s3, s3Config.getBucket(), fileSystem, source, targetPrefix, keep);
     } catch (Exception ex) {
-      failed.add("S3 client");
-      firstError = firstError == null ? ex : firstError;
+      error = ex;
     }
 
-    if (!failed.isEmpty()) {
+    if (error != null) {
       String msg =
           "Failed to copy "
-              + String.join(", ", failed)
-              + " to S3 for dataset "
+              + source
+              + " to s3://"
+              + s3Config.getBucket()
+              + "/"
+              + targetPrefix
+              + " for dataset "
               + datasetId
               + " attempt "
               + attempt;
       if (s3Config.isFailOnError()) {
-        throw new IllegalStateException(msg, firstError);
+        throw new IllegalStateException(msg, error);
       }
-      log.error(msg, firstError);
+      log.error(msg, error);
     }
   }
 
@@ -194,13 +204,28 @@ public class S3Uploader {
   public static long copyDirectory(
       S3Client s3, String bucket, FileSystem fileSystem, Path source, String targetPrefix)
       throws IOException {
+    return copyDirectory(s3, bucket, fileSystem, source, targetPrefix, Set.of());
+  }
+
+  /**
+   * As {@link #copyDirectory(S3Client, String, FileSystem, Path, String)}, but the folders {@code
+   * keep} directly under {@code <targetPrefix>/} are not deleted first.
+   */
+  public static long copyDirectory(
+      S3Client s3,
+      String bucket,
+      FileSystem fileSystem,
+      Path source,
+      String targetPrefix,
+      Collection<String> keep)
+      throws IOException {
 
     if (!fileSystem.exists(source)) {
       log.info("Directory {} does not exist, nothing to copy to S3", source);
       return 0;
     }
 
-    deletePrefix(s3, bucket, targetPrefix);
+    deletePrefix(s3, bucket, targetPrefix, keep);
 
     String sourceRoot = fileSystem.getFileStatus(source).getPath().toUri().getPath();
     long count = 0;
@@ -254,10 +279,22 @@ public class S3Uploader {
    * @return the number of objects deleted
    */
   public static long deletePrefix(S3Client s3, String bucket, String prefix) {
+    return deletePrefix(s3, bucket, prefix, Set.of());
+  }
+
+  /**
+   * Deletes every object under {@code <prefix>/} in the bucket, except those under the folders
+   * {@code keep} directly below it.
+   *
+   * @return the number of objects deleted
+   */
+  public static long deletePrefix(
+      S3Client s3, String bucket, String prefix, Collection<String> keep) {
     String dirPrefix = prefix.endsWith("/") ? prefix : prefix + "/";
     if (dirPrefix.equals("/")) {
       throw new IllegalArgumentException("Refusing to delete the whole bucket " + bucket);
     }
+    List<String> keepPrefixes = keep.stream().map(k -> dirPrefix + k + "/").toList();
 
     ListObjectsV2Request listRequest =
         ListObjectsV2Request.builder().bucket(bucket).prefix(dirPrefix).build();
@@ -265,6 +302,9 @@ public class S3Uploader {
     long deleted = 0;
     List<ObjectIdentifier> batch = new ArrayList<>(DELETE_BATCH_SIZE);
     for (S3Object object : s3.listObjectsV2Paginator(listRequest).contents()) {
+      if (keepPrefixes.stream().anyMatch(object.key()::startsWith)) {
+        continue;
+      }
       batch.add(ObjectIdentifier.builder().key(object.key()).build());
       if (batch.size() == DELETE_BATCH_SIZE) {
         deleted += deleteBatch(s3, bucket, batch);
