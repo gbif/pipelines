@@ -28,7 +28,6 @@ import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -53,7 +52,6 @@ import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
-import org.apache.spark.storage.StorageLevel;
 import org.gbif.api.vocabulary.Extension;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
@@ -206,13 +204,7 @@ public final class PhylogeneticTreePipeline {
       log.warn("The registry has no archive of {}, its phylogenetic trees are kept", datasetKey);
       return metrics(List.of(), List.of());
     }
-    log.info("The registry lists {} phylogeny files of {}", published.get().size(), datasetKey);
-    List<TreeParseResult> files =
-        published.get().stream()
-            // by name, so the folder names are the same on every run, see PhylogenyOutputWriter
-            .sorted(Comparator.comparing(PhylogenyFile::getFileName))
-            .map(file -> download(registry, datasetKey, file))
-            .toList();
+    List<TreeParseResult> files = downloadAll(registry, datasetKey, published.get());
     if (files.isEmpty()) {
       log.info("No phylogenetic trees published with {}", datasetKey);
       PhylogenyOutputWriter.deleteAllTrees(outputFs, outputPath, datasetKey);
@@ -221,7 +213,6 @@ public final class PhylogeneticTreePipeline {
 
     // 2. Link each node to an occurrence referencing its label, or match its label against the
     // matching service, and write
-    List<Dataset<Row>> cached = new ArrayList<>();
     List<PhylogeneticTree> trees;
     try (PhylogenyLabelFiles labelFiles =
         new PhylogenyLabelFiles(spark, outputFs, outputPath, datasetKey)) {
@@ -229,28 +220,41 @@ public final class PhylogeneticTreePipeline {
           PhylogeneticTreeBuilder.link(
               files,
               nodeLabels -> matchOccurrencesWithTreeLabels(labelFiles, occurrences, nodeLabels),
-              nodes -> matchLabels(spark, labelFiles, matchLabel, nodes, cached));
+              nodes -> matchLabels(spark, labelFiles, matchLabel, nodes));
+      write(new PhylogenyOutputWriter(outputFs, outputPath, datasetKey, attempt), files, linked);
       trees = linked.getTrees();
-      PhylogenyOutputWriter writer =
-          new PhylogenyOutputWriter(outputFs, outputPath, datasetKey, attempt);
-      for (TreeParseResult file : files) {
-        long start = System.currentTimeMillis();
-        List<PhylogeneticTree> fileTrees = selectFileTrees(file, trees);
-        writer.write(file, fileTrees, linked::rows);
-        log.info(
-            "Wrote {} trees of {} of {} in {} ms",
-            fileTrees.size(),
-            file.getFileName(),
-            datasetKey,
-            System.currentTimeMillis() - start);
-      }
-      writer.complete();
-    } finally {
-      cached.forEach(Dataset::unpersist);
     }
     Map<String, Long> metrics = metrics(files, trees);
     log.info("Phylogenetic trees of {} done: {}", datasetKey, metrics);
     return metrics;
+  }
+
+  /** The published files, sorted by name so the folder names are the same on every run */
+  private static List<TreeParseResult> downloadAll(
+      MetadataServiceClient registry, String datasetKey, List<PhylogenyFile> published) {
+    log.info("The registry lists {} phylogeny files of {}", published.size(), datasetKey);
+    return published.stream()
+        // see PhylogenyOutputWriter
+        .sorted(Comparator.comparing(PhylogenyFile::getFileName))
+        .map(file -> download(registry, datasetKey, file))
+        .toList();
+  }
+
+  /** Writes the trees of each file, reading the linked rows in file order */
+  private static void write(
+      PhylogenyOutputWriter writer, List<TreeParseResult> files, LinkedTrees linked)
+      throws IOException {
+    for (TreeParseResult file : files) {
+      long start = System.currentTimeMillis();
+      List<PhylogeneticTree> fileTrees = selectFileTrees(file, linked.getTrees());
+      writer.write(file, fileTrees, linked::rows);
+      log.info(
+          "Wrote {} trees of {} in {} ms",
+          fileTrees.size(),
+          file.getFileName(),
+          System.currentTimeMillis() - start);
+    }
+    writer.complete();
   }
 
   /**
@@ -361,17 +365,14 @@ public final class PhylogeneticTreePipeline {
    * The taxonomy of the label of each node, in the order of the nodes. A tree can have millions of
    * labels no occurrence references, each one a call to the matching service, so they are matched
    * on the executors, each distinct label once, and read back a partition at a time, not collected:
-   * the driver never holds them all.
-   *
-   * @param cached the matches are cached until the rows are written, so sorting them doesn't call
-   *     the matching service again; the caller unpersists them
+   * the driver never holds them all. The matches are cached until the run ends, so sorting them
+   * doesn't call the matching service again.
    */
   private static Iterator<LabelMatch> matchLabels(
       SparkSession spark,
       PhylogenyLabelFiles labelFiles,
       MapFunction<String, PhylogenyTaxonomy> matchLabel,
-      List<NodeToMatch> nodes,
-      List<Dataset<Row>> cached) {
+      List<NodeToMatch> nodes) {
     log.info("Matching {} node labels against the name matching service", nodes.size());
     StructType schema =
         new StructType().add("position", DataTypes.IntegerType).add("label", DataTypes.StringType);
@@ -379,18 +380,17 @@ public final class PhylogeneticTreePipeline {
     Dataset<Row> labelsToMatchFromTempFile =
         throughTempFile(labelFiles, "labels_to_match", nodes, schema);
     Dataset<Row> taxonomies =
-        labelsToMatchFromTempFile
-            .select("label")
-            .distinct()
-            // spread the calls over the executors, a distinct can leave few partitions
-            .repartition(spark.sparkContext().defaultParallelism())
-            .map(
-                (MapFunction<Row, Tuple2<String, PhylogenyTaxonomy>>)
-                    row -> new Tuple2<>(row.getString(0), matchLabel.call(row.getString(0))),
-                Encoders.tuple(Encoders.STRING(), Encoders.bean(PhylogenyTaxonomy.class)))
-            .toDF("label", "taxonomy")
-            .persist(StorageLevel.MEMORY_AND_DISK());
-    cached.add(taxonomies);
+        labelFiles.persist(
+            labelsToMatchFromTempFile
+                .select("label")
+                .distinct()
+                // spread the calls over the executors, a distinct can leave few partitions
+                .repartition(spark.sparkContext().defaultParallelism())
+                .map(
+                    (MapFunction<Row, Tuple2<String, PhylogenyTaxonomy>>)
+                        row -> new Tuple2<>(row.getString(0), matchLabel.call(row.getString(0))),
+                    Encoders.tuple(Encoders.STRING(), Encoders.bean(PhylogenyTaxonomy.class)))
+                .toDF("label", "taxonomy"));
     Iterator<Row> rows =
         labelsToMatchFromTempFile
             .join(taxonomies, "label")

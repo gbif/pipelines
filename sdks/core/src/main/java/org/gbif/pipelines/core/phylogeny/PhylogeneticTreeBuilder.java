@@ -1,6 +1,7 @@
 package org.gbif.pipelines.core.phylogeny;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -164,8 +165,30 @@ public final class PhylogeneticTreeBuilder {
       List<TreeParseResult> files,
       Function<Set<NodeLabel>, List<OccurrencePhylogenetic>> matchOccurrencesWithTreeLabels,
       Function<List<NodeToMatch>, Iterator<LabelMatch>> matchLabels) {
+    Map<TreeKey, PhylogeneticTree> trees = treesInFileOrder(files);
+    OrderedNodes ordered = nodesInTreeOrder(files, trees.keySet());
+    Map<String, List<OccurrencePhylogenetic>> occurrencesByLabel =
+        occurrencesByLabel(ordered.nodes(), matchOccurrencesWithTreeLabels);
+    // the labels of the nodes no occurrence references, all at once
+    List<NodeToMatch> toMatch = nodesToMatch(ordered.nodes(), occurrencesByLabel);
+    Iterator<LabelMatch> labelMatches =
+        toMatch.isEmpty() ? Collections.emptyIterator() : matchLabels.apply(toMatch);
+    return new LinkedTrees(
+        new ArrayList<>(trees.values()),
+        ordered.nodes(),
+        ordered.treeEnds(),
+        occurrencesByLabel,
+        labelMatches);
+  }
 
-    // every tree, in file order
+  /**
+   * The nodes in the order the rows are read: tree by tree, each in tree order.
+   *
+   * @param treeEnds for each tree, the position after its last node
+   */
+  private record OrderedNodes(List<TreeNode> nodes, int[] treeEnds) {}
+
+  private static Map<TreeKey, PhylogeneticTree> treesInFileOrder(List<TreeParseResult> files) {
     Map<TreeKey, PhylogeneticTree> trees = new LinkedHashMap<>();
     for (TreeParseResult file : files) {
       List<String> names = file.getTreeNames();
@@ -175,8 +198,11 @@ public final class PhylogeneticTreeBuilder {
             new PhylogeneticTree(file.getFileName(), index, names.get(index)));
       }
     }
+    return trees;
+  }
 
-    // the nodes in the order the rows are read: tree by tree, each in tree order
+  private static OrderedNodes nodesInTreeOrder(
+      List<TreeParseResult> files, Collection<TreeKey> treesInOrder) {
     Map<TreeKey, List<TreeNode>> nodesByTree = new HashMap<>();
     for (TreeParseResult file : files) {
       for (TreeNode node : file.getNodes()) {
@@ -187,30 +213,37 @@ public final class PhylogeneticTreeBuilder {
       }
     }
     List<TreeNode> nodes = new ArrayList<>();
-    int[] ends = new int[trees.size()];
-    int t = 0;
-    for (TreeKey key : trees.keySet()) {
+    int[] treeEnds = new int[treesInOrder.size()];
+    int treePosition = 0;
+    for (TreeKey key : treesInOrder) {
       nodes.addAll(nodesByTree.getOrDefault(key, List.of()));
-      ends[t++] = nodes.size();
+      treeEnds[treePosition++] = nodes.size();
     }
+    return new OrderedNodes(nodes, treeEnds);
+  }
 
-    // get tree labels, with their file and tree
+  /**
+   * The occurrences referencing the labels of the nodes, by label. The occurrences aren't read if
+   * there are no labels. An occurrence without tree name references the label in every tree of the
+   * file, so it's filtered again for each node.
+   */
+  private static Map<String, List<OccurrencePhylogenetic>> occurrencesByLabel(
+      List<TreeNode> nodes,
+      Function<Set<NodeLabel>, List<OccurrencePhylogenetic>> matchOccurrencesWithTreeLabels) {
     Set<NodeLabel> labels =
         nodes.stream()
             .filter(node -> node.getLabel() != null)
             .map(node -> new NodeLabel(node.getFileName(), node.getTreeName(), node.getLabel()))
             .collect(Collectors.toSet());
+    return labels.isEmpty()
+        ? Map.of()
+        : matchOccurrencesWithTreeLabels.apply(labels).stream()
+            .collect(Collectors.groupingBy(OccurrencePhylogenetic::getTipId));
+  }
 
-    // get the occurrences referencing them, the occurrences aren't read if there are none. An
-    // occurrence without tree name references the label in every tree of the file, so it's
-    // filtered again for each node
-    Map<String, List<OccurrencePhylogenetic>> occurrencesByLabel =
-        labels.isEmpty()
-            ? Map.of()
-            : matchOccurrencesWithTreeLabels.apply(labels).stream()
-                .collect(Collectors.groupingBy(OccurrencePhylogenetic::getTipId));
-
-    // match the labels of the nodes no occurrence references, all at once
+  /** The labelled nodes no occurrence references, with their positions */
+  private static List<NodeToMatch> nodesToMatch(
+      List<TreeNode> nodes, Map<String, List<OccurrencePhylogenetic>> occurrencesByLabel) {
     List<NodeToMatch> toMatch = new ArrayList<>();
     for (int i = 0; i < nodes.size(); i++) {
       TreeNode node = nodes.get(i);
@@ -218,11 +251,7 @@ public final class PhylogeneticTreeBuilder {
         toMatch.add(new NodeToMatch(i, node.getLabel()));
       }
     }
-    Iterator<LabelMatch> labelMatches =
-        toMatch.isEmpty() ? Collections.emptyIterator() : matchLabels.apply(toMatch);
-
-    return new LinkedTrees(
-        new ArrayList<>(trees.values()), nodes, ends, occurrencesByLabel, labelMatches);
+    return toMatch;
   }
 
   /**

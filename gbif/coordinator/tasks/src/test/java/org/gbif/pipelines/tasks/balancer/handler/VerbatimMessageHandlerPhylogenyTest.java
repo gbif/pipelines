@@ -2,91 +2,85 @@ package org.gbif.pipelines.tasks.balancer.handler;
 
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.ToLongFunction;
 import org.gbif.api.model.pipelines.StepRunner;
 import org.gbif.common.messaging.api.messages.PipelinesVerbatimMessage;
 import org.gbif.pipelines.tasks.balancer.BalancerConfiguration;
 import org.junit.Assert;
 import org.junit.Test;
 
-/**
- * The cases of {@link VerbatimMessageHandler#withPhylogeny} that don't need the registry. The
- * registry client is a JVM-wide singleton, so the node counts are tested in the client's tests.
- */
+/** {@link VerbatimMessageHandler#runnerForPhylogeny}, with the registry's node count stubbed */
 public class VerbatimMessageHandlerPhylogenyTest {
 
-  /** The same cases as the coordinator's OccurrenceInterpretationDistributedCallbackTest */
-  @Test
-  public void onlyPhylogenyTest() {
-    // as OccurrenceInterpretType.fromString reads it: any case, spaces around
-    Assert.assertTrue(VerbatimMessageHandler.onlyPhylogeny(Set.of("PHYLOGENY")));
-    Assert.assertTrue(VerbatimMessageHandler.onlyPhylogeny(Set.of("phylogeny")));
-    Assert.assertTrue(VerbatimMessageHandler.onlyPhylogeny(Set.of(" Phylogeny ")));
-    Assert.assertFalse(VerbatimMessageHandler.onlyPhylogeny(Set.of("PHYLOGENY", "MULTI_TAXONOMY")));
-    Assert.assertFalse(VerbatimMessageHandler.onlyPhylogeny(Set.of("ALL")));
-    Assert.assertFalse(VerbatimMessageHandler.onlyPhylogeny(Set.of("PHYLOGENIES")));
-    Assert.assertFalse(VerbatimMessageHandler.onlyPhylogeny(Set.of()));
-    Assert.assertFalse(VerbatimMessageHandler.onlyPhylogeny(null));
-  }
+  private static final ToLongFunction<String> NOT_CALLED =
+      key -> {
+        throw new AssertionError("the registry must not be called");
+      };
 
   @Test
   public void distributedRunnerIsKeptTest() {
     Assert.assertEquals(
-        StepRunner.DISTRIBUTED,
-        VerbatimMessageHandler.withPhylogeny(
-            config(),
-            message(Set.of("ALL"), Set.of("VERBATIM_TO_INTERPRETED")),
-            StepRunner.DISTRIBUTED));
+        StepRunner.DISTRIBUTED, runner(Set.of("PHYLOGENY"), StepRunner.DISTRIBUTED, NOT_CALLED));
   }
 
   @Test
   public void onlyPhylogenyRunsAreCheckedTest() {
     // the normal pipeline, which builds the trees too, keeps its runner
     Assert.assertEquals(
-        StepRunner.STANDALONE,
-        VerbatimMessageHandler.withPhylogeny(
-            config(),
-            message(Set.of("ALL"), Set.of("VERBATIM_TO_INTERPRETED")),
-            StepRunner.STANDALONE));
+        StepRunner.STANDALONE, runner(Set.of("ALL"), StepRunner.STANDALONE, NOT_CALLED));
     // a single step that isn't the trees
     Assert.assertEquals(
-        StepRunner.STANDALONE,
-        VerbatimMessageHandler.withPhylogeny(
-            config(),
-            message(Set.of("MULTI_TAXONOMY"), Set.of("VERBATIM_TO_INTERPRETED")),
-            StepRunner.STANDALONE));
+        StepRunner.STANDALONE, runner(Set.of("MULTI_TAXONOMY"), StepRunner.STANDALONE, NOT_CALLED));
     // the trees with another step
     Assert.assertEquals(
         StepRunner.STANDALONE,
-        VerbatimMessageHandler.withPhylogeny(
-            config(),
-            message(Set.of("PHYLOGENY", "MULTI_TAXONOMY"), Set.of("VERBATIM_TO_INTERPRETED")),
-            StepRunner.STANDALONE));
+        runner(Set.of("PHYLOGENY", "MULTI_TAXONOMY"), StepRunner.STANDALONE, NOT_CALLED));
   }
 
   @Test
-  public void unreachableRegistryKeepsRunnerTest() {
+  public void bigTreesGoDistributedTest() {
+    long threshold = new BalancerConfiguration().switchPhylogenyLabelledNodesNumber;
+    Assert.assertEquals(
+        StepRunner.DISTRIBUTED,
+        runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE, key -> threshold + 1));
+  }
+
+  @Test
+  public void smallTreesStayStandaloneTest() {
+    long threshold = new BalancerConfiguration().switchPhylogenyLabelledNodesNumber;
     Assert.assertEquals(
         StepRunner.STANDALONE,
-        VerbatimMessageHandler.withPhylogeny(
-            config(),
-            message(Set.of("PHYLOGENY"), Set.of("VERBATIM_TO_INTERPRETED")),
-            StepRunner.STANDALONE));
+        runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE, key -> threshold));
+    Assert.assertEquals(
+        StepRunner.STANDALONE, runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE, key -> 0));
   }
 
-  private static BalancerConfiguration config() {
+  @Test
+  public void failedCountKeepsRunnerTest() {
+    Assert.assertEquals(
+        StepRunner.STANDALONE,
+        runner(
+            Set.of("PHYLOGENY"),
+            StepRunner.STANDALONE,
+            key -> {
+              throw new IllegalStateException("registry unreachable");
+            }));
+  }
+
+  private static StepRunner runner(
+      Set<String> interpretTypes, StepRunner runner, ToLongFunction<String> labelledNodeCount) {
     BalancerConfiguration config = new BalancerConfiguration();
-    // nothing listens there
-    config.stepConfig.registry.wsUrl = "http://localhost:1/v1";
-    return config;
+    config.stepConfig.registry.wsUrl = "http://registry.test/v1";
+    return VerbatimMessageHandler.runnerForPhylogeny(
+        config, message(interpretTypes), runner, labelledNodeCount);
   }
 
-  private static PipelinesVerbatimMessage message(
-      Set<String> interpretTypes, Set<String> pipelineSteps) {
+  private static PipelinesVerbatimMessage message(Set<String> interpretTypes) {
     return new PipelinesVerbatimMessage(
         UUID.randomUUID(),
         1,
         interpretTypes,
-        pipelineSteps,
+        Set.of("VERBATIM_TO_INTERPRETED"),
         StepRunner.STANDALONE.name(),
         null,
         null,

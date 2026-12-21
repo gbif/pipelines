@@ -21,12 +21,15 @@ import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.types.StructType;
+import org.apache.spark.storage.StorageLevel;
 import org.gbif.pipelines.spark.util.MapperUtil;
 
 /**
@@ -37,7 +40,8 @@ import org.gbif.pipelines.spark.util.MapperUtil;
  * line, they aren't held again, and the executors read them in parallel.
  *
  * <p>The folder is the run's: emptied when created and deleted when closed. Its name starts with
- * {@code phylogenetics}, so the cleanup of old attempts leaves it alone.
+ * {@code phylogenetics}, so the cleanup of old attempts leaves it alone. Datasets cached for the
+ * run, see {@link #persist}, are unpersisted when closed too.
  */
 class PhylogenyLabelFiles implements AutoCloseable {
 
@@ -48,6 +52,7 @@ class PhylogenyLabelFiles implements AutoCloseable {
   private final SparkSession spark;
   private final FileSystem fs;
   private final Path dir;
+  private final List<Dataset<?>> persisted = new ArrayList<>();
 
   PhylogenyLabelFiles(SparkSession spark, FileSystem fs, String outputPath, String datasetKey)
       throws IOException {
@@ -74,8 +79,15 @@ class PhylogenyLabelFiles implements AutoCloseable {
     return spark.read().schema(schema).json(file.toString());
   }
 
+  /** Caches the dataset until the run ends, when this is closed */
+  <T> Dataset<T> persist(Dataset<T> dataset) {
+    persisted.add(dataset.persist(StorageLevel.MEMORY_AND_DISK()));
+    return dataset;
+  }
+
   @Override
   public void close() throws IOException {
+    persisted.forEach(Dataset::unpersist);
     fs.delete(dir, true);
   }
 }
