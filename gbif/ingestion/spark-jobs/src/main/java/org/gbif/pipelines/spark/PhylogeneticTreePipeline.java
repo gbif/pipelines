@@ -27,6 +27,7 @@ import static org.gbif.pipelines.core.utils.MetricsUtil.writeMetricsYaml;
 import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
@@ -49,7 +50,6 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoder;
 import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.Row;
-import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
@@ -223,12 +223,13 @@ public final class PhylogeneticTreePipeline {
     // matching service, and write
     List<Dataset<Row>> cached = new ArrayList<>();
     List<PhylogeneticTree> trees;
-    try {
+    try (PhylogenyLabelFiles labelFiles =
+        new PhylogenyLabelFiles(spark, outputFs, outputPath, datasetKey)) {
       LinkedTrees linked =
           PhylogeneticTreeBuilder.link(
               files,
-              labels -> matchOccurrencesWithTreeLabels(spark, occurrences, labels),
-              nodes -> matchLabels(spark, matchLabel, nodes, cached));
+              nodeLabels -> matchOccurrencesWithTreeLabels(labelFiles, occurrences, nodeLabels),
+              nodes -> matchLabels(spark, labelFiles, matchLabel, nodes, cached));
       trees = linked.getTrees();
       PhylogenyOutputWriter writer =
           new PhylogenyOutputWriter(outputFs, outputPath, datasetKey, attempt);
@@ -300,26 +301,31 @@ public final class PhylogeneticTreePipeline {
    * those are collected to the driver. left_semi keeps them, once, without adding any column.
    */
   static List<OccurrencePhylogenetic> matchOccurrencesWithTreeLabels(
-      SparkSession spark, Supplier<Dataset<Occurrence>> occurrences, Set<NodeLabel> labels) {
-    log.info("Linking {} node labels to the occurrences referencing them", labels.size());
+      PhylogenyLabelFiles labelFiles,
+      Supplier<Dataset<Occurrence>> occurrences,
+      Set<NodeLabel> nodeLabels) {
+    log.info("Linking {} node labels to the occurrences referencing them", nodeLabels.size());
     long start = System.currentTimeMillis();
     Dataset<OccurrencePhylogenetic> occurrence =
         mergeOccurrenceWithPhylogeneticExtension(occurrences.get());
-    Dataset<Row> label = nodeLabels(spark, labels);
+    Dataset<Row> nodeLabelsFromTempFile = nodeLabelsThroughTempFile(labelFiles, nodeLabels);
     // a null tree name, of an unnamed tree, equals nothing: only occurrences without tree match it
     Column sameTree =
         occurrence
             .col("treeName")
             .isNull()
-            .or(occurrence.col("treeName").equalTo(label.col("treeName")));
+            .or(occurrence.col("treeName").equalTo(nodeLabelsFromTempFile.col("treeName")));
     Column references =
         occurrence
             .col("tipId")
-            .equalTo(label.col("label"))
-            .and(occurrence.col("fileName").equalTo(label.col("fileName")))
+            .equalTo(nodeLabelsFromTempFile.col("label"))
+            .and(occurrence.col("fileName").equalTo(nodeLabelsFromTempFile.col("fileName")))
             .and(sameTree);
     List<OccurrencePhylogenetic> matches =
-        occurrence.join(label, references, "left_semi").as(PHYLOGENETIC_MATCH).collectAsList();
+        occurrence
+            .join(nodeLabelsFromTempFile, references, "left_semi")
+            .as(PHYLOGENETIC_MATCH)
+            .collectAsList();
     log.info(
         "{} occurrences reference the node labels, found in {} ms",
         matches.size(),
@@ -327,17 +333,28 @@ public final class PhylogeneticTreePipeline {
     return matches;
   }
 
-  private static Dataset<Row> nodeLabels(SparkSession spark, Set<NodeLabel> labels) {
+  /** The node labels as rows, handed to Spark through a file, see {@link PhylogenyLabelFiles} */
+  private static Dataset<Row> nodeLabelsThroughTempFile(
+      PhylogenyLabelFiles labelFiles, Set<NodeLabel> nodeLabels) {
     StructType schema =
         new StructType()
             .add("fileName", DataTypes.StringType)
             .add("treeName", DataTypes.StringType)
             .add("label", DataTypes.StringType);
-    List<Row> rows =
-        labels.stream()
-            .map(label -> RowFactory.create(label.fileName(), label.treeName(), label.label()))
-            .toList();
-    return spark.createDataFrame(rows, schema);
+    return throughTempFile(labelFiles, "node_labels", nodeLabels, schema);
+  }
+
+  /**
+   * Writes the rows to a temporary JSON file and reads it back with Spark, see {@link
+   * PhylogenyLabelFiles}: the dataset reads the file, so it must be used before the run ends.
+   */
+  private static Dataset<Row> throughTempFile(
+      PhylogenyLabelFiles labelFiles, String name, Iterable<?> rows, StructType schema) {
+    try {
+      return labelFiles.writeAndRead(name, rows, schema);
+    } catch (IOException e) {
+      throw new UncheckedIOException("Can't write the node labels for Spark", e);
+    }
   }
 
   /**
@@ -351,18 +368,18 @@ public final class PhylogeneticTreePipeline {
    */
   private static Iterator<LabelMatch> matchLabels(
       SparkSession spark,
+      PhylogenyLabelFiles labelFiles,
       MapFunction<String, PhylogenyTaxonomy> matchLabel,
       List<NodeToMatch> nodes,
       List<Dataset<Row>> cached) {
     log.info("Matching {} node labels against the name matching service", nodes.size());
     StructType schema =
         new StructType().add("position", DataTypes.IntegerType).add("label", DataTypes.StringType);
-    Dataset<Row> toMatch =
-        spark.createDataFrame(
-            nodes.stream().map(node -> RowFactory.create(node.position(), node.label())).toList(),
-            schema);
+    // through a file, see PhylogenyLabelFiles
+    Dataset<Row> labelsToMatchFromTempFile =
+        throughTempFile(labelFiles, "labels_to_match", nodes, schema);
     Dataset<Row> taxonomies =
-        toMatch
+        labelsToMatchFromTempFile
             .select("label")
             .distinct()
             // spread the calls over the executors, a distinct can leave few partitions
@@ -375,7 +392,7 @@ public final class PhylogeneticTreePipeline {
             .persist(StorageLevel.MEMORY_AND_DISK());
     cached.add(taxonomies);
     Iterator<Row> rows =
-        toMatch
+        labelsToMatchFromTempFile
             .join(taxonomies, "label")
             .select(
                 col("position"),

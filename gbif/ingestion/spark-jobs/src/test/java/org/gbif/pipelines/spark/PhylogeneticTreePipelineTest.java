@@ -561,7 +561,7 @@ class PhylogeneticTreePipelineTest {
   }
 
   @Test
-  void onlyReferencingOccurrencesAreCollectedTest() {
+  void onlyReferencingOccurrencesAreCollectedTest(@TempDir Path dir) throws IOException {
     Supplier<Dataset<Occurrence>> occurrences =
         occurrences(
             occurrence("1", "Puma", "cats.nex", "tree_a", "10", "Puma"),
@@ -573,13 +573,20 @@ class PhylogeneticTreePipelineTest {
             occurrence("5", "Canis", "dogs.nwk", "tree1", "20", "Canis"),
             occurrence("6", "Canis", "dogs.nwk", null, "20", "Canis"));
 
-    List<OccurrencePhylogenetic> collected =
-        PhylogeneticTreePipeline.matchOccurrencesWithTreeLabels(
-            spark,
-            occurrences,
-            Set.of(
-                new NodeLabel("cats.nex", "tree_a", "Puma"),
-                new NodeLabel("dogs.nwk", null, "Canis")));
+    List<OccurrencePhylogenetic> collected;
+    try (PhylogenyLabelFiles labelFiles =
+        new PhylogenyLabelFiles(spark, local(dir), dir.toString(), DATASET_KEY)) {
+      collected =
+          PhylogeneticTreePipeline.matchOccurrencesWithTreeLabels(
+              labelFiles,
+              occurrences,
+              Set.of(
+                  new NodeLabel("cats.nex", "tree_a", "Puma"),
+                  new NodeLabel("dogs.nwk", null, "Canis")));
+    }
+    // the label files are deleted
+    assertFalse(
+        Files.exists(dir.resolve(DATASET_KEY).resolve(PhylogenyLabelFiles.PHYLOGENETICS_LABELS)));
 
     assertEquals(
         List.of("1", "2", "6"),

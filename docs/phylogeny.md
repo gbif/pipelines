@@ -240,7 +240,10 @@ resources by records.
 The trees are parsed and their CSVs written on the driver. The labels no occurrence references are
 matched on the executors, each distinct label once, and their taxonomy is read back in node order,
 a partition at a time, while the CSVs are written: the driver holds the nodes of the trees, not the
-taxonomy of every node.
+taxonomy of every node. The labels are handed to Spark through files written line by line in
+`{outputPath}/{datasetKey}/phylogenetics_labels`, deleted at the end of the run, not as datasets
+made from lists on the driver, which copy them into every task. The Open Tree of Life synthetic
+tree, 2.7M nodes, takes about 1.3 GB of driver heap.
 
 ## Batch
 
