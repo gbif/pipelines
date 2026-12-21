@@ -114,7 +114,8 @@ public class SimpleOccurrenceMigrationPipelineTest {
             spark.read().parquet(ingest + "/" + DATASET_A + "/2/" + SIMPLE_OCCURRENCE).schema()));
     assertFalse(new File(output + "/" + DATASET_A + "/1").exists());
 
-    // the occurrence export: sorted by gbifID, verbatim terms and extension rows as columns
+    // the occurrence export (not sorted: the rows are ordered here), verbatim terms and extension
+    // rows as columns
     String exportA = outA + PARQUET_EXPORT;
     assertTrue(new File(exportA, ParquetExport.SUCCESS).exists());
     assertTrue(new File(exportA, ParquetExport.MANIFEST).exists());
@@ -123,6 +124,7 @@ public class SimpleOccurrenceMigrationPipelineTest {
         spark
             .read()
             .parquet(exportA + "/occurrence")
+            .orderBy("gbifID")
             .select("gbifID")
             .as(Encoders.LONG())
             .collectAsList());
@@ -131,6 +133,7 @@ public class SimpleOccurrenceMigrationPipelineTest {
         spark
             .read()
             .parquet(exportA + "/occurrence")
+            .orderBy("gbifID")
             .select("countryCode")
             .as(Encoders.STRING())
             .collectAsList());
@@ -138,6 +141,7 @@ public class SimpleOccurrenceMigrationPipelineTest {
         spark
             .read()
             .parquet(exportA + "/verbatim")
+            .orderBy("gbifID")
             .select("gbifID", "occurrenceID")
             .collectAsList();
     assertEquals(3, verbatim.size());
@@ -146,6 +150,7 @@ public class SimpleOccurrenceMigrationPipelineTest {
         spark
             .read()
             .parquet(exportA + "/extensions/measurement_or_fact")
+            .orderBy("gbifID", "rowNumber")
             .select("gbifID", "rowNumber", "measurementType")
             .collectAsList();
     assertEquals(6, mof.size());
@@ -153,13 +158,14 @@ public class SimpleOccurrenceMigrationPipelineTest {
     assertEquals("length", mof.get(0).getString(2));
     assertEquals("mass", mof.get(1).getString(2));
 
-    // the event export, sorted by eventID
+    // the event export (not sorted)
     String exportB = output + "/" + DATASET_B + "/7/" + EVENT_PARQUET_EXPORT;
     assertEquals(
         List.of("e1", "e2"),
         spark
             .read()
             .parquet(exportB + "/event")
+            .orderBy("eventID")
             .select("eventID")
             .as(Encoders.STRING())
             .collectAsList());
