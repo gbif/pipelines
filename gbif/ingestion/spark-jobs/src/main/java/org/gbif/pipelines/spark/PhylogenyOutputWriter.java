@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
@@ -37,13 +38,13 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.LocalFileSystem;
 import org.apache.hadoop.fs.Path;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.LinkedTrees;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeRow;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.TreeSummary;
 import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult;
-import org.gbif.pipelines.core.phylogeny.TreeParseResult.NodeType;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 import org.gbif.pipelines.spark.util.MapperUtil;
 
@@ -178,8 +179,17 @@ class PhylogenyOutputWriter {
     return new Path(outputPath, datasetKey);
   }
 
-  /** Writes a CSV per tree of a published file, then the file's metadata. */
-  void write(TreeParseResult file, List<PhylogeneticTree> trees) throws IOException {
+  /**
+   * Writes the CSVs of each tree of a published file, then the file's metadata.
+   *
+   * @param rows the rows of a tree, read once, in the order of the trees, see {@link
+   *     LinkedTrees#rows}: its counts are complete once they are read
+   */
+  void write(
+      TreeParseResult file,
+      List<PhylogeneticTree> trees,
+      Function<PhylogeneticTree, Iterator<NodeRow>> rows)
+      throws IOException {
     String directory = uniqueName(file.getFileName(), directories);
     Path dir = new Path(tmpDir, directory);
     fs.mkdirs(dir);
@@ -199,12 +209,7 @@ class PhylogenyOutputWriter {
     for (PhylogeneticTree tree : trees) {
       String csv = tree.getIndex() + ".csv.gz";
       String simplifiedCsv = tree.getIndex() + "_simplified.csv.gz";
-      writeCsv(new Path(dir, csv), CSV_HEADER, tree.getRows(), PhylogenyOutputWriter::csvLine);
-      writeCsv(
-          new Path(dir, simplifiedCsv),
-          SIMPLIFIED_CSV_HEADER,
-          tree.getRows(),
-          PhylogenyOutputWriter::simplifiedCsvLine);
+      writeCsvs(new Path(dir, csv), new Path(dir, simplifiedCsv), rows.apply(tree));
       metadata.getTrees().add(summary(tree, csv, simplifiedCsv));
       conflicts.addAll(tree.getConflicts());
     }
@@ -276,8 +281,8 @@ class PhylogenyOutputWriter {
         .treeName(tree.getTreeName())
         .csv(csv)
         .simplifiedCsv(simplifiedCsv)
-        .tips(count(tree, NodeType.TIP))
-        .internalNodes(count(tree, NodeType.INTERNAL))
+        .tips(tree.getTips())
+        .internalNodes(tree.getInternalNodes())
         .matchedByOccurrence(tree.getMatchedByOccurrence())
         .matchedByTaxonomy(tree.getMatchedByTaxonomy())
         .unmatched(tree.getUnmatched())
@@ -285,24 +290,25 @@ class PhylogenyOutputWriter {
         .build();
   }
 
-  private static long count(PhylogeneticTree tree, NodeType type) {
-    return tree.getRows().stream().filter(row -> row.node().getType() == type).count();
-  }
-
-  /** Writes a gzipped CSV, a line per row */
-  private void writeCsv(
-      Path path, String header, List<NodeRow> rows, Function<NodeRow, String> line)
-      throws IOException {
-    try (Writer writer =
-        new BufferedWriter(
-            new OutputStreamWriter(
-                new GZIPOutputStream(fs.create(path, false), GZIP_BUFFER_SIZE),
-                StandardCharsets.UTF_8))) {
-      writer.write(header + "\n");
-      for (NodeRow row : rows) {
-        writer.write(line.apply(row) + "\n");
+  /** Writes the full and the simplified gzipped CSVs of a tree, a line per row, in one pass */
+  private void writeCsvs(Path csv, Path simplifiedCsv, Iterator<NodeRow> rows) throws IOException {
+    try (Writer full = gzipWriter(csv);
+        Writer simplified = gzipWriter(simplifiedCsv)) {
+      full.write(CSV_HEADER + "\n");
+      simplified.write(SIMPLIFIED_CSV_HEADER + "\n");
+      while (rows.hasNext()) {
+        NodeRow row = rows.next();
+        full.write(csvLine(row) + "\n");
+        simplified.write(simplifiedCsvLine(row) + "\n");
       }
     }
+  }
+
+  private Writer gzipWriter(Path path) throws IOException {
+    return new BufferedWriter(
+        new OutputStreamWriter(
+            new GZIPOutputStream(fs.create(path, false), GZIP_BUFFER_SIZE),
+            StandardCharsets.UTF_8));
   }
 
   /** E.g. {@code 2,1,Puma_concolor,0.1,,1001,"Puma concolor (Linnaeus, 1771)",2435099,} */

@@ -237,6 +237,11 @@ tree (`nodeCount` from a registry that doesn't). A full interpretation is routed
 records only, as before. If the registry can't be reached, the run keeps its runner and its
 resources by records.
 
+The trees are parsed and their CSVs written on the driver. The labels no occurrence references are
+matched on the executors, each distinct label once, and their taxonomy is read back in node order,
+a partition at a time, while the CSVs are written: the driver holds the nodes of the trees, not the
+taxonomy of every node.
+
 ## Batch
 
 `PhylogeneticTreeBatchPipeline` builds the trees of every dataset whose occurrences reference a

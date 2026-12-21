@@ -29,7 +29,7 @@ import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,12 +53,16 @@ import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
+import org.apache.spark.storage.StorageLevel;
 import org.gbif.api.vocabulary.Extension;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.phylogeny.OccurrencePhylogenetic;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.LabelMatch;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.LinkedTrees;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeLabel;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeToMatch;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeReader;
 import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
@@ -91,8 +95,10 @@ import scala.Tuple2;
  *       taxonomy. The referenced file, tree and label may not exist in the trees.
  * </ul>
  *
- * <p>Trees are small, so they are downloaded, parsed and built on the driver. Spark is only used to
- * find the occurrences referencing a node label. Occurrence records are not modified.
+ * <p>The trees are downloaded, parsed and written on the driver. Spark finds the occurrences
+ * referencing a node label and matches the other labels, whose taxonomy is read back in node order
+ * as the CSVs are written, so the driver never holds the taxonomy of every node of a big tree.
+ * Occurrence records are not modified.
  */
 @Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
@@ -215,25 +221,32 @@ public final class PhylogeneticTreePipeline {
 
     // 2. Link each node to an occurrence referencing its label, or match its label against the
     // matching service, and write
-    List<PhylogeneticTree> trees =
-        PhylogeneticTreeBuilder.build(
-            files,
-            labels -> matchOccurrencesWithTreeLabels(spark, occurrences, labels),
-            labels -> matchLabels(spark, matchLabel, labels));
-    PhylogenyOutputWriter writer =
-        new PhylogenyOutputWriter(outputFs, outputPath, datasetKey, attempt);
-    for (TreeParseResult file : files) {
-      long start = System.currentTimeMillis();
-      List<PhylogeneticTree> fileTrees = selectFileTrees(file, trees);
-      writer.write(file, fileTrees);
-      log.info(
-          "Wrote {} trees of {} of {} in {} ms",
-          fileTrees.size(),
-          file.getFileName(),
-          datasetKey,
-          System.currentTimeMillis() - start);
+    List<Dataset<Row>> cached = new ArrayList<>();
+    List<PhylogeneticTree> trees;
+    try {
+      LinkedTrees linked =
+          PhylogeneticTreeBuilder.link(
+              files,
+              labels -> matchOccurrencesWithTreeLabels(spark, occurrences, labels),
+              nodes -> matchLabels(spark, matchLabel, nodes, cached));
+      trees = linked.getTrees();
+      PhylogenyOutputWriter writer =
+          new PhylogenyOutputWriter(outputFs, outputPath, datasetKey, attempt);
+      for (TreeParseResult file : files) {
+        long start = System.currentTimeMillis();
+        List<PhylogeneticTree> fileTrees = selectFileTrees(file, trees);
+        writer.write(file, fileTrees, linked::rows);
+        log.info(
+            "Wrote {} trees of {} of {} in {} ms",
+            fileTrees.size(),
+            file.getFileName(),
+            datasetKey,
+            System.currentTimeMillis() - start);
+      }
+      writer.complete();
+    } finally {
+      cached.forEach(Dataset::unpersist);
     }
-    writer.complete();
     Map<String, Long> metrics = metrics(files, trees);
     log.info("Phylogenetic trees of {} done: {}", datasetKey, metrics);
     return metrics;
@@ -261,7 +274,7 @@ public final class PhylogeneticTreePipeline {
     metrics.put(PHYLOGENY_FILES_COUNT, (long) files.size());
     metrics.put(PHYLOGENY_INVALID_FILES_COUNT, countInvalid(files));
     metrics.put(PHYLOGENY_TREES_COUNT, (long) trees.size());
-    metrics.put(PHYLOGENY_NODES_COUNT, sum(trees, tree -> tree.getRows().size()));
+    metrics.put(PHYLOGENY_NODES_COUNT, sum(trees, PhylogeneticTree::getNodes));
     metrics.put(
         PHYLOGENY_NODES_MATCHED_BY_OCCURRENCE_COUNT,
         sum(trees, PhylogeneticTree::getMatchedByOccurrence));
@@ -328,25 +341,63 @@ public final class PhylogeneticTreePipeline {
   }
 
   /**
-   * The taxonomy of each label. A tree can have thousands of labels no occurrence references, each
-   * one a call to the matching service, so they are matched on the executors, not one by one on the
-   * driver.
+   * The taxonomy of the label of each node, in the order of the nodes. A tree can have millions of
+   * labels no occurrence references, each one a call to the matching service, so they are matched
+   * on the executors, each distinct label once, and read back a partition at a time, not collected:
+   * the driver never holds them all.
+   *
+   * @param cached the matches are cached until the rows are written, so sorting them doesn't call
+   *     the matching service again; the caller unpersists them
    */
-  private static Map<String, PhylogenyTaxonomy> matchLabels(
-      SparkSession spark, MapFunction<String, PhylogenyTaxonomy> matchLabel, Set<String> labels) {
-    log.info("Matching {} node labels against the name matching service", labels.size());
-    long start = System.currentTimeMillis();
-    Map<String, PhylogenyTaxonomy> taxonomies = new HashMap<>();
-    spark
-        .createDataset(new ArrayList<>(labels), Encoders.STRING())
-        .map(
-            (MapFunction<String, Tuple2<String, PhylogenyTaxonomy>>)
-                label -> new Tuple2<>(label, matchLabel.call(label)),
-            Encoders.tuple(Encoders.STRING(), Encoders.bean(PhylogenyTaxonomy.class)))
-        .collectAsList()
-        .forEach(match -> taxonomies.put(match._1(), match._2()));
-    log.info("Matched {} node labels in {} ms", labels.size(), System.currentTimeMillis() - start);
-    return taxonomies;
+  private static Iterator<LabelMatch> matchLabels(
+      SparkSession spark,
+      MapFunction<String, PhylogenyTaxonomy> matchLabel,
+      List<NodeToMatch> nodes,
+      List<Dataset<Row>> cached) {
+    log.info("Matching {} node labels against the name matching service", nodes.size());
+    StructType schema =
+        new StructType().add("position", DataTypes.IntegerType).add("label", DataTypes.StringType);
+    Dataset<Row> toMatch =
+        spark.createDataFrame(
+            nodes.stream().map(node -> RowFactory.create(node.position(), node.label())).toList(),
+            schema);
+    Dataset<Row> taxonomies =
+        toMatch
+            .select("label")
+            .distinct()
+            // spread the calls over the executors, a distinct can leave few partitions
+            .repartition(spark.sparkContext().defaultParallelism())
+            .map(
+                (MapFunction<Row, Tuple2<String, PhylogenyTaxonomy>>)
+                    row -> new Tuple2<>(row.getString(0), matchLabel.call(row.getString(0))),
+                Encoders.tuple(Encoders.STRING(), Encoders.bean(PhylogenyTaxonomy.class)))
+            .toDF("label", "taxonomy")
+            .persist(StorageLevel.MEMORY_AND_DISK());
+    cached.add(taxonomies);
+    Iterator<Row> rows =
+        toMatch
+            .join(taxonomies, "label")
+            .select(
+                col("position"),
+                col("taxonomy.scientificName"),
+                col("taxonomy.taxonKey"),
+                col("taxonomy.matchIssues"))
+            .orderBy("position")
+            .toLocalIterator();
+    return new Iterator<>() {
+      @Override
+      public boolean hasNext() {
+        return rows.hasNext();
+      }
+
+      @Override
+      public LabelMatch next() {
+        Row row = rows.next();
+        return new LabelMatch(
+            row.getInt(0),
+            new PhylogenyTaxonomy(row.getString(1), row.getString(2), row.getString(3)));
+      }
+    };
   }
 
   /**

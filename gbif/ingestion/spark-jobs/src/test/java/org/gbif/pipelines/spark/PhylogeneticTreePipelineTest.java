@@ -30,11 +30,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -49,6 +51,8 @@ import org.gbif.api.vocabulary.Extension;
 import org.gbif.pipelines.core.converters.OccurrenceJsonConverter;
 import org.gbif.pipelines.core.phylogeny.OccurrencePhylogenetic;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeLabel;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeRow;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.TreeSummary;
 import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
@@ -72,6 +76,10 @@ class PhylogeneticTreePipelineTest {
 
   private static final String DATASET_KEY = "3a1ca64a-e5bd-49a1-abe1-9af509c1143d";
   private static final int ATTEMPT = 12;
+
+  /** Rows of a file without trees, never read */
+  private static final Function<PhylogeneticTree, Iterator<NodeRow>> NO_ROWS =
+      tree -> Collections.emptyIterator();
 
   private static final String NEXUS_FILE = "global_tree_renamed.nex";
   private static final String NEXUS =
@@ -616,13 +624,14 @@ class PhylogeneticTreePipelineTest {
     TreeParseResult file = TreeParseResult.builder().fileName("tree.nex").valid(true).build();
     PhylogenyOutputWriter first =
         new PhylogenyOutputWriter(local(dir), dir.toString(), DATASET_KEY, ATTEMPT);
-    first.write(file, List.of());
+    first.write(file, List.of(), NO_ROWS);
     first.complete();
 
     // a rerun that fails before completing
     PhylogenyOutputWriter rerun =
         new PhylogenyOutputWriter(local(dir), dir.toString(), DATASET_KEY, ATTEMPT);
-    rerun.write(TreeParseResult.builder().fileName("new.nex").valid(true).build(), List.of());
+    rerun.write(
+        TreeParseResult.builder().fileName("new.nex").valid(true).build(), List.of(), NO_ROWS);
 
     // the complete attempt is still there
     assertEquals(List.of("tree.nex/metadata.json"), files(attemptDir));
@@ -630,7 +639,8 @@ class PhylogeneticTreePipelineTest {
     // and is replaced by the next run that completes
     PhylogenyOutputWriter next =
         new PhylogenyOutputWriter(local(dir), dir.toString(), DATASET_KEY, ATTEMPT);
-    next.write(TreeParseResult.builder().fileName("new.nex").valid(true).build(), List.of());
+    next.write(
+        TreeParseResult.builder().fileName("new.nex").valid(true).build(), List.of(), NO_ROWS);
     next.complete();
     assertEquals(List.of("new.nex/metadata.json"), files(attemptDir));
     // no phylogenetics_tmp or phylogenetics_old left
