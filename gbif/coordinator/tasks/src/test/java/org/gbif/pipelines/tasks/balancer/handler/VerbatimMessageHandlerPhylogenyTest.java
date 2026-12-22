@@ -1,76 +1,117 @@
 package org.gbif.pipelines.tasks.balancer.handler;
 
-import java.util.OptionalLong;
+import java.io.IOException;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
+import okhttp3.mockwebserver.Dispatcher;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
 import org.gbif.api.model.pipelines.StepRunner;
 import org.gbif.common.messaging.api.messages.PipelinesVerbatimMessage;
 import org.gbif.pipelines.tasks.balancer.BalancerConfiguration;
+import org.junit.AfterClass;
 import org.junit.Assert;
+import org.junit.Before;
+import org.junit.BeforeClass;
 import org.junit.Test;
 
-/** {@link VerbatimMessageHandler#runnerForPhylogeny}, with the registry's node count stubbed */
+/**
+ * {@link VerbatimMessageHandler#runnerForPhylogeny}, with a mock registry. A single one: the client
+ * of the first registry URL is kept for the JVM, see {@code MetadataServiceFactory}.
+ */
 public class VerbatimMessageHandlerPhylogenyTest {
 
-  private static final Function<String, OptionalLong> NOT_CALLED =
-      key -> {
-        throw new AssertionError("the registry must not be called");
-      };
+  private static final long THRESHOLD =
+      new BalancerConfiguration().switchPhylogenyLabelledNodesNumber;
+
+  private static final MockWebServer REGISTRY = new MockWebServer();
+
+  // what the registry answers to every request
+  private static volatile MockResponse response;
+  private static volatile int requests;
+
+  @BeforeClass
+  public static void startRegistry() throws IOException {
+    REGISTRY.setDispatcher(
+        new Dispatcher() {
+          @Override
+          public MockResponse dispatch(RecordedRequest request) {
+            requests++;
+            return response;
+          }
+        });
+    REGISTRY.start();
+  }
+
+  @AfterClass
+  public static void stopRegistry() throws IOException {
+    REGISTRY.shutdown();
+  }
+
+  @Before
+  public void resetRegistry() {
+    response = new MockResponse().setResponseCode(500);
+    requests = 0;
+  }
 
   @Test
   public void distributedRunnerIsKeptTest() {
     Assert.assertEquals(
-        StepRunner.DISTRIBUTED, runner(Set.of("PHYLOGENY"), StepRunner.DISTRIBUTED, NOT_CALLED));
+        StepRunner.DISTRIBUTED, runner(Set.of("PHYLOGENY"), StepRunner.DISTRIBUTED));
+    Assert.assertEquals(0, requests);
   }
 
   @Test
   public void onlyPhylogenyRunsAreCheckedTest() {
     // the normal pipeline, which builds the trees too, keeps its runner
-    Assert.assertEquals(
-        StepRunner.STANDALONE, runner(Set.of("ALL"), StepRunner.STANDALONE, NOT_CALLED));
+    Assert.assertEquals(StepRunner.STANDALONE, runner(Set.of("ALL"), StepRunner.STANDALONE));
     // a single step that isn't the trees
     Assert.assertEquals(
-        StepRunner.STANDALONE, runner(Set.of("MULTI_TAXONOMY"), StepRunner.STANDALONE, NOT_CALLED));
+        StepRunner.STANDALONE, runner(Set.of("MULTI_TAXONOMY"), StepRunner.STANDALONE));
     // the trees with another step
     Assert.assertEquals(
         StepRunner.STANDALONE,
-        runner(Set.of("PHYLOGENY", "MULTI_TAXONOMY"), StepRunner.STANDALONE, NOT_CALLED));
+        runner(Set.of("PHYLOGENY", "MULTI_TAXONOMY"), StepRunner.STANDALONE));
+    Assert.assertEquals(0, requests);
   }
 
   @Test
   public void bigTreesGoDistributedTest() {
-    long threshold = new BalancerConfiguration().switchPhylogenyLabelledNodesNumber;
-    Assert.assertEquals(
-        StepRunner.DISTRIBUTED,
-        runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE, key -> OptionalLong.of(threshold + 1)));
+    response = labelledNodes(THRESHOLD + 1);
+    Assert.assertEquals(StepRunner.DISTRIBUTED, runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE));
   }
 
   @Test
   public void smallTreesStayStandaloneTest() {
-    long threshold = new BalancerConfiguration().switchPhylogenyLabelledNodesNumber;
-    Assert.assertEquals(
-        StepRunner.STANDALONE,
-        runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE, key -> OptionalLong.of(threshold)));
-    Assert.assertEquals(
-        StepRunner.STANDALONE,
-        runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE, key -> OptionalLong.of(0)));
+    response = labelledNodes(THRESHOLD);
+    Assert.assertEquals(StepRunner.STANDALONE, runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE));
+    // no archive
+    response = new MockResponse().setResponseCode(404);
+    Assert.assertEquals(StepRunner.STANDALONE, runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE));
   }
 
   @Test
   public void failedCountKeepsRunnerTest() {
-    Assert.assertEquals(
-        StepRunner.STANDALONE,
-        runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE, key -> OptionalLong.empty()));
+    // the registry fails, see resetRegistry
+    Assert.assertEquals(StepRunner.STANDALONE, runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE));
   }
 
-  private static StepRunner runner(
-      Set<String> interpretTypes,
-      StepRunner runner,
-      Function<String, OptionalLong> labelledNodeCount) {
+  private static StepRunner runner(Set<String> interpretTypes, StepRunner runner) {
     BalancerConfiguration config = new BalancerConfiguration();
-    return VerbatimMessageHandler.runnerForPhylogeny(
-        config, message(interpretTypes), runner, labelledNodeCount);
+    config.stepConfig.registry.wsUrl = REGISTRY.url("/").toString();
+    return VerbatimMessageHandler.runnerForPhylogeny(config, message(interpretTypes), runner);
+  }
+
+  /** The registry's list of phylogenies, with a tree of that many labelled nodes */
+  private static MockResponse labelledNodes(long count) {
+    return new MockResponse()
+        .setHeader("Content-Type", "application/json")
+        .setBody(
+            "[{\"fileName\":\"a.nex\",\"isValid\":true,"
+                + "\"trees\":[{\"index\":0,\"labelledNodeCount\":"
+                + count
+                + "}]}]");
   }
 
   private static PipelinesVerbatimMessage message(Set<String> interpretTypes) {

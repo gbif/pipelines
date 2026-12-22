@@ -8,7 +8,6 @@ import java.util.HashSet;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
-import java.util.function.Function;
 import java.util.stream.Stream;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -124,13 +123,7 @@ public class VerbatimMessageHandler {
 
       long recordsNumber = recordNumberOpt.get();
 
-      String runner =
-          runnerForPhylogeny(
-                  config,
-                  m,
-                  computeRunner(config, m),
-                  datasetKey -> PhylogenyRuns.labelledNodeCount(datasetKey, registry(config)))
-              .name();
+      String runner = runnerForPhylogeny(config, m, computeRunner(config, m)).name();
 
       ValidationResult result = m.getValidationResult();
       if (result != null) {
@@ -201,21 +194,15 @@ public class VerbatimMessageHandler {
    * on the driver and each label is matched against the name matching service, which takes long
    * with millions of nodes. Other runs, e.g. a full interpretation, keep their runner. A failure to
    * count the nodes keeps the runner.
-   *
-   * @param labelledNodeCount the labelled nodes of a dataset's trees, by dataset key, see {@link
-   *     PhylogenyRuns#labelledNodeCount}
    */
   static StepRunner runnerForPhylogeny(
-      BalancerConfiguration config,
-      PipelinesVerbatimMessage message,
-      StepRunner runner,
-      Function<String, OptionalLong> labelledNodeCount) {
+      BalancerConfiguration config, PipelinesVerbatimMessage message, StepRunner runner) {
     if (runner != StepRunner.STANDALONE
         || !PhylogenyRuns.isOnlyPhylogeny(message.getInterpretTypes())) {
       return runner;
     }
     String datasetKey = message.getDatasetUuid().toString();
-    OptionalLong nodes = labelledNodeCount.apply(datasetKey);
+    OptionalLong nodes = PhylogenyRuns.labelledNodeCount(datasetKey, registry(config));
     StepRunner chosen =
         nodes.isPresent() && nodes.getAsLong() > config.switchPhylogenyLabelledNodesNumber
             ? StepRunner.DISTRIBUTED
