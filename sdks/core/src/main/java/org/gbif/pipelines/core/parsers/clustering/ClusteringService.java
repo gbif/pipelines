@@ -13,6 +13,7 @@ import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.hadoop.hbase.TableName;
 import org.apache.hadoop.hbase.client.*;
+import org.apache.hadoop.hbase.filter.FirstKeyOnlyFilter;
 import org.apache.hadoop.hbase.util.Bytes;
 import org.gbif.pipelines.common.PipelinesException;
 import org.gbif.pipelines.core.config.model.ClusteringRelationshipConfig;
@@ -56,13 +57,15 @@ public class ClusteringService implements Serializable, Closeable {
           try (Table table =
               connection.getTable(TableName.valueOf(config.getRelationshipTableName()))) {
             Scan scan = new Scan();
-            scan.setBatch(1);
+            // only existence matters, so fetch a single cell of a single row
+            scan.setLimit(1);
+            scan.setFilter(new FirstKeyOnlyFilter());
             scan.addFamily(Bytes.toBytes("o"));
             int salt = Math.abs(gbifId.toString().hashCode()) % config.getRelationshipTableSalt();
             scan.setRowPrefixFilter(Bytes.toBytes(salt + ":" + gbifId + ":"));
-            ResultScanner s = table.getScanner(scan);
-            Result row = s.next();
-            return row != null;
+            try (ResultScanner scanner = table.getScanner(scan)) {
+              return scanner.next() != null;
+            }
           } catch (IOException ex) {
             log.error(ex.getMessage(), ex);
             throw new PipelinesException(ex);

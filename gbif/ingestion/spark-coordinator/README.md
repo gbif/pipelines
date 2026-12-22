@@ -68,7 +68,6 @@ session on startup; distributed only needs a connection to Airflow and HDFS.
 | `OCCURRENCE_DELETION`               | Deletes occurrence dataset from Iceberg + ES + HDFS | Yes |
 | `EVENT_DELETION`                    | Deletes event dataset from Iceberg + ES + HDFS | Yes |
 | `DWCDP_STAGE_STANDALONE`            | `DataPackageConversionPipeline` | Yes |
-| `DWCDP_STAGE_DISTRIBUTED`           | `DataPackageConversionPipeline` via Airflow | No |
 | `DWCDP_TO_VERBATIM_STANDALONE`      | `DwcDpToVerbatimPipeline` | Yes |
 | `DWCDP_TO_VERBATIM_DISTRIBUTED`     | `DwcDpToVerbatimPipeline` via Airflow | No |
 

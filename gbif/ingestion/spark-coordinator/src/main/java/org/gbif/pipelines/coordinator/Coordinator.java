@@ -20,8 +20,27 @@ import org.gbif.common.messaging.ConnectionParameters;
 import org.gbif.common.messaging.DefaultMessagePublisher;
 import org.gbif.common.messaging.MessageListener;
 import org.gbif.common.messaging.api.MessagePublisher;
+import org.gbif.orchestrator.api.step.StepType;
+import org.gbif.pipelines.coordinator.worker.DwcDpStageStandaloneRunner;
+import org.gbif.pipelines.coordinator.worker.DwcDpStageWorker;
+import org.gbif.pipelines.coordinator.worker.DwcDpToVerbatimDistributedRunner;
+import org.gbif.pipelines.coordinator.worker.DwcDpToVerbatimStandaloneRunner;
+import org.gbif.pipelines.coordinator.worker.DwcDpToVerbatimWorker;
+import org.gbif.pipelines.coordinator.worker.IdentifierDistributedRunner;
+import org.gbif.pipelines.coordinator.worker.IdentifierStandaloneRunner;
+import org.gbif.pipelines.coordinator.worker.IdentifierWorker;
+import org.gbif.pipelines.coordinator.worker.OccurrenceInterpretationDistributedRunner;
+import org.gbif.pipelines.coordinator.worker.OccurrenceInterpretationStandaloneRunner;
+import org.gbif.pipelines.coordinator.worker.OccurrenceInterpretationWorker;
+import org.gbif.pipelines.coordinator.worker.SparkSessions;
+import org.gbif.pipelines.coordinator.worker.StepRequestListener;
+import org.gbif.pipelines.coordinator.worker.ValidatorMetricsDistributedRunner;
+import org.gbif.pipelines.coordinator.worker.ValidatorMetricsStandaloneRunner;
+import org.gbif.pipelines.coordinator.worker.ValidatorMetricsWorker;
 import org.gbif.pipelines.core.config.model.MessagingConfig;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
+import org.gbif.pipelines.spark.IdentifiersPipeline;
+import org.gbif.pipelines.spark.OccurrenceInterpretationPipeline;
 import org.jetbrains.annotations.NotNull;
 
 /** The runnable */
@@ -158,17 +177,51 @@ public class Coordinator {
           case INTERPRETATION_DISTRIBUTED -> (messagePublisher ->
               new OccurrenceInterpretationDistributedCallback(config, messagePublisher));
           case VALIDATOR_IDENTIFIER -> (messagePublisher ->
-              new ValidatorIdentifierCallback(config, messagePublisher, master));
+              new StepRequestListener<>(
+                  StepType.VALIDATOR_VERBATIM_TO_IDENTIFIER,
+                  new IdentifierWorker(),
+                  new IdentifierStandaloneRunner(
+                      SparkSessions.create(
+                          master, config, IdentifiersPipeline::configSparkSession)),
+                  config,
+                  messagePublisher));
           case VALIDATOR_IDENTIFIER_DISTRIBUTED -> (messagePublisher ->
-              new ValidatorIdentifierDistributedCallback(config, messagePublisher));
+              new StepRequestListener<>(
+                  StepType.VALIDATOR_VERBATIM_TO_IDENTIFIER,
+                  new IdentifierWorker(),
+                  new IdentifierDistributedRunner(),
+                  config,
+                  messagePublisher));
           case VALIDATOR_INTERPRETATION -> (messagePublisher ->
-              new ValidatorInterpretationCallback(config, messagePublisher, master));
+              new StepRequestListener<>(
+                  StepType.VALIDATOR_VERBATIM_TO_INTERPRETED,
+                  new OccurrenceInterpretationWorker(),
+                  new OccurrenceInterpretationStandaloneRunner(
+                      SparkSessions.create(
+                          master, config, OccurrenceInterpretationPipeline::configSparkSession)),
+                  config,
+                  messagePublisher));
           case VALIDATOR_INTERPRETATION_DISTRIBUTED -> (messagePublisher ->
-              new ValidatorInterpretationDistributedCallback(config, messagePublisher));
+              new StepRequestListener<>(
+                  StepType.VALIDATOR_VERBATIM_TO_INTERPRETED,
+                  new OccurrenceInterpretationWorker(),
+                  new OccurrenceInterpretationDistributedRunner(),
+                  config,
+                  messagePublisher));
           case VALIDATOR_METRICS -> (messagePublisher ->
-              new ValidatorMetricsCallback(config, messagePublisher, master));
+              new StepRequestListener<>(
+                  StepType.VALIDATOR_COLLECT_METRICS,
+                  new ValidatorMetricsWorker(),
+                  new ValidatorMetricsStandaloneRunner(SparkSessions.create(master, config)),
+                  config,
+                  messagePublisher));
           case VALIDATOR_METRICS_DISTRIBUTED -> (messagePublisher ->
-              new ValidatorMetricsDistributedCallback(config, messagePublisher));
+              new StepRequestListener<>(
+                  StepType.VALIDATOR_COLLECT_METRICS,
+                  new ValidatorMetricsWorker(),
+                  new ValidatorMetricsDistributedRunner(),
+                  config,
+                  messagePublisher));
           case EVENTS_INTERPRETATION -> (messagePublisher ->
               new EventsInterpretationCallback(config, messagePublisher, master));
           case EVENTS_INTERPRETATION_DISTRIBUTED -> (messagePublisher ->
@@ -200,6 +253,27 @@ public class Coordinator {
               new DatasetDeleteCallback(config, master, DatasetType.OCCURRENCE));
           case EVENT_DELETION -> (messagePublisher ->
               new DatasetDeleteCallback(config, master, DatasetType.SAMPLING_EVENT));
+          case VALIDATOR_DWCDP_STAGE -> (messagePublisher ->
+              new StepRequestListener<>(
+                  StepType.VALIDATOR_DWCDP_STAGE,
+                  new DwcDpStageWorker(),
+                  new DwcDpStageStandaloneRunner(SparkSessions.create(master, config)),
+                  config,
+                  messagePublisher));
+          case VALIDATOR_DWCDP_TO_VERBATIM_STANDALONE -> (messagePublisher ->
+              new StepRequestListener<>(
+                  StepType.VALIDATOR_DWCDP_TO_VERBATIM,
+                  new DwcDpToVerbatimWorker(),
+                  new DwcDpToVerbatimStandaloneRunner(SparkSessions.create(master, config)),
+                  config,
+                  messagePublisher));
+          case VALIDATOR_DWCDP_TO_VERBATIM_DISTRIBUTED -> (messagePublisher ->
+              new StepRequestListener<>(
+                  StepType.VALIDATOR_DWCDP_TO_VERBATIM,
+                  new DwcDpToVerbatimWorker(),
+                  new DwcDpToVerbatimDistributedRunner(),
+                  config,
+                  messagePublisher));
           case DWCDP_STAGE_STANDALONE -> (messagePublisher ->
               new DwcDpStageCallback(config, messagePublisher, master));
           case DWCDP_TO_VERBATIM_STANDALONE -> (messagePublisher ->
@@ -322,8 +396,10 @@ public class Coordinator {
     VALIDATOR_INTERPRETATION_DISTRIBUTED,
     VALIDATOR_METRICS,
     VALIDATOR_METRICS_DISTRIBUTED,
+    VALIDATOR_DWCDP_STAGE,
+    VALIDATOR_DWCDP_TO_VERBATIM_STANDALONE,
+    VALIDATOR_DWCDP_TO_VERBATIM_DISTRIBUTED,
     DWCDP_STAGE_STANDALONE,
-    DWCDP_STAGE_DISTRIBUTED,
     DWCDP_TO_VERBATIM_STANDALONE,
     DWCDP_TO_VERBATIM_DISTRIBUTED
   }
