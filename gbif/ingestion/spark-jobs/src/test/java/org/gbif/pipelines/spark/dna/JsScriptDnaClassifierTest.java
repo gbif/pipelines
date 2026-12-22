@@ -8,7 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.util.List;
 import java.util.Map;
 import org.gbif.pipelines.core.pojo.DnaClassification;
@@ -144,11 +148,13 @@ class JsScriptDnaClassifierTest {
 
   @Test
   void scriptWithoutTheFunctionFails() {
-    IllegalStateException ex =
-        assertThrows(
-            IllegalStateException.class,
-            () -> JsScriptDnaClassifier.fromSource("const x = 1;", "empty.js"));
-    assertTrue(ex.getMessage().contains("classify"));
+    try (JsScriptDnaClassifier empty =
+        JsScriptDnaClassifier.fromSource("const x = 1;", "empty.js")) {
+      IllegalStateException ex =
+          assertThrows(
+              IllegalStateException.class, () -> empty.classifyValues(OCCURRENCE, null, null));
+      assertTrue(ex.getMessage().contains("classify"));
+    }
   }
 
   @Test
@@ -177,6 +183,33 @@ class JsScriptDnaClassifierTest {
             "function classify() { return {classification: {remarks: typeof Java}}; }",
             "host.js")) {
       assertEquals("undefined", hostAccess.classifyValues(OCCURRENCE, null, null).getRemarks());
+    }
+  }
+
+  /** The classifier is created on the driver and sent to the Spark tasks. */
+  @Test
+  void classifierIsSerializable() throws Exception {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+      out.writeObject(classifier);
+    }
+    try (ObjectInputStream in =
+            new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()));
+        JsScriptDnaClassifier copy = (JsScriptDnaClassifier) in.readObject()) {
+      assertNull(copy.classifyValues(OCCURRENCE, Map.of(), List.of()));
+    }
+  }
+
+  /** The shared engine reuses parsed code only for the same content, so a changed script is run. */
+  @Test
+  void changedScriptWithTheSameNameIsRun() {
+    String script = "function classify() { return {classification: {remarks: '%s'}}; }";
+    try (JsScriptDnaClassifier first =
+            JsScriptDnaClassifier.fromSource(script.formatted("v1"), "changing.js");
+        JsScriptDnaClassifier second =
+            JsScriptDnaClassifier.fromSource(script.formatted("v2"), "changing.js")) {
+      assertEquals("v1", first.classifyValues(OCCURRENCE, null, null).getRemarks());
+      assertEquals("v2", second.classifyValues(OCCURRENCE, null, null).getRemarks());
     }
   }
 }

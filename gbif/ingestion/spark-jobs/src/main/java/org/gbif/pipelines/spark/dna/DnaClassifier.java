@@ -1,5 +1,6 @@
 package org.gbif.pipelines.spark.dna;
 
+import java.io.Serializable;
 import java.util.List;
 import java.util.Map;
 import org.gbif.dna.lookup.SequenceHits;
@@ -8,10 +9,12 @@ import org.gbif.pipelines.core.pojo.DnaClassification;
 /**
  * Classifies an occurrence from the vsearch hits of its sequences.
  *
- * <p>Implementations don't need to be thread-safe: the pipeline creates one per Spark partition and
- * closes it when the task ends.
+ * <p>The pipeline creates the classifier on the driver once per run and Spark sends it to the
+ * tasks, so it is serializable. Each task gets its own copy and closes it when it ends, so
+ * implementations don't need to be thread-safe, and they create what isn't serializable, like a
+ * script engine, the first time they classify.
  */
-public interface DnaClassifier extends AutoCloseable {
+public interface DnaClassifier extends AutoCloseable, Serializable {
 
   /**
    * @param occurrence the occurrence, with its valid sequences only
@@ -25,7 +28,10 @@ public interface DnaClassifier extends AutoCloseable {
   @Override
   void close();
 
-  /** The classifier used by the pipelines. */
+  /**
+   * The classifier used by the pipelines. It reads its script when it is created, so a run creates
+   * it once and a changed script, e.g. in a shared directory, is used from the next run on.
+   */
   static DnaClassifier create() {
     return JsScriptDnaClassifier.create();
   }

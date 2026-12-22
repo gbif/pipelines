@@ -3,6 +3,7 @@ package org.gbif.pipelines.spark.dna;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.Serial;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -10,6 +11,7 @@ import java.util.Map;
 import org.gbif.dna.lookup.SequenceHits;
 import org.gbif.pipelines.core.pojo.DnaClassification;
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.Engine;
 import org.graalvm.polyglot.Source;
 import org.graalvm.polyglot.Value;
 
@@ -23,7 +25,10 @@ import org.graalvm.polyglot.Value;
  * objects, as it would in Node with {@code @gbif/dna-lookup}. The script has no access to the host:
  * no Java classes, files or network.
  *
- * <p>Not thread-safe, like the Graal context it holds: create one per Spark partition and close it.
+ * <p>Holds the script and creates its Graal context the first time it classifies, so it can be
+ * created on the driver and sent to the Spark tasks. Not thread-safe, like that context: each task
+ * uses its own copy and closes it. The contexts of a JVM share one Graal engine, so a script is
+ * parsed once per JVM and not once per task, and again only when its content changes.
  */
 public class JsScriptDnaClassifier implements DnaClassifier {
 
@@ -34,35 +39,37 @@ public class JsScriptDnaClassifier implements DnaClassifier {
 
   // wraps the script function so the arguments are passed as JSON strings and only the
   // classification of the result is returned, also as a JSON string
-  private static final String JSON_ADAPTER =
-      "(f) => (o, c, h) => JSON.stringify("
-          + "f(JSON.parse(o), JSON.parse(c), JSON.parse(h))?.classification ?? null)";
+  private static final Source JSON_ADAPTER =
+      Source.newBuilder(
+              "js",
+              "(f) => (o, c, h) => JSON.stringify("
+                  + "f(JSON.parse(o), JSON.parse(c), JSON.parse(h))?.classification ?? null)",
+              "json-adapter.js")
+          .buildLiteral();
+
+  // thread-safe and shared by all the contexts of the JVM, so they reuse the code it has parsed for
+  // a script with the same name and content. It lives as long as the JVM
+  private static final Engine ENGINE =
+      Engine.newBuilder("js")
+          // on a standard JDK Graal runs JS in interpreted mode and warns about it
+          .option("engine.WarnInterpreterOnly", "false")
+          .build();
 
   // DnaClassification ignores the fields it doesn't know
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
-  private final Context context;
-  private final Value classify;
+  @Serial private static final long serialVersionUID = 1L;
 
-  private JsScriptDnaClassifier(Source source) {
-    this.context =
-        Context.newBuilder("js")
-            // on a standard JDK Graal runs JS in interpreted mode and warns about it on each
-            // context
-            .option("engine.WarnInterpreterOnly", "false")
-            .build();
-    try {
-      context.eval(source);
-      Value function = context.getBindings("js").getMember(FUNCTION);
-      if (function == null || !function.canExecute()) {
-        throw new IllegalStateException(
-            "The DNA classification script " + source.getName() + " has no function " + FUNCTION);
-      }
-      this.classify = context.eval("js", JSON_ADAPTER).execute(function);
-    } catch (RuntimeException e) {
-      context.close();
-      throw e;
-    }
+  private final String script;
+  private final String name;
+
+  // created the first time it classifies, they can't be serialized
+  private transient Context context;
+  private transient Value classify;
+
+  private JsScriptDnaClassifier(String script, String name) {
+    this.script = script;
+    this.name = name;
   }
 
   /** The default script, {@link #DEFAULT_SCRIPT}. */
@@ -71,20 +78,24 @@ public class JsScriptDnaClassifier implements DnaClassifier {
   }
 
   public static JsScriptDnaClassifier fromClasspath(String resource) {
+    return fromSource(readClasspath(resource), resource);
+  }
+
+  public static JsScriptDnaClassifier fromSource(String script, String name) {
+    return new JsScriptDnaClassifier(script, name);
+  }
+
+  private static String readClasspath(String resource) {
     try (InputStream in =
         JsScriptDnaClassifier.class.getClassLoader().getResourceAsStream(resource)) {
       if (in == null) {
         throw new IllegalArgumentException(
             "DNA classification script not found in the classpath: " + resource);
       }
-      return fromSource(new String(in.readAllBytes(), StandardCharsets.UTF_8), resource);
+      return new String(in.readAllBytes(), StandardCharsets.UTF_8);
     } catch (IOException e) {
       throw new UncheckedIOException("Failed to read the DNA classification script " + resource, e);
     }
-  }
-
-  public static JsScriptDnaClassifier fromSource(String script, String name) {
-    return new JsScriptDnaClassifier(Source.newBuilder("js", script, name).buildLiteral());
   }
 
   /** @throws org.graalvm.polyglot.PolyglotException if the script fails */
@@ -98,11 +109,31 @@ public class JsScriptDnaClassifier implements DnaClassifier {
   DnaClassification classifyValues(Object occurrence, Object context, Object vsearchHits) {
     try {
       String result =
-          classify.execute(json(occurrence), json(context), json(vsearchHits)).asString();
+          classifyFunction().execute(json(occurrence), json(context), json(vsearchHits)).asString();
       return MAPPER.readValue(result, DnaClassification.class);
     } catch (IOException e) {
       throw new UncheckedIOException("Invalid result of the DNA classification script", e);
     }
+  }
+
+  private Value classifyFunction() {
+    if (classify == null) {
+      Context newContext = Context.newBuilder("js").engine(ENGINE).build();
+      try {
+        newContext.eval(Source.newBuilder("js", script, name).buildLiteral());
+        Value function = newContext.getBindings("js").getMember(FUNCTION);
+        if (function == null || !function.canExecute()) {
+          throw new IllegalStateException(
+              "The DNA classification script " + name + " has no function " + FUNCTION);
+        }
+        classify = newContext.eval(JSON_ADAPTER).execute(function);
+        context = newContext;
+      } catch (RuntimeException e) {
+        newContext.close();
+        throw e;
+      }
+    }
+    return classify;
   }
 
   private static String json(Object value) throws IOException {
@@ -111,6 +142,10 @@ public class JsScriptDnaClassifier implements DnaClassifier {
 
   @Override
   public void close() {
-    context.close();
+    if (context != null) {
+      context.close();
+      context = null;
+      classify = null;
+    }
   }
 }

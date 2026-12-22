@@ -82,12 +82,11 @@ public class TaxonomyDnaPipeline {
   static final Map<String, Object> CLASSIFIER_CONTEXT = Map.of();
 
   /**
-   * Checks the configuration needed by the DNA taxonomy on the driver, so a missing setting or a
-   * broken classifier fails before running any Spark task, with a clear message.
+   * Checks the configuration needed by the DNA taxonomy on the driver, so a missing setting fails
+   * before running any Spark task, with a clear message.
    */
   static void validateDnaConfig(PipelinesConfig config) {
     VsearchHitsLookupFactory.validate(config);
-    DnaClassifier.create().close();
   }
 
   public static Dataset<Occurrence> runDnaTaxonomy(
@@ -95,6 +94,9 @@ public class TaxonomyDnaPipeline {
       throws Exception {
 
     validateDnaConfig(config);
+
+    // created once per run, so a changed classifier is used from the next run on
+    DnaClassifier classifier = DnaClassifier.create();
 
     long start = System.currentTimeMillis();
 
@@ -107,7 +109,7 @@ public class TaxonomyDnaPipeline {
 
     Counters counters = Counters.register(spark.sparkContext());
 
-    runDnaTaxonomyTransform(config, simpleRecords, outputPath, datasetId, counters);
+    runDnaTaxonomyTransform(config, classifier, simpleRecords, outputPath, datasetId, counters);
 
     writeMetricsYaml(fs, counters.toMetrics(), outputPath + "/" + METRICS_FILENAME);
     if (counters.failed().value() > 0) {
@@ -154,6 +156,7 @@ public class TaxonomyDnaPipeline {
    */
   private static void runDnaTaxonomyTransform(
       PipelinesConfig config,
+      DnaClassifier classifier,
       Dataset<Occurrence> input,
       String outputPath,
       String datasetKey,
@@ -167,9 +170,8 @@ public class TaxonomyDnaPipeline {
                   SequenceLookupService sequenceLookupService =
                       VsearchHitsLookupFactory.getService(config);
 
-                  // created here because they are not serializable. The classifier doesn't
-                  // need to be thread-safe either, so each partition has its own
-                  DnaClassifier classifier = DnaClassifier.create();
+                  // each task gets its own copy of the classifier, it is closed when the task
+                  // ends
                   closeWhenTheTaskEnds(classifier);
 
                   // one interpreter per checklist to match the DNA-assisted classifications against
