@@ -3,10 +3,11 @@ package org.gbif.pipelines.core.phylogeny;
 import java.util.Locale;
 import java.util.OptionalLong;
 import java.util.Set;
-import java.util.function.ToLongFunction;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.gbif.pipelines.core.config.model.WsConfig;
+import org.gbif.pipelines.core.ws.metadata.MetadataServiceClient;
 
 /**
  * Sizing of a run that only builds the phylogenetic trees of a dataset, shared by the balancer,
@@ -37,13 +38,11 @@ public final class PhylogenyRuns {
    * MetadataServiceClient#getPhylogenyLabelledNodeCount}, or empty if they can't be counted, e.g.
    * the registry can't be reached; the caller then keeps its sizing by records. 0 when the registry
    * has no trees or doesn't know the dataset (404), e.g. a wrong URL.
-   *
-   * @param registryUrl only logged
    */
-  public static OptionalLong labelledNodeCount(
-      String datasetKey, String registryUrl, ToLongFunction<String> count) {
+  public static OptionalLong labelledNodeCount(String datasetKey, WsConfig registry) {
+    String registryUrl = registry.getWsUrl();
     try {
-      long nodes = count.applyAsLong(datasetKey);
+      long nodes = MetadataServiceClient.create(registry).getPhylogenyLabelledNodeCount(datasetKey);
       log.info(
           "DatasetID: {}, PHYLOGENY run, phylogenetic tree labelled nodes: {} (from {})",
           datasetKey,

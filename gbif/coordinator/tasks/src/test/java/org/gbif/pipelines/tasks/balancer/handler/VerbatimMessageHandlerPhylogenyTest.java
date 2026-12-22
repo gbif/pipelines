@@ -1,8 +1,9 @@
 package org.gbif.pipelines.tasks.balancer.handler;
 
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.ToLongFunction;
+import java.util.function.Function;
 import org.gbif.api.model.pipelines.StepRunner;
 import org.gbif.common.messaging.api.messages.PipelinesVerbatimMessage;
 import org.gbif.pipelines.tasks.balancer.BalancerConfiguration;
@@ -12,7 +13,7 @@ import org.junit.Test;
 /** {@link VerbatimMessageHandler#runnerForPhylogeny}, with the registry's node count stubbed */
 public class VerbatimMessageHandlerPhylogenyTest {
 
-  private static final ToLongFunction<String> NOT_CALLED =
+  private static final Function<String, OptionalLong> NOT_CALLED =
       key -> {
         throw new AssertionError("the registry must not be called");
       };
@@ -42,7 +43,7 @@ public class VerbatimMessageHandlerPhylogenyTest {
     long threshold = new BalancerConfiguration().switchPhylogenyLabelledNodesNumber;
     Assert.assertEquals(
         StepRunner.DISTRIBUTED,
-        runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE, key -> threshold + 1));
+        runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE, key -> OptionalLong.of(threshold + 1)));
   }
 
   @Test
@@ -50,27 +51,24 @@ public class VerbatimMessageHandlerPhylogenyTest {
     long threshold = new BalancerConfiguration().switchPhylogenyLabelledNodesNumber;
     Assert.assertEquals(
         StepRunner.STANDALONE,
-        runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE, key -> threshold));
+        runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE, key -> OptionalLong.of(threshold)));
     Assert.assertEquals(
-        StepRunner.STANDALONE, runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE, key -> 0));
+        StepRunner.STANDALONE,
+        runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE, key -> OptionalLong.of(0)));
   }
 
   @Test
   public void failedCountKeepsRunnerTest() {
     Assert.assertEquals(
         StepRunner.STANDALONE,
-        runner(
-            Set.of("PHYLOGENY"),
-            StepRunner.STANDALONE,
-            key -> {
-              throw new IllegalStateException("registry unreachable");
-            }));
+        runner(Set.of("PHYLOGENY"), StepRunner.STANDALONE, key -> OptionalLong.empty()));
   }
 
   private static StepRunner runner(
-      Set<String> interpretTypes, StepRunner runner, ToLongFunction<String> labelledNodeCount) {
+      Set<String> interpretTypes,
+      StepRunner runner,
+      Function<String, OptionalLong> labelledNodeCount) {
     BalancerConfiguration config = new BalancerConfiguration();
-    config.stepConfig.registry.wsUrl = "http://registry.test/v1";
     return VerbatimMessageHandler.runnerForPhylogeny(
         config, message(interpretTypes), runner, labelledNodeCount);
   }

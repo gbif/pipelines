@@ -13,7 +13,6 @@ import org.gbif.common.messaging.api.MessagePublisher;
 import org.gbif.common.messaging.api.messages.PipelinesVerbatimMessage;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.phylogeny.PhylogenyRuns;
-import org.gbif.pipelines.core.ws.metadata.MetadataServiceClient;
 import org.gbif.pipelines.util.CleanupUtil;
 import org.gbif.pipelines.util.DistributedUtil;
 
@@ -67,13 +66,7 @@ public class OccurrenceInterpretationDistributedCallback extends OccurrenceInter
           recordsNumber);
       return recordsNumber;
     }
-    OptionalLong nodes =
-        PhylogenyRuns.labelledNodeCount(
-            datasetKey,
-            pipelinesConfig.getGbifApi().getWsUrl(),
-            key ->
-                MetadataServiceClient.create(pipelinesConfig.getGbifApi())
-                    .getPhylogenyLabelledNodeCount(key));
+    OptionalLong nodes = PhylogenyRuns.labelledNodeCount(datasetKey, pipelinesConfig.getGbifApi());
     long size = nodes.isPresent() ? Math.max(nodes.getAsLong(), recordsNumber) : recordsNumber;
     log.info(
         "DatasetID: {}, PHYLOGENY run, records: {}, resources by {}",

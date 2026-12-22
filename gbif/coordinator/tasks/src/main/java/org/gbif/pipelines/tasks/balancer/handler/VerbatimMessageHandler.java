@@ -8,7 +8,7 @@ import java.util.HashSet;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
-import java.util.function.ToLongFunction;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -31,7 +31,6 @@ import org.gbif.pipelines.common.utils.HdfsUtils;
 import org.gbif.pipelines.core.config.model.WsConfig;
 import org.gbif.pipelines.core.phylogeny.PhylogenyRuns;
 import org.gbif.pipelines.core.pojo.HdfsConfigs;
-import org.gbif.pipelines.core.ws.metadata.MetadataServiceClient;
 import org.gbif.pipelines.tasks.balancer.BalancerConfiguration;
 import org.gbif.pipelines.tasks.verbatims.dwca.DwcaToAvroConfiguration;
 
@@ -130,7 +129,7 @@ public class VerbatimMessageHandler {
                   config,
                   m,
                   computeRunner(config, m),
-                  datasetKey -> registryLabelledNodeCount(config, datasetKey))
+                  datasetKey -> PhylogenyRuns.labelledNodeCount(datasetKey, registry(config)))
               .name();
 
       ValidationResult result = m.getValidationResult();
@@ -203,21 +202,20 @@ public class VerbatimMessageHandler {
    * with millions of nodes. Other runs, e.g. a full interpretation, keep their runner. A failure to
    * count the nodes keeps the runner.
    *
-   * @param labelledNodeCount the labelled nodes of a dataset's trees, by dataset key, from the
-   *     registry
+   * @param labelledNodeCount the labelled nodes of a dataset's trees, by dataset key, see {@link
+   *     PhylogenyRuns#labelledNodeCount}
    */
   static StepRunner runnerForPhylogeny(
       BalancerConfiguration config,
       PipelinesVerbatimMessage message,
       StepRunner runner,
-      ToLongFunction<String> labelledNodeCount) {
+      Function<String, OptionalLong> labelledNodeCount) {
     if (runner != StepRunner.STANDALONE
         || !PhylogenyRuns.isOnlyPhylogeny(message.getInterpretTypes())) {
       return runner;
     }
     String datasetKey = message.getDatasetUuid().toString();
-    OptionalLong nodes =
-        PhylogenyRuns.labelledNodeCount(datasetKey, registryUrl(config), labelledNodeCount);
+    OptionalLong nodes = labelledNodeCount.apply(datasetKey);
     StepRunner chosen =
         nodes.isPresent() && nodes.getAsLong() > config.switchPhylogenyLabelledNodesNumber
             ? StepRunner.DISTRIBUTED
@@ -230,21 +228,12 @@ public class VerbatimMessageHandler {
     return chosen;
   }
 
-  /** The labelled nodes of a dataset's trees, from the registry, see {@link #runnerForPhylogeny} */
-  private static long registryLabelledNodeCount(BalancerConfiguration config, String datasetKey) {
-    return registryClient(registryUrl(config)).getPhylogenyLabelledNodeCount(datasetKey);
-  }
-
-  /** The client's paths start with /v1/, a base URL with a path must end in / */
-  private static String registryUrl(BalancerConfiguration config) {
+  /** The registry: the client's paths start with /v1/, a base URL with a path must end in / */
+  private static WsConfig registry(BalancerConfiguration config) {
     String url = config.stepConfig.registry.wsUrl;
-    return url.endsWith("/") ? url : url + "/";
-  }
-
-  private static MetadataServiceClient registryClient(String registryUrl) {
     WsConfig wsConfig = new WsConfig();
-    wsConfig.setWsUrl(registryUrl);
-    return MetadataServiceClient.create(wsConfig);
+    wsConfig.setWsUrl(url.endsWith("/") ? url : url + "/");
+    return wsConfig;
   }
 
   /** Reads number of records from a metadata file */
