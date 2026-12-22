@@ -237,6 +237,18 @@ public class RecordsTableWriterTest {
   }
 
   @Test
+  public void loadIsCommittedOnce() throws Exception {
+    String dataset = "8a1d4f2b-6c3e-4b7a-9e5d-2f0c1b8a7d64";
+    RecordsLoad load = load(fileSystem, dataset, 1, occurrences(dataset, 4L, 44L));
+    assertEquals(0, load.commit());
+
+    // a second commit would find no pending manifest and delete every record of the dataset
+    assertThrows(IllegalStateException.class, load::commit);
+    assertFalse(get(OCCURRENCE_TABLE, RecordsTableKey.occurrenceRowKey(4L)).isEmpty());
+    assertFalse(get(OCCURRENCE_TABLE, RecordsTableKey.occurrenceRowKey(44L)).isEmpty());
+  }
+
+  @Test
   public void previousManifestIsKeptUntilReplaced() throws Exception {
     String dataset = "3f2c1e6a-9d4b-4c8e-a1f7-5b0e2d9c7a13";
     Path manifest =

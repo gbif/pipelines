@@ -257,6 +257,45 @@ public class FullRecordsTableBuildPipeline {
       RecordsTableWriter.compactions(config, hbaseConf, type, false);
     }
 
+    long loaded;
+    try {
+      loaded = load(spark, fileSystem, config, hbaseConf, type, args, scanResult);
+    } catch (IOException | RuntimeException e) {
+      // the table keeps serving incremental loads until the build is resumed, without compactions
+      // its store files would pile up and block the flushes of the Puts
+      if (allDatasets) {
+        try {
+          RecordsTableWriter.compactions(config, hbaseConf, type, true);
+          log.warn("Build failed, compactions of {} enabled again", type);
+        } catch (IOException | RuntimeException enableFailure) {
+          e.addSuppressed(enableFailure);
+        }
+      }
+      throw e;
+    }
+
+    if (allDatasets) {
+      RecordsTableWriter.compactions(config, hbaseConf, type, true);
+      RecordsTableWriter.majorCompact(config, hbaseConf, type);
+    }
+    log.info(timeAndRecPerSecond("full-records-table-build", start, loaded));
+  }
+
+  /**
+   * Loads the batches of the scanned datasets
+   *
+   * @return the number of records loaded
+   */
+  private static long load(
+      SparkSession spark,
+      FileSystem fileSystem,
+      PipelinesConfig config,
+      Configuration hbaseConf,
+      RecordType type,
+      Args args,
+      FullBuildUtils.DirectoryScanResult scanResult)
+      throws IOException {
+
     // only the dataset key column is read to count, a cheap pass over the parquet. The counts only
     // size the batches, a dataset reinterpreted meanwhile may have replaced the files listed
     Map<String, Long> recordCounts =
@@ -323,11 +362,7 @@ public class FullRecordsTableBuildPipeline {
           "Loaded {} records, the ones removed from the datasets are deleted by their next incremental load",
           loaded);
     }
-    if (allDatasets) {
-      RecordsTableWriter.compactions(config, hbaseConf, type, true);
-      RecordsTableWriter.majorCompact(config, hbaseConf, type);
-    }
-    log.info(timeAndRecPerSecond("full-records-table-build", start, loaded));
+    return loaded;
   }
 
   /** The distinct, trimmed dataset keys, empty for all the datasets */

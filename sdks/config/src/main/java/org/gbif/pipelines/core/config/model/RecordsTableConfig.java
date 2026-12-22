@@ -50,10 +50,11 @@ public class RecordsTableConfig implements Serializable {
   private String hfilePath = "records-hfile";
 
   /**
-   * Loads with more records are written as HFiles and bulk loaded, smaller ones with Puts, as the
-   * HFiles of a small load add store files to the regions for little gain
+   * Loads with more records are written as HFiles and bulk loaded, smaller ones with Puts. The
+   * occurrence keys are salted, so a bulk load of any size adds a store file per family to every
+   * region: a small one adds many tiny files for compactions to merge, Puts handle it better.
    */
-  private long bulkLoadIfRecordsMoreThan = 50_000;
+  private long bulkLoadIfRecordsMoreThan = 1_000_000;
 
   /**
    * Records per partition when writing HFiles. Each partition is sorted by an executor, spilling to

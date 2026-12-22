@@ -68,8 +68,14 @@ public final class RecordsTableWriter {
    */
   public static class RecordsLoad {
     @Getter private final long loaded;
-    /** Records removed from the datasets, known once committed */
+
+    /**
+     * Keys deleted from the table as no longer in the datasets, known once committed. They include
+     * the keys of failed runs, some of which may no longer have been in the table.
+     */
     @Getter private long removed;
+
+    private boolean committed;
 
     private final RecordsManifests manifests;
     private final RecordsTable table;
@@ -88,15 +94,24 @@ public final class RecordsTableWriter {
      * keys of this load. Call it once the index no longer returns the removed keys, as it can't be
      * undone.
      *
-     * @return the number of records removed
+     * @return the number of keys deleted, see {@link #getRemoved()}
+     * @throws IllegalStateException if the load was already committed: its pending manifests are
+     *     then gone, and a second commit would delete every record of the datasets
      */
     public long commit() throws IOException {
+      if (committed) {
+        throw new IllegalStateException("Records load already committed");
+      }
       removed = table.delete(manifests.removedKeys(datasetKeys));
       log.info(
-          "Removed {} records of {} datasets from {}", removed, datasetKeys.size(), table.name());
+          "Deleted {} keys no longer in {} datasets from {}",
+          removed,
+          datasetKeys.size(),
+          table.name());
 
       // the manifests are replaced last, if the deletes fail the next run repeats them
       manifests.commit(datasetKeys);
+      committed = true;
       return removed;
     }
   }

@@ -49,17 +49,19 @@ public class RegionPartitionerTest {
 
   @Test
   public void partitionsFollowTheRecordCount() {
-    // small loads keep the input partitions
-    assertEquals(40, RecordsTable.hfilePartitions(40, 1_000, 500_000));
+    // small loads get a single partition, spread to one per region by the partitioner
+    assertEquals(1, RecordsTable.hfilePartitions(1_000, 500_000));
+    assertEquals(1, RecordsTable.hfilePartitions(0, 500_000));
+    assertEquals(100, new RegionPartitioner(START_KEYS, 1).numPartitions());
     // large ones get enough partitions to stay under the records per partition
-    assertEquals(6_000, RecordsTable.hfilePartitions(40, 3_000_000_000L, 500_000));
-    assertEquals(3, RecordsTable.hfilePartitions(1, 1_000_001, 500_000));
+    assertEquals(6_000, RecordsTable.hfilePartitions(3_000_000_000L, 500_000));
+    assertEquals(3, RecordsTable.hfilePartitions(1_000_001, 500_000));
   }
 
   @Test
   public void bulkLoadAcceptsTheFilesOfLargeLoads() {
     // eBird in a batch of its own: 3,346 partitions, 34 per region of the 100
-    int partitions = RecordsTable.hfilePartitions(40, 1_672_931_106L, 500_000);
+    int partitions = RecordsTable.hfilePartitions(1_672_931_106L, 500_000);
     int perRegion = new RegionPartitioner(START_KEYS, partitions).numPartitions() / 100;
     assertEquals(34, perRegion);
 

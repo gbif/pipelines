@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """End-to-end test of the HBase records tables on lab, with one dataset registered for the test.
 
-Needs kubectl (context with access to the lab and test namespaces) and Python 3 (stdlib only;
-with pyarrow installed, the keys in the manifests are counted too).
+Needs kubectl (--context, default test, with access to --namespace and --hbase-namespace, default
+lab and test) and Python 3 (stdlib only; with pyarrow installed, the keys in the manifests are
+counted too).
 
 Occurrences are tested by default. With --type event (before the command) an event-core dataset
 (SAMPLING_EVENT) is tested instead, against the event table, manifests and index. Its archives
@@ -74,8 +75,8 @@ pipelines-spark-yaml config map, so the test checks the tables the indexing actu
 
        python3 gbif/ingestion/spark-jobs/scripts/records_test.py status
 
-HDFS is read through HttpFS (lab/svc/httpfs-nodeport, port-forwarded), HBase with the hbase shell
-of test/gbif-hbase-master-default-0 (kubectl exec). Nothing is written to HDFS or HBase.
+HDFS is read through HttpFS (<namespace>/svc/httpfs-nodeport, port-forwarded), HBase with the hbase shell
+of <hbase-namespace>/gbif-hbase-master-default-0 (kubectl exec). Nothing is written to HDFS or HBase.
 """
 import argparse
 import atexit
@@ -96,11 +97,19 @@ from email.utils import parsedate_to_datetime
 
 API = "https://api.gbif-lab.org/v1"
 HTTPFS_PORT = 14000
-HBASE_POD = ["-n", "test", "gbif-hbase-master-default-0", "-c", "hbase"]
+HBASE_POD = "gbif-hbase-master-default-0"
 # the archives and the state are next to the script
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ARCHIVES_DIR = os.path.join(SCRIPT_DIR, "records-test-archives")
+# kubectl context and namespaces, set with --context, --namespace and --hbase-namespace: lab is in
+# the test cluster whatever the current context is, the HBase master isn't in lab but in test
+CONTEXT = "test"
 NAMESPACE = "lab"
+HBASE_NAMESPACE = "test"
+
+
+def kubectl(namespace, *args):
+    return ["kubectl", "--context", CONTEXT, "-n", namespace, *args]
 
 
 class RecordType:
@@ -452,7 +461,7 @@ def httpfs():
     global _port_forward
     if _port_forward is None:
         _port_forward = subprocess.Popen(
-            ["kubectl", "port-forward", "-n", "lab", "svc/httpfs-nodeport", f"{HTTPFS_PORT}:14000"],
+            kubectl(NAMESPACE, "port-forward", "svc/httpfs-nodeport", f"{HTTPFS_PORT}:14000"),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -535,7 +544,8 @@ def row_key(key):
 
 def hbase_shell(script):
     proc = subprocess.run(
-        ["kubectl", "exec", "-i", *HBASE_POD, "--", "/stackable/hbase/bin/hbase", "shell", "-n"],
+        kubectl(HBASE_NAMESPACE, "exec", "-i", HBASE_POD, "-c", "hbase", "--",
+                "/stackable/hbase/bin/hbase", "shell", "-n"),
         input=script,
         capture_output=True,
         text=True,
@@ -573,8 +583,8 @@ def hbase_interpreted(key):
 def spark_yaml():
     """pipelines-spark.yaml of the config map, read each time as it can be changed during the test"""
     proc = subprocess.run(
-        ["kubectl", "get", "cm", "-n", NAMESPACE, "pipelines-spark-yaml",
-         "-o", r"jsonpath={.data.pipelines-spark\.yaml}"],
+        kubectl(NAMESPACE, "get", "cm", "pipelines-spark-yaml",
+                "-o", r"jsonpath={.data.pipelines-spark\.yaml}"),
         capture_output=True,
         text=True,
     )
@@ -608,7 +618,7 @@ def config_int(section, key, default):
 
 def bulk_load_threshold():
     """bulkLoadIfRecordsMoreThan of the installed configuration"""
-    return config_int("recordsTableConfig", "bulkLoadIfRecordsMoreThan", 50_000)
+    return config_int("recordsTableConfig", "bulkLoadIfRecordsMoreThan", 1_000_000)
 
 
 def source_enabled():
@@ -781,7 +791,7 @@ def wait_for_load(state, version, started_ms, timeout_min):
             return steps
         time.sleep(POLL_SECONDS)
     fail(f"v{version} not indexed and committed after {timeout_min} min. Check the {record_type.name} "
-         "indexing logs (e.g. `kubectl logs -n lab deploy/occurrence-indexing-standalone "
+         f"indexing logs (e.g. `kubectl --context {CONTEXT} -n {NAMESPACE} logs deploy/occurrence-indexing-standalone "
          "-c occurrence-indexing-standalone`, or the Airflow/Spark driver logs for DISTRIBUTED) "
          "for 'Loaded'/'Removed'")
 
@@ -933,7 +943,8 @@ def cmd_delete(args):
         time.sleep(POLL_SECONDS)
     fail(f"Dataset not removed. Check that a DeleteDatasetOccurrencesMessage reached the "
          f"{record_type.dataset_type} DatasetDeleteCallback of the coordinator, e.g. "
-         "`kubectl logs -n lab deploy/occurrence-dataset-deleter -c occurrence-dataset-deleter`")
+         f"`kubectl --context {CONTEXT} -n {NAMESPACE} logs deploy/occurrence-dataset-deleter "
+         "-c occurrence-dataset-deleter`")
 
 
 def cmd_status(_args):
@@ -959,12 +970,17 @@ def cmd_status(_args):
 
 
 def main():
-    global state_file, es_url_override, record_type
+    global state_file, es_url_override, record_type, CONTEXT, NAMESPACE, HBASE_NAMESPACE
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--type", choices=sorted(TYPES), default="occurrence",
                         help="records tested, default occurrence")
     parser.add_argument("--state", help="state file, default records_test.state for occurrences, "
                         "records_test_event.state for events (next to the script)")
+    parser.add_argument("--context", default=CONTEXT, help=f"kubectl context, default {CONTEXT}")
+    parser.add_argument("--namespace", default=NAMESPACE,
+                        help=f"namespace of the pipelines (config map, HttpFS), default {NAMESPACE}")
+    parser.add_argument("--hbase-namespace", default=HBASE_NAMESPACE,
+                        help=f"namespace of the HBase master pod, default {HBASE_NAMESPACE}")
     parser.add_argument("--es-url", help="Elasticsearch, default the first elastic.esHosts of the config map")
     sub = parser.add_subparsers(dest="command", required=True)
     build = sub.add_parser("build", help="build the test archives")
@@ -991,6 +1007,7 @@ def main():
     record_type = TYPES[args.type]
     state_file = args.state or os.path.join(SCRIPT_DIR, record_type.state_name)
     es_url_override = args.es_url
+    CONTEXT, NAMESPACE, HBASE_NAMESPACE = args.context, args.namespace, args.hbase_namespace
 
     {"build": lambda a: build_archives(a.records), "run": cmd_run, "source": cmd_source, "delete": cmd_delete,
      "status": cmd_status}[args.command](args)

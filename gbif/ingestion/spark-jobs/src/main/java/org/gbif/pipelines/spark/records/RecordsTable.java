@@ -32,7 +32,6 @@ import org.apache.hadoop.hbase.KeyValue;
 import org.apache.hadoop.hbase.TableName;
 import org.apache.hadoop.hbase.client.Admin;
 import org.apache.hadoop.hbase.client.BufferedMutator;
-import org.apache.hadoop.hbase.client.BufferedMutatorParams;
 import org.apache.hadoop.hbase.client.ColumnFamilyDescriptorBuilder;
 import org.apache.hadoop.hbase.client.Connection;
 import org.apache.hadoop.hbase.client.ConnectionFactory;
@@ -128,23 +127,30 @@ class RecordsTable {
     }
   }
 
-  /** @return the number of rows deleted */
+  /**
+   * Deletes the rows, sent in batches of {@link RecordsTableConfig#getDeleteBatchSize()}
+   *
+   * @return the number of keys deleted, whether or not their row was still in the table
+   */
   long delete(Dataset<String> rowKeys) {
     SerializableConfiguration conf = new SerializableConfiguration(hbaseConf);
     String table = tableName.getNameAsString();
-    long bufferSize = (long) config.getDeleteBatchSize() * 128;
+    int batchSize = Math.max(1, config.getDeleteBatchSize());
     return rowKeys
         .javaRDD()
         .mapPartitions(
             keys -> {
               long count = 0;
-              BufferedMutatorParams params =
-                  new BufferedMutatorParams(TableName.valueOf(table)).writeBufferSize(bufferSize);
               try (Connection connection = ConnectionFactory.createConnection(conf.get());
-                  BufferedMutator mutator = connection.getBufferedMutator(params)) {
+                  Table hTable = connection.getTable(TableName.valueOf(table))) {
+                List<Delete> batch = new ArrayList<>(batchSize);
                 while (keys.hasNext()) {
-                  mutator.mutate(new Delete(Bytes.toBytes(keys.next())));
-                  count++;
+                  batch.add(new Delete(Bytes.toBytes(keys.next())));
+                  if (batch.size() == batchSize || !keys.hasNext()) {
+                    count += batch.size();
+                    hTable.delete(batch);
+                    batch = new ArrayList<>(batchSize);
+                  }
                 }
               }
               return List.of(count).iterator();
@@ -340,9 +346,7 @@ class RecordsTable {
       loadConf.set(BulkLoadHFiles.CREATE_TABLE_CONF_KEY, "no");
 
       fileSystem.delete(hfilePath, true);
-      int partitions =
-          hfilePartitions(
-              prepared.rdd().getNumPartitions(), count, config.getBulkLoadRecordsPerPartition());
+      int partitions = hfilePartitions(count, config.getBulkLoadRecordsPerPartition());
       writeHFiles(
           prepared, type.converter(), loadConf, table, regionLocator, hfilePath, partitions);
       allowFilesPerRegion(loadConf, maxFilesPerFamily(fileSystem, hfilePath));
@@ -379,12 +383,15 @@ class RecordsTable {
   }
 
   /**
-   * Partitions to write the HFiles with: enough to keep each one under {@code recordsPerPartition}
-   * records, and no fewer than the input has
+   * Partitions to write the HFiles with: just enough to keep each one under {@code
+   * recordsPerPartition} records. Every partition writes a file per family, and {@link
+   * RegionPartitioner} gives each region at least one partition, so the input partitions aren't
+   * kept: they would split a small load into many tiny HFiles. The records are still converted with
+   * the input partitions, before the shuffle.
    */
-  static int hfilePartitions(int inputPartitions, long count, long recordsPerPartition) {
+  static int hfilePartitions(long count, long recordsPerPartition) {
     long needed = (count + recordsPerPartition - 1) / recordsPerPartition;
-    return (int) Math.min(Integer.MAX_VALUE, Math.max(inputPartitions, needed));
+    return (int) Math.min(Integer.MAX_VALUE, Math.max(1, needed));
   }
 
   /**
