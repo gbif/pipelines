@@ -27,9 +27,9 @@ import static org.gbif.pipelines.core.utils.MetricsUtil.writeMetricsYaml;
 import static org.gbif.pipelines.spark.Directories.SIMPLE_OCCURRENCE;
 
 import java.io.IOException;
-import java.util.ArrayList;
+import java.io.UncheckedIOException;
 import java.util.Comparator;
-import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,7 +49,6 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoder;
 import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.Row;
-import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
@@ -58,7 +57,10 @@ import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.phylogeny.OccurrencePhylogenetic;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.LabelMatch;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.LinkedTrees;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeLabel;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeToMatch;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeReader;
 import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
@@ -91,8 +93,10 @@ import scala.Tuple2;
  *       taxonomy. The referenced file, tree and label may not exist in the trees.
  * </ul>
  *
- * <p>Trees are small, so they are downloaded, parsed and built on the driver. Spark is only used to
- * find the occurrences referencing a node label. Occurrence records are not modified.
+ * <p>The trees are downloaded, parsed and written on the driver. Spark finds the occurrences
+ * referencing a node label and matches the other labels, whose taxonomy is read back in node order
+ * as the CSVs are written, so the driver never holds the taxonomy of every node of a big tree.
+ * Occurrence records are not modified.
  */
 @Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
@@ -190,10 +194,8 @@ public final class PhylogeneticTreePipeline {
       MapFunction<String, PhylogenyTaxonomy> matchLabel)
       throws IOException {
 
-    // the trees of a run that stopped while replacing them are served again, whatever this run does
     FileSystem outputFs =
         PhylogenyOutputWriter.fileSystem(outputPath, spark.sparkContext().hadoopConfiguration());
-    PhylogenyOutputWriter.recover(outputFs, outputPath, datasetKey);
 
     // 1. Tree side: the labeled nodes of every file published with the dataset
     Optional<List<PhylogenyFile>> published = registry.getPhylogenyFiles(datasetKey);
@@ -202,12 +204,7 @@ public final class PhylogeneticTreePipeline {
       log.warn("The registry has no archive of {}, its phylogenetic trees are kept", datasetKey);
       return metrics(List.of(), List.of());
     }
-    List<TreeParseResult> files =
-        published.get().stream()
-            // by name, so the folder names are the same on every run, see PhylogenyOutputWriter
-            .sorted(Comparator.comparing(PhylogenyFile::getFileName))
-            .map(file -> download(registry, datasetKey, file))
-            .toList();
+    List<TreeParseResult> files = downloadAll(registry, datasetKey, published.get());
     if (files.isEmpty()) {
       log.info("No phylogenetic trees published with {}", datasetKey);
       PhylogenyOutputWriter.deleteAllTrees(outputFs, outputPath, datasetKey);
@@ -216,18 +213,48 @@ public final class PhylogeneticTreePipeline {
 
     // 2. Link each node to an occurrence referencing its label, or match its label against the
     // matching service, and write
-    List<PhylogeneticTree> trees =
-        PhylogeneticTreeBuilder.build(
-            files,
-            labels -> matchOccurrencesWithTreeLabels(spark, occurrences, labels),
-            labels -> matchLabels(spark, matchLabel, labels));
-    PhylogenyOutputWriter writer =
-        new PhylogenyOutputWriter(outputFs, outputPath, datasetKey, attempt);
+    List<PhylogeneticTree> trees;
+    try (PhylogenyLabelFiles labelFiles =
+        new PhylogenyLabelFiles(spark, outputFs, outputPath, datasetKey)) {
+      LinkedTrees linked =
+          PhylogeneticTreeBuilder.link(
+              files,
+              nodeLabels -> matchOccurrencesWithTreeLabels(labelFiles, occurrences, nodeLabels),
+              nodes -> matchLabels(spark, labelFiles, matchLabel, nodes));
+      write(new PhylogenyOutputWriter(outputFs, outputPath, datasetKey, attempt), files, linked);
+      trees = linked.getTrees();
+    }
+    Map<String, Long> metrics = metrics(files, trees);
+    log.info("Phylogenetic trees of {} done: {}", datasetKey, metrics);
+    return metrics;
+  }
+
+  /** The published files, sorted by name so the folder names are the same on every run */
+  private static List<TreeParseResult> downloadAll(
+      MetadataServiceClient registry, String datasetKey, List<PhylogenyFile> published) {
+    log.info("The registry lists {} phylogeny files of {}", published.size(), datasetKey);
+    return published.stream()
+        // see PhylogenyOutputWriter
+        .sorted(Comparator.comparing(PhylogenyFile::getFileName))
+        .map(file -> download(registry, datasetKey, file))
+        .toList();
+  }
+
+  /** Writes the trees of each file, reading the linked rows in file order */
+  private static void write(
+      PhylogenyOutputWriter writer, List<TreeParseResult> files, LinkedTrees linked)
+      throws IOException {
     for (TreeParseResult file : files) {
-      writer.write(file, selectFileTrees(file, trees));
+      long start = System.currentTimeMillis();
+      List<PhylogeneticTree> fileTrees = selectFileTrees(file, linked.getTrees());
+      writer.write(file, fileTrees, linked::rows);
+      log.info(
+          "Wrote {} trees of {} in {} ms",
+          fileTrees.size(),
+          file.getFileName(),
+          System.currentTimeMillis() - start);
     }
     writer.complete();
-    return metrics(files, trees);
   }
 
   /**
@@ -252,7 +279,7 @@ public final class PhylogeneticTreePipeline {
     metrics.put(PHYLOGENY_FILES_COUNT, (long) files.size());
     metrics.put(PHYLOGENY_INVALID_FILES_COUNT, countInvalid(files));
     metrics.put(PHYLOGENY_TREES_COUNT, (long) trees.size());
-    metrics.put(PHYLOGENY_NODES_COUNT, sum(trees, tree -> tree.getRows().size()));
+    metrics.put(PHYLOGENY_NODES_COUNT, sum(trees, PhylogeneticTree::getNodes));
     metrics.put(
         PHYLOGENY_NODES_MATCHED_BY_OCCURRENCE_COUNT,
         sum(trees, PhylogeneticTree::getMatchedByOccurrence));
@@ -278,55 +305,116 @@ public final class PhylogeneticTreePipeline {
    * those are collected to the driver. left_semi keeps them, once, without adding any column.
    */
   static List<OccurrencePhylogenetic> matchOccurrencesWithTreeLabels(
-      SparkSession spark, Supplier<Dataset<Occurrence>> occurrences, Set<NodeLabel> labels) {
+      PhylogenyLabelFiles labelFiles,
+      Supplier<Dataset<Occurrence>> occurrences,
+      Set<NodeLabel> nodeLabels) {
+    log.info("Linking {} node labels to the occurrences referencing them", nodeLabels.size());
+    long start = System.currentTimeMillis();
     Dataset<OccurrencePhylogenetic> occurrence =
         mergeOccurrenceWithPhylogeneticExtension(occurrences.get());
-    Dataset<Row> label = nodeLabels(spark, labels);
+    Dataset<Row> nodeLabelsFromTempFile = nodeLabelsThroughTempFile(labelFiles, nodeLabels);
     // a null tree name, of an unnamed tree, equals nothing: only occurrences without tree match it
     Column sameTree =
         occurrence
             .col("treeName")
             .isNull()
-            .or(occurrence.col("treeName").equalTo(label.col("treeName")));
+            .or(occurrence.col("treeName").equalTo(nodeLabelsFromTempFile.col("treeName")));
     Column references =
         occurrence
             .col("tipId")
-            .equalTo(label.col("label"))
-            .and(occurrence.col("fileName").equalTo(label.col("fileName")))
+            .equalTo(nodeLabelsFromTempFile.col("label"))
+            .and(occurrence.col("fileName").equalTo(nodeLabelsFromTempFile.col("fileName")))
             .and(sameTree);
-    return occurrence.join(label, references, "left_semi").as(PHYLOGENETIC_MATCH).collectAsList();
+    List<OccurrencePhylogenetic> matches =
+        occurrence
+            .join(nodeLabelsFromTempFile, references, "left_semi")
+            .as(PHYLOGENETIC_MATCH)
+            .collectAsList();
+    log.info(
+        "{} occurrences reference the node labels, found in {} ms",
+        matches.size(),
+        System.currentTimeMillis() - start);
+    return matches;
   }
 
-  private static Dataset<Row> nodeLabels(SparkSession spark, Set<NodeLabel> labels) {
+  /** The node labels as rows, handed to Spark through a file, see {@link PhylogenyLabelFiles} */
+  private static Dataset<Row> nodeLabelsThroughTempFile(
+      PhylogenyLabelFiles labelFiles, Set<NodeLabel> nodeLabels) {
     StructType schema =
         new StructType()
             .add("fileName", DataTypes.StringType)
             .add("treeName", DataTypes.StringType)
             .add("label", DataTypes.StringType);
-    List<Row> rows =
-        labels.stream()
-            .map(label -> RowFactory.create(label.fileName(), label.treeName(), label.label()))
-            .toList();
-    return spark.createDataFrame(rows, schema);
+    return throughTempFile(labelFiles, "node_labels", nodeLabels, schema);
   }
 
   /**
-   * The taxonomy of each label. A tree can have thousands of labels no occurrence references, each
-   * one a call to the matching service, so they are matched on the executors, not one by one on the
-   * driver.
+   * Writes the rows to a temporary JSON file and reads it back with Spark, see {@link
+   * PhylogenyLabelFiles}: the dataset reads the file, so it must be used before the run ends.
    */
-  private static Map<String, PhylogenyTaxonomy> matchLabels(
-      SparkSession spark, MapFunction<String, PhylogenyTaxonomy> matchLabel, Set<String> labels) {
-    Map<String, PhylogenyTaxonomy> taxonomies = new HashMap<>();
-    spark
-        .createDataset(new ArrayList<>(labels), Encoders.STRING())
-        .map(
-            (MapFunction<String, Tuple2<String, PhylogenyTaxonomy>>)
-                label -> new Tuple2<>(label, matchLabel.call(label)),
-            Encoders.tuple(Encoders.STRING(), Encoders.bean(PhylogenyTaxonomy.class)))
-        .collectAsList()
-        .forEach(match -> taxonomies.put(match._1(), match._2()));
-    return taxonomies;
+  private static Dataset<Row> throughTempFile(
+      PhylogenyLabelFiles labelFiles, String name, Iterable<?> rows, StructType schema) {
+    try {
+      return labelFiles.writeAndRead(name, rows, schema);
+    } catch (IOException e) {
+      throw new UncheckedIOException("Can't write the node labels for Spark", e);
+    }
+  }
+
+  /**
+   * The taxonomy of the label of each node, in the order of the nodes. A tree can have millions of
+   * labels no occurrence references, each one a call to the matching service, so they are matched
+   * on the executors, each distinct label once, and read back a partition at a time, not collected:
+   * the driver never holds them all. The matches are cached until the run ends, so sorting them
+   * doesn't call the matching service again.
+   */
+  private static Iterator<LabelMatch> matchLabels(
+      SparkSession spark,
+      PhylogenyLabelFiles labelFiles,
+      MapFunction<String, PhylogenyTaxonomy> matchLabel,
+      List<NodeToMatch> nodes) {
+    log.info("Matching {} node labels against the name matching service", nodes.size());
+    StructType schema =
+        new StructType().add("position", DataTypes.IntegerType).add("label", DataTypes.StringType);
+    // through a file, see PhylogenyLabelFiles
+    Dataset<Row> labelsToMatchFromTempFile =
+        throughTempFile(labelFiles, "labels_to_match", nodes, schema);
+    Dataset<Row> taxonomies =
+        labelFiles.persist(
+            labelsToMatchFromTempFile
+                .select("label")
+                .distinct()
+                // spread the calls over the executors, a distinct can leave few partitions
+                .repartition(spark.sparkContext().defaultParallelism())
+                .map(
+                    (MapFunction<Row, Tuple2<String, PhylogenyTaxonomy>>)
+                        row -> new Tuple2<>(row.getString(0), matchLabel.call(row.getString(0))),
+                    Encoders.tuple(Encoders.STRING(), Encoders.bean(PhylogenyTaxonomy.class)))
+                .toDF("label", "taxonomy"));
+    Iterator<Row> rows =
+        labelsToMatchFromTempFile
+            .join(taxonomies, "label")
+            .select(
+                col("position"),
+                col("taxonomy.scientificName"),
+                col("taxonomy.taxonKey"),
+                col("taxonomy.matchIssues"))
+            .orderBy("position")
+            .toLocalIterator();
+    return new Iterator<>() {
+      @Override
+      public boolean hasNext() {
+        return rows.hasNext();
+      }
+
+      @Override
+      public LabelMatch next() {
+        Row row = rows.next();
+        return new LabelMatch(
+            row.getInt(0),
+            new PhylogenyTaxonomy(row.getString(1), row.getString(2), row.getString(3)));
+      }
+    };
   }
 
   /**
@@ -399,9 +487,28 @@ public final class PhylogeneticTreePipeline {
     if (!file.isValid()) {
       return notValidInRegistry(file);
     }
+    log.info(
+        "Downloading {} of {}, {}",
+        file.getFileName(),
+        datasetKey,
+        file.getSize() == null ? "size unknown" : file.getSize() + " bytes");
+    long start = System.currentTimeMillis();
     String content = registry.getPhylogenyFileContent(datasetKey, file.getFileName());
+    log.info(
+        "Downloaded {} of {} in {} ms, parsing it",
+        file.getFileName(),
+        datasetKey,
+        System.currentTimeMillis() - start);
+    start = System.currentTimeMillis();
     TreeParseResult result =
         PhylogeneticTreeReader.read(file.getFileName(), file.getFormat(), content);
+    log.info(
+        "Parsed {} of {} in {} ms: {} trees, {} nodes",
+        file.getFileName(),
+        datasetKey,
+        System.currentTimeMillis() - start,
+        result.getTreeNames().size(),
+        result.getNodes().size());
     // both use forester, so they should agree. A format pipelines doesn't support, e.g. phyloXML,
     // isn't a disagreement
     if (PhylogeneticTreeReader.supports(file.getFormat()) && !result.isValid()) {

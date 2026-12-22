@@ -154,6 +154,22 @@ public class MetadataServiceClient {
   }
 
   /**
+   * Labelled nodes of the trees the registry lists for a dataset, the labels the trees step links
+   * to occurrences or matches, to tell how big building them is. All the nodes of a tree if the
+   * registry doesn't report its labelled ones. A lower bound for files with more trees than the
+   * registry lists. 0 if the dataset has no trees, or the registry has no archive of it.
+   */
+  public long getPhylogenyLabelledNodeCount(String datasetKey) {
+    return getPhylogenyFiles(datasetKey).orElse(List.of()).stream()
+        .filter(file -> file.getTrees() != null)
+        .flatMap(file -> file.getTrees().stream())
+        .map(PhylogenyFile.Tree::labelledOrAllNodeCount)
+        .filter(Objects::nonNull)
+        .mapToLong(Integer::longValue)
+        .sum();
+  }
+
+  /**
    * requests https://api.gbif.org/v1/experimental/dataset/{datasetKey}/phylogeny/{fileName}
    *
    * @return raw content of the tree file (Newick or Nexus)

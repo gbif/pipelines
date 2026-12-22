@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.stream.Stream;
 import lombok.AccessLevel;
@@ -26,6 +27,8 @@ import org.gbif.pipelines.common.PipelinesVariables.Pipeline;
 import org.gbif.pipelines.common.PipelinesVariables.Pipeline.Conversion;
 import org.gbif.pipelines.common.configs.StepConfiguration;
 import org.gbif.pipelines.common.utils.HdfsUtils;
+import org.gbif.pipelines.core.config.model.WsConfig;
+import org.gbif.pipelines.core.phylogeny.PhylogenyRuns;
 import org.gbif.pipelines.core.pojo.HdfsConfigs;
 import org.gbif.pipelines.tasks.balancer.BalancerConfiguration;
 import org.gbif.pipelines.tasks.verbatims.dwca.DwcaToAvroConfiguration;
@@ -120,7 +123,7 @@ public class VerbatimMessageHandler {
 
       long recordsNumber = recordNumberOpt.get();
 
-      String runner = computeRunner(config, m).name();
+      String runner = runnerForPhylogeny(config, m, computeRunner(config, m)).name();
 
       ValidationResult result = m.getValidationResult();
       if (result != null) {
@@ -183,6 +186,41 @@ public class VerbatimMessageHandler {
     }
 
     throw new IllegalStateException("Runner computation is failed " + datasetId);
+  }
+
+  /**
+   * Sends a run that only builds the phylogenetic trees (PHYLOGENY interpret type) of a dataset
+   * with big trees to the distributed pipeline, whatever its number of records: the trees are built
+   * on the driver and each label is matched against the name matching service, which takes long
+   * with millions of nodes. Other runs, e.g. a full interpretation, keep their runner. A failure to
+   * count the nodes keeps the runner.
+   */
+  static StepRunner runnerForPhylogeny(
+      BalancerConfiguration config, PipelinesVerbatimMessage message, StepRunner runner) {
+    if (runner != StepRunner.STANDALONE
+        || !PhylogenyRuns.isOnlyPhylogeny(message.getInterpretTypes())) {
+      return runner;
+    }
+    String datasetKey = message.getDatasetUuid().toString();
+    OptionalLong nodes = PhylogenyRuns.labelledNodeCount(datasetKey, registry(config));
+    StepRunner chosen =
+        nodes.isPresent() && nodes.getAsLong() > config.switchPhylogenyLabelledNodesNumber
+            ? StepRunner.DISTRIBUTED
+            : runner;
+    log.info(
+        "DatasetID: {}, PHYLOGENY run, switchPhylogenyLabelledNodesNumber: {}, Chosen Runner type: {}",
+        datasetKey,
+        config.switchPhylogenyLabelledNodesNumber,
+        chosen);
+    return chosen;
+  }
+
+  /** The registry: the client's paths start with /v1/, a base URL with a path must end in / */
+  private static WsConfig registry(BalancerConfiguration config) {
+    String url = config.stepConfig.registry.wsUrl;
+    WsConfig wsConfig = new WsConfig();
+    wsConfig.setWsUrl(url.endsWith("/") ? url : url + "/");
+    return wsConfig;
   }
 
   /** Reads number of records from a metadata file */

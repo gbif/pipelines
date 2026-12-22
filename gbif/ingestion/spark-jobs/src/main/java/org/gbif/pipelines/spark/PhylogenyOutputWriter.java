@@ -19,26 +19,32 @@ import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
+import java.io.Writer;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import java.util.zip.GZIPOutputStream;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.LocalFileSystem;
 import org.apache.hadoop.fs.Path;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.LinkedTrees;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeRow;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata.TreeSummary;
 import org.gbif.pipelines.core.phylogeny.PhylogenyTaxonomy;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult;
-import org.gbif.pipelines.core.phylogeny.TreeParseResult.NodeType;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
 import org.gbif.pipelines.spark.util.MapperUtil;
 
@@ -53,13 +59,10 @@ import org.gbif.pipelines.spark.util.MapperUtil;
  *   {attempt}/            the interpretation's output, simple_occurrence...
  *   phylogenetics/        complete trees, only ever renamed into place
  *     global_tree.nex/
- *       0.csv             one CSV per tree in the file, named by its position, as the registry's index
- *       1.csv
+ *       0.csv.gz          the full CSV of each tree in the file, named by its position, as the registry's index
+ *       0_simplified.csv.gz  only the taxonomy of each node
  *       metadata.json     status of the file, warnings and counts, the attempt it was built from
  * </pre>
- *
- * <p>The output path is the interpretation's. The coordinator's cleanup of old attempts leaves the
- * {@code phylogenetics} folders alone. Only they are written and deleted here.
  *
  * <p>Folder names are file names made safe as path segments, and unique: {@code my tree.nex} and
  * {@code my_tree.nex} would both be {@code my_tree.nex}, so the second one written becomes {@code
@@ -67,21 +70,37 @@ import org.gbif.pipelines.spark.util.MapperUtil;
  *
  * <p>The files are written to {@code phylogenetics_tmp} and moved to {@code phylogenetics} when
  * they are all written, see {@link #complete}, so a run doesn't remove the trees being served until
- * the new ones are ready.
+ * the new ones are ready. Runs of the same dataset mustn't overlap: they share {@code
+ * phylogenetics_tmp}.
  *
- * <p>CSV example, one row per node in tree order (preorder), so the tree can be drawn from it with
- * {@code nodeId} and {@code parentId}. A support value written as the label of an internal node is
- * in {@code support}, and the node has no taxonomy. The gbifId is the occurrence the taxonomy comes
- * from, empty when it comes from the node label. When the label doesn't match any taxon, the
- * scientific name and taxonKey are empty and the issues say why:
+ * <p>The CSVs are gzipped, the registry serves them compressed. The full CSV has one row per node
+ * in tree order (preorder), so the tree can be drawn from it with {@code nodeId} and {@code
+ * parentId}; a tip is a node that is no other node's parent. {@code branchLength} is the length of
+ * the branch to the parent as in the file, empty when the file has none. A support value written as
+ * the label of an internal node is in {@code support}, and the node has no taxonomy. The gbifId is
+ * the occurrence the taxonomy comes from, empty when it comes from the node label. A node with a
+ * label or an occurrence but no taxonKey matched no taxon: TAXON_MATCH_NONE isn't written, as it
+ * can be inferred, the other issues are:
  *
  * <pre>
- * nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues
- * 0,,Felidae,INTERNAL,,,Felidae,9703,
- * 1,0,,INTERNAL,95,,,,
- * 2,1,Puma_concolor,TIP,,1001,"Puma concolor (Linnaeus, 1771)",2435099,
- * 3,1,clade_x,TIP,,,,,TAXON_MATCH_NONE
- * 4,0,,TIP,,,,,
+ * nodeId,parentId,label,branchLength,support,gbifId,scientificName,taxonKey,matchIssues
+ * 0,,Felidae,,,,Felidae,9703,
+ * 1,0,,0.3,95,,,,
+ * 2,1,Puma_concolor,0.1,,1001,"Puma concolor (Linnaeus, 1771)",2435099,
+ * 3,1,clade_x,0.000018,,,,,
+ * 4,0,,0.4,,,,,
+ * </pre>
+ *
+ * <p>The simplified CSV has the same rows with only the taxonomy, for clients that read the
+ * structure from the tree file:
+ *
+ * <pre>
+ * nodeId,taxonKey,scientificName,gbifId,matchIssues
+ * 0,9703,Felidae,,
+ * 1,,,,
+ * 2,2435099,"Puma concolor (Linnaeus, 1771)",1001,
+ * 3,,,,
+ * 4,,,,
  * </pre>
  */
 @Slf4j
@@ -90,7 +109,15 @@ class PhylogenyOutputWriter {
   static final String METADATA_FILENAME = "metadata.json";
 
   static final String CSV_HEADER =
-      "nodeId,parentId,label,nodeType,support,gbifId,scientificName,taxonKey,matchIssues";
+      "nodeId,parentId,label,branchLength,support,gbifId,scientificName,taxonKey,matchIssues";
+
+  static final String SIMPLIFIED_CSV_HEADER = "nodeId,taxonKey,scientificName,gbifId,matchIssues";
+
+  /** Not written: a node with a label or an occurrence but no taxonKey matched no taxon */
+  static final String NO_MATCH_ISSUE = "TAXON_MATCH_NONE";
+
+  /** Separator of the match issues, as in {@link PhylogenyTaxonomy#getMatchIssues()} */
+  private static final String ISSUE_SEPARATOR = "|";
 
   /** Conflicts listed in the metadata of a file, the count in the tree summaries is always exact */
   static final int MAX_CONFLICTS_LISTED = 100;
@@ -100,6 +127,8 @@ class PhylogenyOutputWriter {
 
   /** Characters not allowed in a folder or CSV name, see {@link #safeName} */
   private static final Pattern UNSAFE_CHARACTERS = Pattern.compile("[^A-Za-z0-9._-]");
+
+  private static final int GZIP_BUFFER_SIZE = 64 * 1024;
 
   /** Folder the trees are written to before they are complete */
   static final String PHYLOGENETICS_TMP = PHYLOGENETICS + "_tmp";
@@ -132,9 +161,7 @@ class PhylogenyOutputWriter {
     this.oldDir = new Path(datasetDir, PHYLOGENETICS_OLD);
     this.datasetKey = datasetKey;
     this.attempt = attempt;
-    delete(fs, tmpDir);
-    // complete() must never rename onto a phylogenetics_old left by a stopped run
-    recover(fs, outputPath, datasetKey);
+    fs.delete(tmpDir, true);
   }
 
   /**
@@ -153,26 +180,16 @@ class PhylogenyOutputWriter {
   }
 
   /**
-   * After a run that stopped while completing, see {@link #complete}: the previous trees are
-   * restored if the {@code phylogenetics} folder is missing, so they're served again, or deleted if
-   * they were replaced. Run first, before anything that could end the run early.
+   * Writes the CSVs of each tree of a published file, then the file's metadata.
+   *
+   * @param rows the rows of a tree, read once, in the order of the trees, see {@link
+   *     LinkedTrees#rows}: its counts are complete once they are read
    */
-  static void recover(FileSystem fs, String outputPath, String datasetKey) throws IOException {
-    Path datasetDir = datasetDir(outputPath, datasetKey);
-    Path oldDir = new Path(datasetDir, PHYLOGENETICS_OLD);
-    if (!fs.exists(oldDir)) {
-      return;
-    }
-    Path treesDir = new Path(datasetDir, PHYLOGENETICS);
-    if (fs.exists(treesDir)) {
-      delete(fs, oldDir);
-    } else {
-      rename(fs, oldDir, treesDir);
-    }
-  }
-
-  /** Writes a CSV per tree of a published file, then the file's metadata. */
-  void write(TreeParseResult file, List<PhylogeneticTree> trees) throws IOException {
+  void write(
+      TreeParseResult file,
+      List<PhylogeneticTree> trees,
+      Function<PhylogeneticTree, Iterator<NodeRow>> rows)
+      throws IOException {
     String directory = uniqueName(file.getFileName(), directories);
     Path dir = new Path(tmpDir, directory);
     fs.mkdirs(dir);
@@ -190,9 +207,10 @@ class PhylogenyOutputWriter {
 
     List<String> conflicts = new ArrayList<>();
     for (PhylogeneticTree tree : trees) {
-      String csv = tree.getIndex() + ".csv";
-      writeCsv(new Path(dir, csv), tree.getRows());
-      metadata.getTrees().add(summary(tree, csv));
+      String csv = tree.getIndex() + ".csv.gz";
+      String simplifiedCsv = tree.getIndex() + "_simplified.csv.gz";
+      writeCsvs(new Path(dir, csv), new Path(dir, simplifiedCsv), rows.apply(tree));
+      metadata.getTrees().add(summary(tree, csv, simplifiedCsv));
       conflicts.addAll(tree.getConflicts());
     }
     metadata.getWarnings().addAll(listed(conflicts));
@@ -209,34 +227,31 @@ class PhylogenyOutputWriter {
    */
   void complete() throws IOException {
     fs.mkdirs(tmpDir);
-    // a rename onto an existing folder would move the folder inside it, the target never exists
+    // a rename onto an existing folder moves the folder inside it, so the target never exists
+    fs.delete(oldDir, true);
     if (fs.exists(treesDir)) {
-      rename(fs, treesDir, oldDir);
+      rename(treesDir, oldDir);
     }
-    rename(fs, tmpDir, treesDir);
-    delete(fs, oldDir);
-  }
-
-  /**
-   * Deletes a folder and its content, if it exists. Hadoop can report a failed delete by returning
-   * false, as for a folder that doesn't exist, so it fails if the folder is still there.
-   *
-   * @return whether it was deleted, false if it didn't exist
-   */
-  private static boolean delete(FileSystem fs, Path dir) throws IOException {
-    if (fs.delete(dir, true)) {
-      return true;
-    }
-    if (fs.exists(dir)) {
-      throw new IOException("Can't delete " + dir);
-    }
-    return false;
+    rename(tmpDir, treesDir);
+    fs.delete(oldDir, true);
   }
 
   /** Hadoop reports a failed rename by returning false, not by throwing */
-  private static void rename(FileSystem fs, Path from, Path to) throws IOException {
+  private void rename(Path from, Path to) throws IOException {
     if (!fs.rename(from, to)) {
       throw new IOException("Can't rename " + from + " to " + to);
+    }
+  }
+
+  /** Deletes the trees of a dataset that doesn't publish any anymore, so they can't be served. */
+  static void deleteAllTrees(FileSystem fs, String outputPath, String datasetKey)
+      throws IOException {
+    Path datasetDir = datasetDir(outputPath, datasetKey);
+    for (String name : List.of(PHYLOGENETICS, PHYLOGENETICS_TMP, PHYLOGENETICS_OLD)) {
+      Path dir = new Path(datasetDir, name);
+      if (fs.delete(dir, true)) {
+        log.info("Deleted the phylogenetic trees in {}", dir);
+      }
     }
   }
 
@@ -260,13 +275,14 @@ class PhylogenyOutputWriter {
     return listed;
   }
 
-  private static TreeSummary summary(PhylogeneticTree tree, String csv) {
+  private static TreeSummary summary(PhylogeneticTree tree, String csv, String simplifiedCsv) {
     return TreeSummary.builder()
         .index(tree.getIndex())
         .treeName(tree.getTreeName())
         .csv(csv)
-        .tips(count(tree, NodeType.TIP))
-        .internalNodes(count(tree, NodeType.INTERNAL))
+        .simplifiedCsv(simplifiedCsv)
+        .tips(tree.getTips())
+        .internalNodes(tree.getInternalNodes())
         .matchedByOccurrence(tree.getMatchedByOccurrence())
         .matchedByTaxonomy(tree.getMatchedByTaxonomy())
         .unmatched(tree.getUnmatched())
@@ -274,39 +290,83 @@ class PhylogenyOutputWriter {
         .build();
   }
 
-  private static long count(PhylogeneticTree tree, NodeType type) {
-    return tree.getRows().stream().filter(row -> row.node().getType() == type).count();
-  }
-
-  private void writeCsv(Path path, List<NodeRow> rows) throws IOException {
-    try (BufferedWriter writer =
-        new BufferedWriter(
-            new OutputStreamWriter(fs.create(path, false), StandardCharsets.UTF_8))) {
-      writer.write(CSV_HEADER + "\n");
-      for (NodeRow row : rows) {
-        writer.write(csvLine(row) + "\n");
+  /** Writes the full and the simplified gzipped CSVs of a tree, a line per row, in one pass */
+  private void writeCsvs(Path csv, Path simplifiedCsv, Iterator<NodeRow> rows) throws IOException {
+    try (Writer full = gzipWriter(csv);
+        Writer simplified = gzipWriter(simplifiedCsv)) {
+      full.write(CSV_HEADER + "\n");
+      simplified.write(SIMPLIFIED_CSV_HEADER + "\n");
+      while (rows.hasNext()) {
+        NodeRow row = rows.next();
+        full.write(csvLine(row) + "\n");
+        simplified.write(simplifiedCsvLine(row) + "\n");
       }
     }
   }
 
-  /** E.g. {@code 2,1,Puma_concolor,TIP,,1001,"Puma concolor (Linnaeus, 1771)",2435099,} */
-  private static String csvLine(NodeRow row) {
+  private Writer gzipWriter(Path path) throws IOException {
+    return new BufferedWriter(
+        new OutputStreamWriter(
+            new GZIPOutputStream(fs.create(path, false), GZIP_BUFFER_SIZE),
+            StandardCharsets.UTF_8));
+  }
+
+  /** E.g. {@code 2,1,Puma_concolor,0.1,,1001,"Puma concolor (Linnaeus, 1771)",2435099,} */
+  static String csvLine(NodeRow row) {
     TreeNode node = row.node();
-    PhylogenyTaxonomy taxonomy = row.taxonomy() == null ? new PhylogenyTaxonomy() : row.taxonomy();
-    return String.join(
-        ",",
-        Stream.of(
-                String.valueOf(node.getId()),
-                node.getParentId() == null ? null : String.valueOf(node.getParentId()),
-                node.getLabel(),
-                node.getType().name(),
-                node.getSupport(),
-                row.gbifId(),
-                taxonomy.getScientificName(),
-                taxonomy.getTaxonKey(),
-                taxonomy.getMatchIssues())
-            .map(PhylogenyOutputWriter::csvValue)
-            .toList());
+    PhylogenyTaxonomy taxonomy = taxonomy(row);
+    return csvLine(
+        String.valueOf(node.getId()),
+        node.getParentId() == null ? null : String.valueOf(node.getParentId()),
+        node.getLabel(),
+        branchLength(node.getBranchLength()),
+        node.getSupport(),
+        row.gbifId(),
+        taxonomy.getScientificName(),
+        taxonomy.getTaxonKey(),
+        written(taxonomy.getMatchIssues()));
+  }
+
+  /** E.g. {@code 2,2435099,"Puma concolor (Linnaeus, 1771)",1001,} */
+  static String simplifiedCsvLine(NodeRow row) {
+    PhylogenyTaxonomy taxonomy = taxonomy(row);
+    return csvLine(
+        String.valueOf(row.node().getId()),
+        taxonomy.getTaxonKey(),
+        taxonomy.getScientificName(),
+        row.gbifId(),
+        written(taxonomy.getMatchIssues()));
+  }
+
+  private static PhylogenyTaxonomy taxonomy(NodeRow row) {
+    return row.taxonomy() == null ? new PhylogenyTaxonomy() : row.taxonomy();
+  }
+
+  private static String csvLine(String... values) {
+    return String.join(",", Stream.of(values).map(PhylogenyOutputWriter::csvValue).toList());
+  }
+
+  /**
+   * The match issues as written: without {@link #NO_MATCH_ISSUE}, which can be inferred. Null if
+   * there are no others.
+   */
+  static String written(String issues) {
+    if (issues == null) {
+      return null;
+    }
+    String written =
+        Stream.of(issues.split(Pattern.quote(ISSUE_SEPARATOR)))
+            .filter(issue -> !issue.isBlank() && !issue.equals(NO_MATCH_ISSUE))
+            .collect(Collectors.joining(ISSUE_SEPARATOR));
+    return written.isEmpty() ? null : written;
+  }
+
+  /**
+   * A branch length as a plain decimal, without exponent or trailing zeros, e.g. {@code 0.000018}
+   * rather than {@code 1.8E-5}, so any CSV reader takes it as a number. Null when there's none.
+   */
+  static String branchLength(Double length) {
+    return length == null ? null : BigDecimal.valueOf(length).stripTrailingZeros().toPlainString();
   }
 
   /** Writes the metadata and logs its warnings and tree summaries. */
@@ -317,21 +377,6 @@ class PhylogenyOutputWriter {
 
     try (OutputStream out = fs.create(new Path(dir, METADATA_FILENAME), false)) {
       MapperUtil.MAPPER.writerWithDefaultPrettyPrinter().writeValue(out, metadata);
-    }
-  }
-
-  /**
-   * Deletes the trees of a dataset that doesn't publish any anymore, so the old CSVs can't be
-   * served: complete, being written, or swapped out.
-   */
-  static void deleteAllTrees(FileSystem fs, String outputPath, String datasetKey)
-      throws IOException {
-    Path datasetDir = datasetDir(outputPath, datasetKey);
-    for (String name : List.of(PHYLOGENETICS, PHYLOGENETICS_TMP, PHYLOGENETICS_OLD)) {
-      Path dir = new Path(datasetDir, name);
-      if (delete(fs, dir)) {
-        log.info("Deleted the phylogenetic trees in {}", dir);
-      }
     }
   }
 
