@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -16,6 +17,8 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.apache.spark.sql.Row;
+import org.apache.spark.sql.catalyst.expressions.GenericRowWithSchema;
+import org.apache.spark.sql.types.StructType;
 import org.gbif.api.vocabulary.Extension;
 import org.gbif.dwc.terms.AcTerm;
 import org.gbif.dwc.terms.DcTerm;
@@ -43,6 +46,7 @@ import org.gbif.pipelines.io.avro.LocationRecord;
 import org.gbif.pipelines.io.avro.MachineTag;
 import org.gbif.pipelines.io.avro.MetadataRecord;
 import org.gbif.pipelines.io.avro.MultiTaxonRecord;
+import org.gbif.pipelines.io.avro.OccurrenceHdfsRecord;
 import org.gbif.pipelines.io.avro.grscicoll.GrscicollRecord;
 import org.junit.jupiter.api.Test;
 
@@ -120,7 +124,7 @@ class InterpretTest {
     }
     Set<Object> expected =
         Terms.LOCATION.stream().map(Term::qualifiedName).collect(Collectors.toSet());
-    expected.add(DwcTerm.parentEventID.qualifiedName()); // set by WithIdUdf
+    expected.add(DwcTerm.parentEventID.qualifiedName()); // only for an ID that is not used
     assertEquals(expected, read);
   }
 
@@ -139,7 +143,9 @@ class InterpretTest {
     // The identification can also come from the extension
     ExtendedRecord extension =
         record(Map.of(DwcTerm.decimalLatitude.qualifiedName(), "55.6", "x", "y"));
-    extension.setExtensions(Map.of(DwcTerm.Identification.qualifiedName(), List.of(terms)));
+    Map<String, String> clean = new HashMap<>(terms);
+    clean.replaceAll((k, v) -> v.trim());
+    extension.setExtensions(Map.of(DwcTerm.Identification.qualifiedName(), List.of(clean)));
 
     for (ExtendedRecord er : List.of(record(terms), record(withoutName), extension)) {
       LocationRecord expectedLocation = LocationInterpreter.interpret(er, METADATA, DENMARK);
@@ -154,19 +160,14 @@ class InterpretTest {
           new TaxonomyUdf(List.of("a", "b"), ECHO)
               .call(split.getTaxonTerms(), location.getString(1));
 
-      assertSame(expectedLocation, location.getString(0), split);
-      assertSame(expectedTaxon, taxon, split);
+      assertSame(expectedLocation, location.getString(0));
+      assertSame(expectedTaxon, taxon);
     }
   }
 
-  private static void assertSame(Object expected, String actual, Occurrence split)
-      throws Exception {
-    var a = Terms.MAPPER.readTree(new WithIdUdf().call(actual, split.getId(), split.getParentId()));
-    var e = Terms.MAPPER.readTree(Terms.MAPPER.writeValueAsString(expected));
-    for (JsonNode n : List.of(a, e)) {
-      ((com.fasterxml.jackson.databind.node.ObjectNode) n).remove("created");
-    }
-    assertEquals(e, a);
+  /** Apart from the IDs, which are not in the table. */
+  private static void assertSame(Object expected, String actual) throws Exception {
+    assertSame(Terms.MAPPER.readTree(Terms.MAPPER.writeValueAsString(expected)), actual);
   }
 
   @Test
@@ -200,7 +201,9 @@ class InterpretTest {
     assertEquals(
         "{\"" + country + "\":\"Denmark\"}",
         split(record(Map.of("x", "y")), metadata).getLocationTerms());
-    assertEquals("{}", split(record(Map.of(country, "")), metadata).getLocationTerms());
+    assertEquals(
+        "{\"" + country + "\":\"Denmark\"}",
+        split(record(Map.of(country, "")), metadata).getLocationTerms());
     assertFalse(new Terms(metadata, VOCABULARIES).call(record(Map.of())).hasNext());
   }
 
@@ -245,8 +248,11 @@ class InterpretTest {
 
   private static void assertSame(JsonNode expected, String actual) throws Exception {
     JsonNode a = Terms.MAPPER.readTree(actual);
-    ((com.fasterxml.jackson.databind.node.ObjectNode) a).remove("created");
-    ((com.fasterxml.jackson.databind.node.ObjectNode) expected).remove("created");
+    for (JsonNode n : List.of(expected, a)) {
+      ObjectNode record = (ObjectNode) n;
+      record.remove(List.of("created", "id", "coreId", "parentId"));
+      record.path("taxonRecords").forEach(t -> ((ObjectNode) t).remove("id"));
+    }
     assertEquals(expected, a);
   }
 
@@ -311,6 +317,55 @@ class InterpretTest {
     Occurrence without = split(record(Map.of("x", "y")), METADATA);
     assertFalse(without.getMultimedia().contains("multimediaItems"));
     assertFalse(without.getDnaDerivedData().contains("dnaDerivedDataItems"));
+  }
+
+  @Test
+  void keepsTheVerbatimValuesForTheTable() throws Exception {
+    ExtendedRecord er =
+        record(Map.of(DwcTerm.locality.qualifiedName(), " a ", DwcTerm.sex.qualifiedName(), ""));
+    String title = DcTerm.title.qualifiedName();
+    er.setExtensions(
+        Map.of(
+            Extension.MULTIMEDIA.getRowType(),
+            List.of(Map.of(DcTerm.identifier.qualifiedName(), "http://a.org/1", title, " a\nb ")),
+            "http://example.org/unknown",
+            List.of(Map.of(title, "a"))));
+    Occurrence split = split(er, METADATA);
+    ExtendedRecord verbatim = Terms.MAPPER.readValue(split.getVerbatim(), ExtendedRecord.class);
+    assertEquals(Map.of(DwcTerm.locality.qualifiedName(), " a "), verbatim.getCoreTerms());
+    assertEquals(Set.of(Extension.MULTIMEDIA.getRowType()), verbatim.getExtensions().keySet());
+    assertEquals(
+        "a b", verbatim.getExtensions().get(Extension.MULTIMEDIA.getRowType()).get(0).get(title));
+
+    // All but the lookups, which are null if there was nothing to look up
+    String[] columns = {
+      "verbatim",
+      "basic",
+      "temporal",
+      "multimedia",
+      "dnaDerivedData",
+      "location",
+      "taxon",
+      "grscicoll"
+    };
+    Object[] values = {
+      split.getVerbatim(),
+      split.getBasic(),
+      split.getTemporal(),
+      split.getMultimedia(),
+      split.getDnaDerivedData(),
+      null,
+      null,
+      null
+    };
+    StructType schema = new StructType();
+    for (String column : columns) {
+      schema = schema.add(column, "string");
+    }
+    OccurrenceHdfsRecord row =
+        new FlatTable(METADATA).call(new GenericRowWithSchema(values, schema));
+    assertEquals("a", row.getV_locality());
+    assertEquals(List.of(Extension.MULTIMEDIA.getRowType()), row.getDwcaextension());
   }
 
   @Test

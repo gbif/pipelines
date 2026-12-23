@@ -5,10 +5,12 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import org.apache.spark.api.java.function.FlatMapFunction;
 import org.gbif.dwc.terms.DwcTerm;
@@ -23,7 +25,6 @@ import org.gbif.pipelines.core.interpreters.core.LocationInterpreter;
 import org.gbif.pipelines.core.interpreters.core.TaxonomyInterpreter;
 import org.gbif.pipelines.core.interpreters.core.TemporalInterpreter;
 import org.gbif.pipelines.core.utils.IdentificationUtils;
-import org.gbif.pipelines.core.utils.ModelUtils;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.MetadataRecord;
 
@@ -134,13 +135,11 @@ record Terms(MetadataRecord metadata, Vocabularies vocabularies)
   @Override
   public Iterator<Occurrence> call(ExtendedRecord verbatim) throws Exception {
     List<Occurrence> rows = new ArrayList<>();
-    for (ExtendedRecord er : OccurrenceExtensionConverter.toOccurrences(verbatim)) {
-      if (!er.getCoreTerms().isEmpty()) {
-        DefaultValuesInterpreter.interpret(er, metadata);
+    for (ExtendedRecord occurrence : OccurrenceExtensionConverter.toOccurrences(verbatim)) {
+      if (!occurrence.getCoreTerms().isEmpty()) {
+        ExtendedRecord er = clean(occurrence);
         rows.add(
             new Occurrence(
-                er.getId(),
-                ModelUtils.extractOptValue(er, DwcTerm.parentEventID).orElse(null),
                 geocodeTerms(er.getCoreTerms()),
                 toJson(er.getCoreTerms(), LOCATION),
                 // from the identification extension if the record itself has no identification
@@ -148,6 +147,7 @@ record Terms(MetadataRecord metadata, Vocabularies vocabularies)
                 COLLECTION.stream().anyMatch(t -> hasValue(er.getCoreTerms(), t))
                     ? toJson(er.getCoreTerms(), GRSCICOLL)
                     : null,
+                MAPPER.writeValueAsString(er),
                 MAPPER.writeValueAsString(BasicInterpreter.interpret(er, vocabularies.get())),
                 MAPPER.writeValueAsString(DATES.interpret(er)),
                 MAPPER.writeValueAsString(Extensions.multimedia(er)),
@@ -155,6 +155,31 @@ record Terms(MetadataRecord metadata, Vocabularies vocabularies)
       }
     }
     return rows.iterator();
+  }
+
+  /** As the existing pipeline does: empty values count as missing, and get the default value. */
+  private ExtendedRecord clean(ExtendedRecord er) {
+    return DefaultValuesInterpreter.interpret(
+        ExtendedRecord.newBuilder()
+            .setId(er.getId())
+            .setCoreId(er.getId())
+            .setCoreTerms(withoutEmpty(er.getCoreTerms(), Function.identity()))
+            .setExtensions(Extensions.clean(er))
+            .build(),
+        metadata);
+  }
+
+  static Map<String, String> withoutEmpty(
+      Map<String, String> values, Function<String, String> cleaner) {
+    Map<String, String> cleaned = new HashMap<>();
+    values.forEach(
+        (term, value) -> {
+          String clean = cleaner.apply(value);
+          if (clean != null && !clean.isEmpty()) {
+            cleaned.put(term, clean);
+          }
+        });
+    return cleaned;
   }
 
   /**
@@ -188,10 +213,10 @@ record Terms(MetadataRecord metadata, Vocabularies vocabularies)
     return MAPPER.writeValueAsString(selected);
   }
 
-  /** A record of only these terms, for the interpreters. Its ID is set later by WithIdUdf. */
+  /** A record of only these terms, for the interpreters. They need an ID, but it is not used. */
   static ExtendedRecord toRecord(String json) throws JsonProcessingException {
     Map<String, String> terms = MAPPER.readValue(json, new TypeReference<>() {});
     terms.put("", ""); // the interpreters reject a record without any terms
-    return ExtendedRecord.newBuilder().setId("replaced by WithIdUdf").setCoreTerms(terms).build();
+    return ExtendedRecord.newBuilder().setId("shared").setCoreTerms(terms).build();
   }
 }

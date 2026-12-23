@@ -9,7 +9,7 @@ import org.gbif.pipelines.core.parsers.grscicoll.GrscicollLookupResponse;
 import org.gbif.pipelines.io.avro.MetadataRecord;
 import org.gbif.pipelines.io.avro.grscicoll.GrscicollRecord;
 
-/** Matches the institution and collection of specimens: a JSON GrscicollRecord, without its ID. */
+/** Matches the institution and collection of specimens: a JSON GrscicollRecord. */
 record GrscicollUdf(
     MetadataRecord metadata, Function<GrscicollLookupRequest, GrscicollLookupResponse> lookup)
     implements UDF1<String, String> {
@@ -20,7 +20,6 @@ record GrscicollUdf(
         GrscicollRecord.newBuilder().setCreated(Instant.now().toEpochMilli()).build();
     GrscicollInterpreter.grscicollInterpreter(lookup, metadata)
         .accept(Terms.toRecord(terms), record);
-    record.setId(null);
     return Terms.MAPPER.writeValueAsString(record);
   }
 }

@@ -4,17 +4,16 @@ Interprets the occurrences of a dataset from verbatim Avro to Parquet, on a Spar
 for any size of dataset. It uses no HBase or key-value stores: lookups go to services running as sidecars of the
 executors.
 
-**Status:** occurrences only, not events: basic fields, dates, extensions, location, taxonomy and GRSciColl. GBIF IDs are
-not handled. The output has one row per occurrence: its `id`, and a JSON record in each of `basic`, `temporal`,
-`multimedia`, `dnaDerivedData`, `location`, `taxon` and `grscicoll`, as in the columns written by `spark-jobs`.
-`grscicoll` leaves out the ID, and is null if the record has no institution or collection.
+**Status:** occurrences only, not events. The output is the occurrence table, with the same columns as the
+`occurrence` HDFS view written by `spark-jobs`. GBIF IDs (`gbifid`) and clustering (`isincluster`) are not handled, so
+are null.
 
 ```
-verbatim.avro → occurrences, interpret basic fields, dates and extensions → records
-  → distinct coordinates + country → geocode-ws  → geocodes ┐
-  → join geocodes, interpret location ──────────────────────┴→ located
-  → distinct names + checklist     → matching-ws → taxa     → join taxa
-  → distinct institution + collection → registry → grscicoll → join grscicoll → Parquet
+verbatim.avro → occurrences: clean verbatim values, interpret basic fields, dates and extensions → records
+  → distinct coordinates + country       → geocode-ws  → join, interpret location → located
+  → distinct names + checklist           → matching-ws → join
+  → distinct institution + collection    → registry    → join
+  → join records, convert to the table   → Parquet
 ```
 
 | class | |
@@ -25,7 +24,7 @@ verbatim.avro → occurrences, interpret basic fields, dates and extensions → 
 | `Vocabularies` | downloaded once by the client, and sent to the executors |
 | `GeocodeUdf`, `TaxonomyUdf`, `GrscicollUdf` | the lookups, one call per distinct set of terms |
 | `LocationUdf` | interprets every record, using the joined geocodes (`Geocodes`) |
-| `WithIdUdf` | sets the record's IDs |
+| `FlatTable` | converts the interpreted records to a row of the table |
 | `GeocodeClient`, `MatchClient`, `GrscicollClient` | call the services, through `Http` |
 
 ## Large datasets
@@ -68,7 +67,8 @@ java --add-opens=java.base/java.nio=ALL-UNNAMED -cp "$(ls *-shaded.jar):lib/*" \
   --match=http://localhost:8090 \
   --grscicoll=https://api.gbif.org/v1 \
   --checklists=<checklist key>,<checklist key> \
-  --countryChecklists=<country code>:<checklist key>
+  --countryChecklists=<country code>:<checklist key> \
+  --classifications=<checklist key>:gbif,<checklist key>:za
 ```
 
 - `--input` and `--output` are read and written by the server, not the client.
@@ -81,3 +81,4 @@ java --add-opens=java.base/java.nio=ALL-UNNAMED -cp "$(ls *-shaded.jar):lib/*" \
   distinct institutions and collections.
 - `--countryChecklists` (optional, comma separated) are matched as well for records in that country. The service must
   have every checklist listed.
+- `--classifications` (optional) adds a column for each checklist, such as `gbif_classification`.

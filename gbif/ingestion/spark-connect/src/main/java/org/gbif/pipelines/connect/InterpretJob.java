@@ -4,12 +4,14 @@ import static org.apache.spark.sql.functions.call_udf;
 import static org.apache.spark.sql.functions.col;
 import static org.apache.spark.sql.functions.concat;
 import static org.apache.spark.sql.functions.lit;
+import static org.apache.spark.sql.functions.monotonically_increasing_id;
 import static org.apache.spark.sql.functions.sha2;
 import static org.apache.spark.sql.functions.struct;
 import static org.apache.spark.sql.functions.to_json;
 import static org.apache.spark.sql.functions.when;
 
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -27,6 +29,7 @@ import org.gbif.pipelines.core.interpreters.metadata.MetadataInterpreter;
 import org.gbif.pipelines.core.ws.metadata.MetadataServiceClient;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.MetadataRecord;
+import org.gbif.pipelines.io.avro.OccurrenceHdfsRecord;
 
 /** Interprets the occurrences of a dataset from verbatim Avro to Parquet, on Spark Connect. */
 public class InterpretJob {
@@ -60,10 +63,7 @@ public class InterpretJob {
       spark.addArtifact(
           InterpretJob.class.getProtectionDomain().getCodeSource().getLocation().toURI());
 
-      Map<String, String> countryChecklists =
-          list(args.get("countryChecklists")).stream()
-              .map(c -> c.split(":"))
-              .collect(Collectors.toMap(c -> c[0], c -> c[1]));
+      Map<String, String> countryChecklists = map(args.get("countryChecklists"));
 
       GeocodeClient geocoder = new GeocodeClient(args.get("geocode"));
       MatchClient matcher = new MatchClient(args.get("match"));
@@ -91,14 +91,20 @@ public class InterpretJob {
               "interpret_grscicoll",
               new GrscicollUdf(metadata, new GrscicollClient(args.get("grscicoll"))),
               DataTypes.StringType);
-      spark.udf().register("with_id", new WithIdUdf(), DataTypes.StringType);
 
-      interpret(
+      Dataset<Row> interpreted =
+          interpret(
               spark,
               args.get("input"),
               new Terms(metadata, Vocabularies.download(args.get("vocabularies"))),
-              args.get("output") + "-stages/")
+              args.get("output") + "-stages/");
+      Dataset<Row> table =
+          interpreted
+              .map(new FlatTable(metadata), Encoders.bean(OccurrenceHdfsRecord.class))
+              .toDF();
+      FlatTable.withClassifications(table, map(args.get("classifications")))
           .write()
+          .option("compression", "zstd")
           .mode(SaveMode.Overwrite)
           .parquet(args.get("output"));
     } finally {
@@ -110,9 +116,16 @@ public class InterpretJob {
     return arg == null || arg.isEmpty() ? List.of() : List.of(arg.split(","));
   }
 
+  /** From key:value,key:value in the same order. */
+  private static Map<String, String> map(String arg) {
+    Map<String, String> map = new LinkedHashMap<>();
+    list(arg).stream().map(e -> e.split(":")).forEach(e -> map.put(e[0], e[1]));
+    return map;
+  }
+
   /**
-   * One row per occurrence: its id and the interpreted records. Each stage is written to Parquet,
-   * so that no lookup is repeated by a later stage or if an executor is lost.
+   * One row per occurrence, of the interpreted records. Each stage is written to Parquet, so that
+   * no lookup is repeated by a later stage or if an executor is lost.
    */
   static Dataset<Row> interpret(SparkSession spark, String input, Terms terms, String stages) {
     Dataset<Row> records =
@@ -123,7 +136,7 @@ public class InterpretJob {
                 .load(input)
                 .as(Encoders.bean(ExtendedRecord.class))
                 .flatMap(terms, Encoders.bean(Occurrence.class))
-                .toDF(),
+                .withColumn("row", monotonically_increasing_id()),
             stages + "records");
 
     Dataset<Row> geocodes = lookup(records, "geocode", stages + "geocodes", "geocodeTerms");
@@ -132,35 +145,24 @@ public class InterpretJob {
             join(records, geocodes, "geocodeTerms")
                 .withColumn(
                     "l", call_udf("interpret_location", col("locationTerms"), col("result")))
-                .select(
-                    "id",
-                    "parentId",
-                    "taxonTerms",
-                    "grscicollTerms",
-                    "basic",
-                    "temporal",
-                    "multimedia",
-                    "dnaDerivedData",
-                    "l.location",
-                    "l.countryChecklist"),
+                .select("row", "taxonTerms", "grscicollTerms", "l.location", "l.countryChecklist"),
             stages + "located");
 
     String[] taxon = {"taxonTerms", "countryChecklist"};
     Dataset<Row> taxa = lookup(located, "interpret_taxonomy", stages + "taxa", taxon);
-    Dataset<Row> matched = join(located, taxa, taxon).withColumnRenamed("result", "taxon");
-
     Dataset<Row> grscicoll =
         lookup(records, "interpret_grscicoll", stages + "grscicoll", "grscicollTerms");
-    return join(matched, grscicoll, "grscicollTerms")
-        .select(
-            col("id"),
-            col("basic"),
-            col("temporal"),
-            col("multimedia"),
-            col("dnaDerivedData"),
-            call_udf("with_id", col("location"), col("id"), col("parentId")).as("location"),
-            call_udf("with_id", col("taxon"), col("id"), col("parentId")).as("taxon"),
-            col("result").as("grscicoll"));
+
+    // The large columns are only added here, so that the joins above don't move them
+    Dataset<Row> matched =
+        join(
+                join(located, taxa, taxon).withColumnRenamed("result", "taxon"),
+                grscicoll,
+                "grscicollTerms")
+            .select(col("row"), col("location"), col("taxon"), col("result").as("grscicoll"));
+    return records
+        .select("row", "verbatim", "basic", "temporal", "multimedia", "dnaDerivedData")
+        .join(matched, "row");
   }
 
   /** Calls a function once for each distinct set of inputs: rows of a key and the result. */
@@ -186,7 +188,7 @@ public class InterpretJob {
   private static Dataset<Row> join(Dataset<Row> records, Dataset<Row> lookup, String... inputs) {
     // Many records may have no input: a key of their own spreads them over the partitions
     Column key =
-        when(col(inputs[0]).isNotNull(), key(inputs)).otherwise(concat(lit("~"), col("id")));
+        when(col(inputs[0]).isNotNull(), key(inputs)).otherwise(concat(lit("~"), col("row")));
     return records.withColumn("key", key).join(lookup, new String[] {"key"}, "left").drop("key");
   }
 
