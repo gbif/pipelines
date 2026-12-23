@@ -7,6 +7,7 @@ import static org.gbif.pipelines.core.utils.ModelUtils.hasValue;
 
 import com.google.common.collect.Range;
 import java.io.Serializable;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
@@ -62,6 +63,22 @@ public class TemporalInterpreter implements Serializable {
     this.temporalRangeParser =
         TemporalRangeParser.builder().temporalParser(temporalParser).create();
     this.explicitRangeEnd = explicitRangeEnd == null;
+  }
+
+  /** Interprets all the fields of a {@link TemporalRecord}. */
+  public TemporalRecord interpret(ExtendedRecord source) {
+    TemporalRecord record =
+        TemporalRecord.newBuilder()
+            .setId(source.getId())
+            .setCoreId(source.getCoreId())
+            .setCreated(Instant.now().toEpochMilli())
+            .build();
+    interpretTemporal(source, record);
+    interpretModified(source, record);
+    interpretDateIdentified(source, record);
+    setCoreId(source, record);
+    setParentEventId(source, record);
+    return record;
   }
 
   public void interpretTemporal(ExtendedRecord er, TemporalRecord tr) {

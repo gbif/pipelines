@@ -34,7 +34,6 @@ import org.gbif.pipelines.io.avro.MachineTag;
 import org.gbif.pipelines.io.avro.MetadataRecord;
 import org.gbif.pipelines.io.avro.MultiTaxonRecord;
 import org.junit.jupiter.api.Test;
-import scala.Tuple5;
 
 class InterpretTest {
 
@@ -59,6 +58,11 @@ class InterpretTest {
               .withDiagnostics(Diagnostics.builder().withMatchType(MatchType.EXACT).build())
               .build();
 
+  private static final Vocabularies VOCABULARIES =
+      new Vocabularies(
+          "interpret",
+          Vocabularies.NAMES.keySet().stream()
+              .collect(Collectors.toMap(t -> t, t -> VocabulariesTest.export("Test"))));
   private static final Map<String, String> COUNTRY_CHECKLISTS = Map.of("DK", "danish");
   private static final MetadataRecord METADATA =
       MetadataRecord.newBuilder().setId("dataset").setDatasetPublishingCountry("SE").build();
@@ -72,9 +76,8 @@ class InterpretTest {
         .build();
   }
 
-  private static Tuple5<String, String, String, String, String> split(
-      ExtendedRecord er, MetadataRecord metadata) throws Exception {
-    return new Terms(metadata).call(er).next();
+  private static Occurrence split(ExtendedRecord er, MetadataRecord metadata) throws Exception {
+    return new Terms(metadata, VOCABULARIES).call(er).next();
   }
 
   private static Row location(String terms) throws Exception {
@@ -135,19 +138,19 @@ class InterpretTest {
           .accept(er, expectedTaxon);
 
       var split = split(er, METADATA);
-      Row location = location(split._4());
+      Row location = location(split.getLocationTerms());
       String taxon =
-          new TaxonomyUdf(List.of("a", "b"), ECHO).call(split._5(), location.getString(1));
+          new TaxonomyUdf(List.of("a", "b"), ECHO)
+              .call(split.getTaxonTerms(), location.getString(1));
 
       assertSame(expectedLocation, location.getString(0), split);
       assertSame(expectedTaxon, taxon, split);
     }
   }
 
-  private static void assertSame(
-      Object expected, String actual, Tuple5<String, String, String, String, String> split)
+  private static void assertSame(Object expected, String actual, Occurrence split)
       throws Exception {
-    var a = Terms.MAPPER.readTree(new WithIdUdf().call(actual, split._1(), split._2()));
+    var a = Terms.MAPPER.readTree(new WithIdUdf().call(actual, split.getId(), split.getParentId()));
     var e = Terms.MAPPER.readTree(Terms.MAPPER.writeValueAsString(expected));
     for (JsonNode n : List.of(a, e)) {
       ((com.fasterxml.jackson.databind.node.ObjectNode) n).remove("created");
@@ -184,9 +187,10 @@ class InterpretTest {
                 .build()));
     String country = DwcTerm.country.qualifiedName();
     assertEquals(
-        "{\"" + country + "\":\"Denmark\"}", split(record(Map.of("x", "y")), metadata)._4());
-    assertEquals("{}", split(record(Map.of(country, "")), metadata)._4());
-    assertFalse(new Terms(metadata).call(record(Map.of())).hasNext());
+        "{\"" + country + "\":\"Denmark\"}",
+        split(record(Map.of("x", "y")), metadata).getLocationTerms());
+    assertEquals("{}", split(record(Map.of(country, "")), metadata).getLocationTerms());
+    assertFalse(new Terms(metadata, VOCABULARIES).call(record(Map.of())).hasNext());
   }
 
   /** Everything the interpretation needs must be in the distinct lookups, or it is not scalable. */
@@ -213,15 +217,16 @@ class InterpretTest {
       Map<String, String> all = new HashMap<>(terms);
       all.put(DwcTerm.locality.qualifiedName(), "somewhere");
       var split = split(record(all), METADATA);
-      assertFalse(String.valueOf(split._3()).contains("somewhere"));
+      assertFalse(String.valueOf(split.getGeocodeTerms()).contains("somewhere"));
       String geocodes =
-          split._3() == null
+          split.getGeocodeTerms() == null
               ? null
-              : new GeocodeUdf(METADATA, COUNTRY_CHECKLISTS, DENMARK).call(split._3());
+              : new GeocodeUdf(METADATA, COUNTRY_CHECKLISTS, DENMARK).call(split.getGeocodeTerms());
 
-      Row expected = location(split._4());
+      Row expected = location(split.getLocationTerms());
       Row actual =
-          new LocationUdf(METADATA, COUNTRY_CHECKLISTS, r -> fail()).call(split._4(), geocodes);
+          new LocationUdf(METADATA, COUNTRY_CHECKLISTS, r -> fail())
+              .call(split.getLocationTerms(), geocodes);
       assertSame(Terms.MAPPER.readTree(expected.getString(0)), actual.getString(0));
       assertEquals(expected.get(1), actual.get(1));
     }

@@ -5,11 +5,11 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Function;
 import lombok.NoArgsConstructor;
 import org.gbif.api.vocabulary.OccurrenceIssue;
 import org.gbif.api.vocabulary.OccurrenceStatus;
 import org.gbif.dwc.terms.DwcTerm;
-import org.gbif.kvs.KeyValueStore;
 import org.gbif.pipelines.io.avro.BasicRecord;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.junit.Test;
@@ -18,7 +18,7 @@ public class InterpretOccurrenceStatusTest {
 
   private static final String ID = "777";
 
-  private static final KeyValueStore<String, OccurrenceStatus> OCCURRENCE_STATUS_VOCABULARY_STUB =
+  private static final Function<String, OccurrenceStatus> OCCURRENCE_STATUS_VOCABULARY_STUB =
       OccurrenceStatusKvStoreStub.create();
 
   @Test
@@ -420,8 +420,7 @@ public class InterpretOccurrenceStatusTest {
   }
 
   @NoArgsConstructor(staticName = "create")
-  private static class OccurrenceStatusKvStoreStub
-      implements KeyValueStore<String, OccurrenceStatus> {
+  private static class OccurrenceStatusKvStoreStub implements Function<String, OccurrenceStatus> {
 
     private static final Map<String, OccurrenceStatus> MAP = new HashMap<>();
 
@@ -433,12 +432,9 @@ public class InterpretOccurrenceStatusTest {
     }
 
     @Override
-    public OccurrenceStatus get(String s) {
+    public OccurrenceStatus apply(String s) {
       return MAP.get(s);
     }
-
-    @Override
-    public void close() {}
   }
 
   private void assertIssueSize(BasicRecord br, int expectedSize) {

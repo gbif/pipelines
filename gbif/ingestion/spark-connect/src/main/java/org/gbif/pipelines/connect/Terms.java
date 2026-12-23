@@ -14,24 +14,25 @@ import org.apache.spark.api.java.function.FlatMapFunction;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.dwc.terms.GbifTerm;
 import org.gbif.dwc.terms.Term;
+import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.converters.OccurrenceExtensionConverter;
+import org.gbif.pipelines.core.interpreters.core.BasicInterpreter;
 import org.gbif.pipelines.core.interpreters.core.DefaultValuesInterpreter;
 import org.gbif.pipelines.core.interpreters.core.LocationInterpreter;
 import org.gbif.pipelines.core.interpreters.core.TaxonomyInterpreter;
+import org.gbif.pipelines.core.interpreters.core.TemporalInterpreter;
 import org.gbif.pipelines.core.utils.IdentificationUtils;
 import org.gbif.pipelines.core.utils.ModelUtils;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.MetadataRecord;
-import scala.Tuple5;
 
 /**
- * Splits a verbatim record into its occurrences, and each of those into the terms that are looked
- * up or interpreted together, as JSON. Records with the same JSON have the same result.
+ * Splits a verbatim record into its occurrences. For each it interprets the basic fields and dates,
+ * which need no lookup services, and selects the terms that are looked up or interpreted together
+ * later. All are JSON.
  */
-record Terms(MetadataRecord metadata)
-    implements FlatMapFunction<ExtendedRecord, Tuple5<String, String, String, String, String>> {
-
-  static final String[] COLUMNS = {"id", "parentId", "geocodeTerms", "locationTerms", "taxonTerms"};
+record Terms(MetadataRecord metadata, Vocabularies vocabularies)
+    implements FlatMapFunction<ExtendedRecord, Occurrence> {
 
   /** Every term read by {@link LocationInterpreter}. InterpretTest fails if one is missing. */
   static final List<Term> LOCATION =
@@ -106,25 +107,32 @@ record Terms(MetadataRecord metadata)
           DwcTerm.taxonID,
           DwcTerm.taxonConceptID);
 
+  /** With the default orderings of the existing pipeline. */
+  private static final TemporalInterpreter DATES =
+      TemporalInterpreter.builder()
+          .orderings(new PipelinesConfig().getDefaultDateFormat())
+          .create();
+
   /** As in the existing pipeline, which leaves out empty values. */
   static final ObjectMapper MAPPER =
       new ObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_EMPTY);
 
   @Override
-  public Iterator<Tuple5<String, String, String, String, String>> call(ExtendedRecord verbatim)
-      throws Exception {
-    List<Tuple5<String, String, String, String, String>> rows = new ArrayList<>();
+  public Iterator<Occurrence> call(ExtendedRecord verbatim) throws Exception {
+    List<Occurrence> rows = new ArrayList<>();
     for (ExtendedRecord er : OccurrenceExtensionConverter.toOccurrences(verbatim)) {
       if (!er.getCoreTerms().isEmpty()) {
         DefaultValuesInterpreter.interpret(er, metadata);
         rows.add(
-            new Tuple5<>(
+            new Occurrence(
                 er.getId(),
                 ModelUtils.extractOptValue(er, DwcTerm.parentEventID).orElse(null),
                 geocodeTerms(er.getCoreTerms()),
                 toJson(er.getCoreTerms(), LOCATION),
                 // from the identification extension if the record itself has no identification
-                toJson(IdentificationUtils.getIdentificationFieldTermsSource(er), TAXON)));
+                toJson(IdentificationUtils.getIdentificationFieldTermsSource(er), TAXON),
+                MAPPER.writeValueAsString(BasicInterpreter.interpret(er, vocabularies.get())),
+                MAPPER.writeValueAsString(DATES.interpret(er))));
       }
     }
     return rows.iterator();

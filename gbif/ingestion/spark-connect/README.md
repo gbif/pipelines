@@ -4,11 +4,12 @@ Interprets the occurrences of a dataset from verbatim Avro to Parquet, on a Spar
 for any size of dataset. It uses no HBase or key-value stores: lookups go to services running as sidecars of the
 executors.
 
-**Status:** location and taxonomy. The output has one row per occurrence: `id`, `location` (`LocationRecord` JSON) and
-`taxon` (`MultiTaxonRecord` JSON), as in the columns written by `spark-jobs`. GBIF IDs are not handled.
+**Status:** basic fields, dates, location and taxonomy. The output has one row per occurrence: `id`, and the JSON of its
+`basic` (`BasicRecord`), `temporal` (`TemporalRecord`), `location` (`LocationRecord`) and `taxon` (`MultiTaxonRecord`), as
+in the columns written by `spark-jobs`. GBIF IDs are not handled.
 
 ```
-verbatim.avro → occurrences
+verbatim.avro → occurrences, interpret basic fields and dates → records
   → distinct coordinates + country → geocode-ws  → geocodes ┐
   → join geocodes, interpret location ──────────────────────┴→ located
   → distinct names + checklist     → matching-ws → taxa     → join taxa → Parquet
@@ -17,7 +18,8 @@ verbatim.avro → occurrences
 | class | |
 |---|---|
 | `InterpretJob` | the whole job |
-| `Terms` | splits a verbatim record into occurrences, and those into the terms of each step |
+| `Terms` | splits a verbatim record into occurrences (`Occurrence`), interprets their basic fields and dates, and selects the terms of each lookup |
+| `Vocabularies` | downloaded once by the client, and sent to the executors |
 | `GeocodeUdf`, `TaxonomyUdf` | the lookups, one call per distinct set of terms |
 | `LocationUdf` | interprets every record, using the joined geocodes (`Geocodes`) |
 | `WithIdUdf` | sets the record's IDs |
@@ -58,6 +60,7 @@ java --add-opens=java.base/java.nio=ALL-UNNAMED -cp "$(ls *-shaded.jar):lib/*" \
   --dataset=<dataset key> --attempt=<attempt> \
   --input=<path>/verbatim.avro --output=<path>/interpreted \
   --registry=https://api.gbif.org/v1/ \
+  --vocabularies=https://api.gbif.org/v1 \
   --geocode=http://localhost:8080 \
   --match=http://localhost:8090 \
   --checklists=<checklist key>,<checklist key> \
@@ -65,6 +68,8 @@ java --add-opens=java.base/java.nio=ALL-UNNAMED -cp "$(ls *-shaded.jar):lib/*" \
 ```
 
 - `--input` and `--output` are read and written by the server, not the client.
+- `--vocabularies` is called by the client. The latest releases are used, except for GeoTime: the export of its release
+  is not found, so its current draft is used.
 - `--geocode` is called by the executors, so `localhost` means the sidecar. `/geocode/reverse` is added to it. For a
   small test without a sidecar, use `https://api.gbif.org/v1`.
 - `--match` works the same way, with `/species/match` added. For a small test use `https://api.gbif.org/v2`.

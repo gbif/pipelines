@@ -17,6 +17,7 @@ import static org.gbif.pipelines.core.utils.ModelUtils.extractNullAwareOptValue;
 import static org.gbif.pipelines.core.utils.ModelUtils.extractOptValue;
 
 import com.google.common.base.Strings;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -35,10 +36,10 @@ import org.gbif.common.parsers.core.Parsable;
 import org.gbif.common.parsers.core.ParseResult;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.dwc.terms.GbifTerm;
-import org.gbif.kvs.KeyValueStore;
 import org.gbif.pipelines.core.parsers.SimpleTypeParser;
 import org.gbif.pipelines.core.parsers.VocabularyParser;
 import org.gbif.pipelines.core.parsers.identifier.AgentIdentifierParser;
+import org.gbif.pipelines.core.parsers.vocabulary.VocabularyService;
 import org.gbif.pipelines.core.utils.ModelUtils;
 import org.gbif.pipelines.io.avro.BasicRecord;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
@@ -53,6 +54,62 @@ public class BasicInterpreter {
 
   private static final Parsable<String> TYPE_NAME_PARSER =
       org.gbif.common.parsers.TypifiedNameParser.getInstance();
+
+  /** Interprets all the fields of a {@link BasicRecord}. */
+  public static BasicRecord interpret(ExtendedRecord source, VocabularyService vocabService) {
+    BasicRecord record =
+        BasicRecord.newBuilder()
+            .setId(source.getId())
+            .setCoreId(source.getCoreId())
+            .setCreated(Instant.now().toEpochMilli())
+            .build();
+
+    interpretBasisOfRecord(source, record);
+    interpretTypifiedName(source, record);
+    VocabularyInterpreter.interpretSex(vocabService).accept(source, record);
+    VocabularyInterpreter.interpretTypeStatus(vocabService).accept(source, record);
+    interpretIndividualCount(source, record);
+    CoreInterpreter.interpretReferences(source, record, record::setReferences);
+    interpretOrganismQuantity(source, record);
+    interpretOrganismQuantityType(source, record);
+    CoreInterpreter.interpretSampleSizeUnit(source, record::setSampleSizeUnit);
+    CoreInterpreter.interpretSampleSizeValue(source, record::setSampleSizeValue);
+    interpretRelativeOrganismQuantity(record);
+    CoreInterpreter.interpretLicense(source, record::setLicense);
+    interpretIdentifiedByIds(source, record);
+    interpretRecordedByIds(source, record);
+    interpretOccurrenceStatus(VocabularyInterpreter.occurrenceStatusLookup(vocabService))
+        .accept(source, record);
+    VocabularyInterpreter.interpretEstablishmentMeans(vocabService).accept(source, record);
+    VocabularyInterpreter.interpretLifeStage(vocabService).accept(source, record);
+    VocabularyInterpreter.interpretPathway(vocabService).accept(source, record);
+    VocabularyInterpreter.interpretDegreeOfEstablishment(vocabService).accept(source, record);
+    CoreInterpreter.interpretDatasetID(source, record::setDatasetID);
+    CoreInterpreter.interpretDatasetName(source, record::setDatasetName);
+    interpretOtherCatalogNumbers(source, record);
+    interpretRecordedBy(source, record);
+    interpretIdentifiedBy(source, record);
+    interpretPreparations(source, record);
+    CoreInterpreter.interpretSamplingProtocol(source, record::setSamplingProtocol);
+    interpretProjectId(source, record);
+    interpretIsSequenced(source, record);
+    interpretAssociatedSequences(source, record);
+
+    // Geological context
+    GeologicalContextInterpreter.interpretChronostratigraphy(vocabService).accept(source, record);
+    GeologicalContextInterpreter.interpretLowestBiostratigraphicZone(source, record);
+    GeologicalContextInterpreter.interpretHighestBiostratigraphicZone(source, record);
+    GeologicalContextInterpreter.interpretGroup(source, record);
+    GeologicalContextInterpreter.interpretFormation(source, record);
+    GeologicalContextInterpreter.interpretMember(source, record);
+    GeologicalContextInterpreter.interpretBed(source, record);
+
+    // Dynamic properties
+    DynamicPropertiesInterpreter.interpretSex(vocabService).accept(source, record);
+    DynamicPropertiesInterpreter.interpretLifeStage(vocabService).accept(source, record);
+
+    return record;
+  }
 
   /** {@link DwcTerm#individualCount} interpretation. */
   public static void interpretIndividualCount(ExtendedRecord er, BasicRecord br) {
@@ -165,9 +222,9 @@ public class BasicInterpreter {
 
   /** {@link DwcTerm#occurrenceStatus} interpretation. */
   public static BiConsumer<ExtendedRecord, BasicRecord> interpretOccurrenceStatus(
-      KeyValueStore<String, OccurrenceStatus> occStatusKvStore) {
+      Function<String, OccurrenceStatus> occStatusLookup) {
     return (er, br) -> {
-      if (occStatusKvStore == null) {
+      if (occStatusLookup == null) {
         return;
       }
 
@@ -176,7 +233,7 @@ public class BasicInterpreter {
 
       String rawOccStatus = ModelUtils.extractNullAwareValue(er, DwcTerm.occurrenceStatus);
       OccurrenceStatus parsedOccStatus =
-          rawOccStatus != null ? occStatusKvStore.get(rawOccStatus) : null;
+          rawOccStatus != null ? occStatusLookup.apply(rawOccStatus) : null;
 
       boolean isCountNull = rawCount == null;
       boolean isCountRubbish = rawCount != null && parsedCount == null;

@@ -87,7 +87,11 @@ public class InterpretJob {
               DataTypes.StringType);
       spark.udf().register("with_id", new WithIdUdf(), DataTypes.StringType);
 
-      interpret(spark, args.get("input"), new Terms(metadata), args.get("output") + "-stages/")
+      interpret(
+              spark,
+              args.get("input"),
+              new Terms(metadata, Vocabularies.download(args.get("vocabularies"))),
+              args.get("output") + "-stages/")
           .write()
           .mode(SaveMode.Overwrite)
           .parquet(args.get("output"));
@@ -101,25 +105,20 @@ public class InterpretJob {
   }
 
   /**
-   * One row per occurrence: its id, interpreted location and taxonomy. Each stage is written to
-   * Parquet, so that no lookup is repeated by a later stage or if an executor is lost.
+   * One row per occurrence: its id and the interpreted records. Each stage is written to Parquet,
+   * so that no lookup is repeated by a later stage or if an executor is lost.
    */
   static Dataset<Row> interpret(SparkSession spark, String input, Terms terms, String stages) {
     Dataset<Row> records =
-        spark
-            .read()
-            .format("avro")
-            .load(input)
-            .as(Encoders.bean(ExtendedRecord.class))
-            .flatMap(
-                terms,
-                Encoders.tuple(
-                    Encoders.STRING(),
-                    Encoders.STRING(),
-                    Encoders.STRING(),
-                    Encoders.STRING(),
-                    Encoders.STRING()))
-            .toDF(Terms.COLUMNS);
+        save(
+            spark
+                .read()
+                .format("avro")
+                .load(input)
+                .as(Encoders.bean(ExtendedRecord.class))
+                .flatMap(terms, Encoders.bean(Occurrence.class))
+                .toDF(),
+            stages + "records");
 
     Dataset<Row> geocodes = lookup(records, "geocode", stages + "geocodes", "geocodeTerms");
     Dataset<Row> located =
@@ -127,7 +126,14 @@ public class InterpretJob {
             join(records, geocodes, "geocodeTerms")
                 .withColumn(
                     "l", call_udf("interpret_location", col("locationTerms"), col("result")))
-                .select("id", "parentId", "taxonTerms", "l.location", "l.countryChecklist"),
+                .select(
+                    "id",
+                    "parentId",
+                    "taxonTerms",
+                    "basic",
+                    "temporal",
+                    "l.location",
+                    "l.countryChecklist"),
             stages + "located");
 
     String[] taxon = {"taxonTerms", "countryChecklist"};
@@ -135,6 +141,8 @@ public class InterpretJob {
     return join(located, taxa, taxon)
         .select(
             col("id"),
+            col("basic"),
+            col("temporal"),
             call_udf("with_id", col("location"), col("id"), col("parentId")).as("location"),
             call_udf("with_id", col("result"), col("id"), col("parentId")).as("taxon"));
   }

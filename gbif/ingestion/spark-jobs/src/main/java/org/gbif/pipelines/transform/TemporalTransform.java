@@ -14,7 +14,6 @@
 package org.gbif.pipelines.transform;
 
 import java.io.Serializable;
-import java.time.Instant;
 import lombok.extern.slf4j.Slf4j;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.interpreters.core.TemporalInterpreter;
@@ -50,20 +49,6 @@ public class TemporalTransform implements Serializable {
       throw new IllegalArgumentException("ExtendedRecord is null or empty");
     }
 
-    TemporalRecord record =
-        TemporalRecord.newBuilder()
-            .setId(source.getId())
-            .setCoreId(source.getCoreId())
-            .setCreated(Instant.now().toEpochMilli())
-            .build();
-
-    // Sequentially apply interpreters
-    temporalInterpreter.interpretTemporal(source, record);
-    temporalInterpreter.interpretModified(source, record);
-    temporalInterpreter.interpretDateIdentified(source, record);
-    TemporalInterpreter.setCoreId(source, record);
-    TemporalInterpreter.setParentEventId(source, record);
-
-    return record;
+    return temporalInterpreter.interpret(source);
   }
 }

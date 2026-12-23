@@ -7,15 +7,18 @@ import static org.gbif.pipelines.core.utils.ModelUtils.extractNullAwareValue;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.gbif.api.vocabulary.OccurrenceIssue;
+import org.gbif.api.vocabulary.OccurrenceStatus;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.dwc.terms.Term;
 import org.gbif.pipelines.core.parsers.vocabulary.VocabularyService;
@@ -135,6 +138,32 @@ public class VocabularyInterpreter {
   private static Optional<VocabularyConcept> interpretVocabulary(
       ExtendedRecord er, Term term, VocabularyService vocabularyService, Consumer<String> issueFn) {
     return interpretVocabulary(term, extractNullAwareValue(er, term), vocabularyService, issueFn);
+  }
+
+  /** Looks up verbatim values of {@link DwcTerm#occurrenceStatus}; null if there is no match. */
+  public static Function<String, OccurrenceStatus> occurrenceStatusLookup(
+      VocabularyService vocabularyService) {
+    return value ->
+        value == null || vocabularyService == null
+            ? null
+            : vocabularyService
+                .get(DwcTerm.occurrenceStatus)
+                .flatMap(lookup -> lookup.lookup(value))
+                .map(c -> toOccurrenceStatus(c.getConcept().getName()))
+                .orElse(null);
+  }
+
+  public static OccurrenceStatus toOccurrenceStatus(String conceptName) {
+    if (conceptName == null || conceptName.isBlank()) {
+      return null;
+    }
+    String normalized =
+        conceptName.replace("-", "").replace("_", "").replace(" ", "").toUpperCase(Locale.ROOT);
+    return switch (normalized) {
+      case "DETECTED", "PRESENT" -> OccurrenceStatus.DETECTED;
+      case "NOTDETECTED", "ABSENT" -> OccurrenceStatus.NOT_DETECTED;
+      default -> null;
+    };
   }
 
   /** {@link DwcTerm#degreeOfEstablishment} interpretation. */
