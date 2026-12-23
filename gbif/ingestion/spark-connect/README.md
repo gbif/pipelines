@@ -38,7 +38,8 @@ and join to their parents, one level at a time.
 
 - Nothing is cached in memory. Each step is written to `<output>-stages/`, so an executor that is lost doesn't cause
   lookups to be repeated. It can be deleted after the job, and is overwritten by the next.
-- The number of lookup tasks follows the number of distinct lookups: 10,000 per task, and at least 8 tasks.
+- The number of lookup tasks follows the number of distinct lookups: 10,000 per task, or 250 for names as
+  matching them is slower, and at least 8 tasks.
 - The joins use 4,000 partitions (`--partitions`), and Spark merges small ones. Records without coordinates are spread
   over all partitions, and Spark splits a partition with a very common coordinate or name.
 - `LocationUdf` geocodes by itself if a coordinate wasn't looked up. This is rare: `InterpretTest` checks the common

@@ -91,15 +91,19 @@ spec:
     "spark.local.dir": "/data/spark-1/executor"
     "spark.executor.memoryOverheadFactor": "0.25"
 
+    # When merging small partitions, keep a few for each task slot, so that slots finish together
+    "spark.sql.adaptive.coalescePartitions.minPartitionNum": "200"
+
     "spark.executor.instances": "6"
     # Sized as in https://github.com/timrobertson100/spark-reprocess, which explains the numbers.
+    # Spark's CPU limit is higher, as its first and last steps use all they get while the sidecars idle.
     # spark.executor.cores is the number of concurrent tasks, each making one request at a time.
     # The spark container's memory limit is spark.executor.memory + spark.executor.memoryOverhead
     # (12Gi). executor.config.resources below is kept at the pod total (32Gi).
     "spark.executor.cores": "14"
     "spark.task.cpus": "1"
     "spark.kubernetes.executor.request.cores": "4"
-    "spark.kubernetes.executor.limit.cores": "8"
+    "spark.kubernetes.executor.limit.cores": "16"
     "spark.executor.memory": "8G"
     "spark.executor.memoryOverhead": "4g"
     "spark.dynamicAllocation.enabled": "false"
@@ -241,7 +245,7 @@ spec:
                 cpu: "8"
                 memory: 12Gi
               limits:
-                cpu: "8"
+                cpu: "16"
                 memory: 12Gi
             volumeMounts:
               - name: geocode-layers
@@ -274,8 +278,9 @@ spec:
               requests:
                 cpu: "4"
                 memory: 8Gi
+              # Name matching uses all the CPU it gets, while Spark waits
               limits:
-                cpu: "4"
+                cpu: "16"
                 memory: 8Gi
         volumes:
           # Shapefiles from database/export-shapefiles.sh in gbif/geocode, read-only over NFS.
@@ -292,7 +297,7 @@ spec:
       resources:
         cpu:
           min: "4"
-          max: "8"
+          max: "16"
         memory:
           # Pod total: Spark executor (12Gi) + geocode-ws (12Gi) + matching-ws (8Gi)
           limit: "32Gi"

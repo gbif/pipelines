@@ -42,6 +42,9 @@ public class InterpretJob {
   /** Lookups done by one task, so that few are repeated if it fails. */
   private static final int LOOKUPS_PER_TASK = 10_000;
 
+  /** Matching a name takes far longer than other lookups. */
+  private static final int NAMES_PER_TASK = 250;
+
   private static final int MIN_LOOKUP_TASKS = 8;
 
   public static void main(String[] argv) throws Exception {
@@ -184,9 +187,15 @@ public class InterpretJob {
             "grscicollTerms");
 
     String[] taxon = {"taxonTerms", "countryChecklist"};
-    Dataset<Row> taxa = lookup(located, "interpret_taxonomy", stages + "taxa", taxon);
+    Dataset<Row> taxa =
+        lookup(located, "interpret_taxonomy", NAMES_PER_TASK, stages + "taxa", taxon);
     Dataset<Row> grscicoll =
-        lookup(records, "interpret_grscicoll", stages + "grscicoll", "grscicollTerms");
+        lookup(
+            records,
+            "interpret_grscicoll",
+            LOOKUPS_PER_TASK,
+            stages + "grscicoll",
+            "grscicollTerms");
 
     // The large columns are only added here, so that the joins above don't move them
     Dataset<Row> matched =
@@ -213,7 +222,7 @@ public class InterpretJob {
 
     Dataset<Row> located = locate(records, stages, "row", "l.location", "humboldtTerms", "eventId");
     Dataset<Row> humboldt =
-        lookup(records, "interpret_humboldt", stages + "humboldt", "humboldtTerms");
+        lookup(records, "interpret_humboldt", NAMES_PER_TASK, stages + "humboldt", "humboldtTerms");
     Dataset<Row> matched =
         join(located, humboldt, "humboldtTerms")
             .join(Lineage.of(records, stages + "lineage"), new String[] {"eventId"}, "left")
@@ -234,7 +243,8 @@ public class InterpretJob {
 
   /** The given columns of the records and of l, their interpreted location. */
   private static Dataset<Row> locate(Dataset<Row> records, String stages, String... columns) {
-    Dataset<Row> geocodes = lookup(records, "geocode", stages + "geocodes", "geocodeTerms");
+    Dataset<Row> geocodes =
+        lookup(records, "geocode", LOOKUPS_PER_TASK, stages + "geocodes", "geocodeTerms");
     return save(
         join(records, geocodes, "geocodeTerms")
             .withColumn("l", call_udf("interpret_location", col("locationTerms"), col("result")))
@@ -244,7 +254,7 @@ public class InterpretJob {
 
   /** Calls a function once for each distinct set of inputs: rows of a key and the result. */
   private static Dataset<Row> lookup(
-      Dataset<Row> records, String function, String path, String... inputs) {
+      Dataset<Row> records, String function, int perTask, String path, String... inputs) {
     Dataset<Row> distinct =
         save(
             records
@@ -253,7 +263,7 @@ public class InterpretJob {
                 .distinct()
                 .withColumn("key", key(inputs)),
             path + "-distinct");
-    int tasks = (int) Math.max(MIN_LOOKUP_TASKS, distinct.count() / LOOKUPS_PER_TASK);
+    int tasks = (int) Math.max(MIN_LOOKUP_TASKS, distinct.count() / perTask);
     return save(
         distinct
             .repartition(tasks)
