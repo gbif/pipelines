@@ -1,7 +1,7 @@
 # Spark Connect interpretation
 
-Interprets the occurrences and events of a dataset from verbatim Avro to Parquet, on a Spark Connect server. The code is
-the same for any size of dataset. It uses no HBase or key-value stores: lookups go to services running as sidecars of
+Interprets the occurrences and events of a dataset from verbatim Avro to Parquet, on a Spark Connect server or as a job
+submitted to a cluster. The code is the same for any size of dataset. It uses no HBase or key-value stores: lookups go to services running as sidecars of
 the executors.
 
 **Status:** the output is the occurrence table and, for an event dataset, the event table, with the same columns as the
@@ -51,6 +51,11 @@ or GRSciColl match and records it as no match.
 
 ## Run
 
+The same jar runs in two ways. With `--spark=sc://<host>` the client runs on Spark Connect. Without it, the job runs
+where it was submitted.
+
+### On a Spark Connect server
+
 Start a server, using Java 17 as this code needs it:
 
 ```bash
@@ -71,15 +76,35 @@ java --add-opens=java.base/java.nio=ALL-UNNAMED -cp "$(ls *-shaded.jar):lib/*" \
   --registry=https://api.gbif.org/v1/ \
   --vocabularies=https://api.gbif.org/v1 \
   --geocode=http://localhost:8080 \
-  --match=http://localhost:8090 \
+  --match=http://localhost:8090/v2 \
   --grscicoll=https://api.gbif.org/v1 \
   --checklists=<checklist key>,<checklist key> \
   --countryChecklists=<country code>:<checklist key> \
   --classifications=<checklist key>:gbif,<checklist key>:za
 ```
 
-- `--input` and `--output` are read and written by the server, not the client.
-- `--vocabularies` is called by the client. The latest releases are used, except for GeoTime and eventType: the
+### As a submitted job
+
+`manifest.yaml` is a Stackable `SparkApplication` for the test cluster, with geocode-ws and matching-ws as sidecars of
+the executors. Set the dataset and paths in its `args`, then build, copy the jar to HDFS and (re)apply it with:
+
+```bash
+./run.sh
+```
+
+It needs the Secret `geocode-ws-db`, described in
+[spark-reprocess](https://github.com/timrobertson100/spark-reprocess#database-credentials-one-time-per-namespace).
+Or submit it to any cluster using Java 17, with the same arguments as above except `--spark`:
+
+```bash
+spark-submit --master <master> --packages org.apache.spark:spark-avro_2.12:3.5.6 \
+  --class org.gbif.pipelines.connect.InterpretJob spark-connect-*-shaded.jar --dataset=<dataset key> ...
+```
+
+### Arguments
+
+- `--input` and `--output` are read and written by Spark, not by a Spark Connect client.
+- `--vocabularies` is called by the client or driver. The latest releases are used, except for GeoTime and eventType: the
   exports of their releases are not found, so their current drafts are used.
 - `--geocode` is called by the executors, so `localhost` means the sidecar. `/geocode/reverse` is added to it. For a
   small test without a sidecar, use `https://api.gbif.org/v1`.

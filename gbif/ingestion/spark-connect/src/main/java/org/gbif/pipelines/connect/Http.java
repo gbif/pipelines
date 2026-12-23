@@ -5,6 +5,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import com.fasterxml.jackson.core.type.TypeReference;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.ConnectException;
 import java.net.URLEncoder;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -24,7 +25,8 @@ import org.apache.hc.core5.util.Timeout;
  */
 class Http {
 
-  private static final int ATTEMPTS = 10; // about 2 minutes, for a sidecar that is starting
+  private static final int ATTEMPTS = 10; // about 2 minutes
+  private static final int CONNECT_ATTEMPTS = 45; // about 20 minutes, for a starting sidecar
   private static final int MAX_CONNECTIONS = 256; // more than the concurrent tasks of an executor
 
   /** Retries are done here, and compression would only cost CPU on calls within a pod. */
@@ -76,6 +78,7 @@ class Http {
   static byte[] get(String uri) {
     for (int attempt = 1; ; attempt++) {
       String error;
+      int attempts = ATTEMPTS;
       try {
         Response response =
             CLIENT.execute(
@@ -90,12 +93,15 @@ class Http {
         }
       } catch (IOException e) {
         error = e.toString();
+        if (e instanceof ConnectException) { // refused, so nothing is listening yet
+          attempts = CONNECT_ATTEMPTS;
+        }
       }
-      if (attempt == ATTEMPTS) {
-        throw new IllegalStateException(error + " after " + ATTEMPTS + " attempts: " + uri);
+      if (attempt >= attempts) {
+        throw new IllegalStateException(error + " after " + attempt + " attempts: " + uri);
       }
       try {
-        Thread.sleep(Math.min(30_000L, 250L << attempt));
+        Thread.sleep(Math.min(30_000L, 250L << Math.min(attempt, 7)));
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
         throw new IllegalStateException(e);

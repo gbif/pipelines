@@ -1,0 +1,325 @@
+apiVersion: spark.stackable.tech/v1alpha1
+kind: SparkApplication
+metadata:
+  name: spark-connect-interpret
+spec:
+  #TODO create a generic spark image?
+  image: docker.gbif.org/spark-generate-maps:1.1.6
+  sparkImage:
+    productVersion: 3.5.1
+    stackableVersion: 24.7.0
+    repo: stackable-docker.gbif.org/stackable
+  mode: cluster
+  mainApplicationFile: hdfs://gbif-hdfs/tmp/spark-connect-4.0.62-SNAPSHOT-shaded.jar
+  mainClass: org.gbif.pipelines.connect.InterpretJob
+  # Not in the image: resolved by Ivy at submit time via the GBIF mirror (spark.jars.ivySettings below)
+  deps:
+    packages:
+      - org.apache.spark:spark-avro_2.12:3.5.1
+  vectorAggregatorConfigMapName: gbif-vector-aggregator-discovery
+  s3connection:
+    inline:
+      host: minio.minio-system.svc.cluster.local
+      port: 9000
+      accessStyle: Path
+      credentials:
+        secretClass: gbif-spark-history-test-credentials-class
+  logFileDirectory:
+    s3:
+      prefix: /
+      bucket:
+        inline:
+          bucketName: spark-history-test-bucket
+  # See README. Without --spark, the job runs here and not on a Spark Connect server
+  args:
+    - "--dataset=<dataset key>"
+    - "--attempt=<attempt>"
+    - "--input=hdfs://gbif-hdfs/<path>/verbatim.avro"
+    - "--output=hdfs://gbif-hdfs/<path>/interpreted"
+    - "--registry=https://api.gbif.org/v1/"
+    - "--vocabularies=https://api.gbif.org/v1"
+    - "--grscicoll=https://api.gbif.org/v1"
+    # The sidecars below
+    - "--geocode=http://localhost:8080"
+    - "--match=http://localhost:8090/v2"
+    # Only the checklist in the matching-ws image below: xcol
+    - "--checklists=7ddf754f-d193-4cc9-b351-99906754a03b"
+    # The joins. Spark merges partitions that turn out small
+    - "--partitions=1000"
+  sparkConf:
+    "spark.driver.extraJavaOptions": "-XX:+UseG1GC -XX:InitiatingHeapOccupancyPercent=35"
+    "spark.executor.extraJavaOptions": "-XX:+UseG1GC -XX:InitiatingHeapOccupancyPercent=35"
+    "spark.shuffle.readHostLocalDisk": "true"
+    "spark.shuffle.file.buffer": "1MB"
+    "spark.shuffle.spill.diskWriteBufferSize": "1MB"
+    "spark.shuffle.unsafe.file.output.buffer": "1MB"
+    "spark.shuffle.io.maxRetries": "15"
+    "spark.shuffle.io.retryWait": "300s"
+    "spark.shuffle.io.connectionTimeout": "600s"
+    "spark.files.fetchTimeout": "300s"
+    "spark.reducer.maxSizeInFlight": "96m"
+    "spark.reducer.maxBlocksInFlightPerAddress": "30"
+    "spark.jars.ivy": "/tmp"
+    "spark.jars.ivySettings": "/tmp/ivy-settings.xml"
+    "spark.broadcast.compress": "true"
+    "spark.checkpoint.compress": "true"
+    "spark.executor.heartbeatInterval": "30s"
+    "spark.network.timeout": "900s"
+    "spark.rpc.lookupTimeout": "300s"
+    "spark.io.compression.codec": "zstd"
+    "spark.sql.parquet.compression.codec": "zstd"
+    "spark.shuffle.compress": "true"
+    "spark.shuffle.spill.compress": "true"
+    "spark.scheduler.blacklist.timeout": "5m"
+    "spark.rdd.compress": "true"
+    "spark.sql.hive.dropTableInPurge": "true"
+    "spark.driver.extraClassPath": "/etc/hadoop/conf/:/etc/gbif/:/stackable/spark/extra-jars/*:/stackable/spark/jobs/"
+    "spark.executor.extraClassPath": "/etc/hadoop/conf/:/etc/gbif/:/stackable/spark/extra-jars/*:/stackable/spark/jobs/"
+    "spark.kubernetes.scheduler.name": "yunikorn"
+    "spark.kubernetes.executor.label.queue": "root.test.batch"
+    "spark.kubernetes.submit.label.queue": "root.test.batch"
+    "spark.driver.cores": "4"
+    "spark.kubernetes.driver.ownPersistentVolumeClaim": "true"
+    "spark.kubernetes.driver.reusePersistentVolumeClaim": "true"
+    "spark.kubernetes.driver.waitToReusePersistentVolumeClaim": "true"
+    "spark.shuffle.sort.io.plugin.class": "org.apache.spark.shuffle.KubernetesLocalDiskShuffleDataIO"
+    "spark.kubernetes.executor.volumes.persistentVolumeClaim.spark-local-dir-1.options.claimName": "OnDemand"
+    "spark.kubernetes.executor.volumes.persistentVolumeClaim.spark-local-dir-1.options.storageClass": "fast-storage-path"
+    "spark.kubernetes.executor.volumes.persistentVolumeClaim.spark-local-dir-1.options.sizeLimit": "100Gi"
+    "spark.kubernetes.executor.volumes.persistentVolumeClaim.spark-local-dir-1.mount.readOnly": "false"
+    "spark.kubernetes.executor.volumes.persistentVolumeClaim.spark-local-dir-1.mount.path": "/data/spark-1/executor"
+    "spark.local.dir": "/data/spark-1/executor"
+    "spark.executor.memoryOverheadFactor": "0.25"
+
+    "spark.executor.instances": "6"
+    # Sized as in https://github.com/timrobertson100/spark-reprocess, which explains the numbers.
+    # spark.executor.cores is the number of concurrent tasks, each making one request at a time.
+    # The spark container's memory limit is spark.executor.memory + spark.executor.memoryOverhead
+    # (12Gi). executor.config.resources below is kept at the pod total (32Gi).
+    "spark.executor.cores": "14"
+    "spark.task.cpus": "1"
+    "spark.kubernetes.executor.request.cores": "4"
+    "spark.kubernetes.executor.limit.cores": "8"
+    "spark.executor.memory": "8G"
+    "spark.executor.memoryOverhead": "4g"
+    "spark.dynamicAllocation.enabled": "false"
+    "spark.speculation": "false"
+    "spark.task.maxFailures": "4"
+
+    "spark.kubernetes.allocation.batch.size": "8"
+    "spark.kubernetes.scheduler.maxConcurrentPodCreation": "8"
+    "spark.kubernetes.authenticate.driver.serviceAccountName": "cli-account"
+
+
+  volumes:
+    - name: ivy-settings
+      configMap:
+        name: gbif-airflow-ivy
+        items:
+          - key: ivy-settings.xml
+            path: ivy-settings.xml
+    - name: hdfs-env
+      configMap:
+        name: gbif-hdfs
+        items:
+          - key: core-site.xml
+            path: core-site.xml
+          - key: hdfs-site.xml
+            path: hdfs-site.xml
+    - name: hive-env
+      configMap:
+        name: gbif-hive-metastore-custom
+        items:
+          - key: hive-site.xml
+            path: hive-site.xml
+  job:
+    podOverrides:
+      metadata:
+        labels:
+          queue: "root.test.batch"
+          applicationId: spark-connect-interpret
+    config:
+      volumeMounts:
+        - name: ivy-settings
+          mountPath: /tmp/ivy-settings.xml
+          subPath: ivy-settings.xml
+  driver:
+    podOverrides:
+      metadata:
+        labels:
+          queue: "root.test.batch"
+          applicationId: spark-connect-interpret
+      spec:
+        initContainers:
+          - name: job
+            resources:
+              limits:
+                cpu: 500m
+                memory: 256Mi
+              requests:
+                cpu: 250m
+                memory: 128Mi
+    config:
+      resources:
+        cpu:
+          min: "1"
+          max: "4"
+        memory:
+          limit: "4Gi"
+      logging:
+        enableVectorAgent: true
+        containers:
+          vector:
+            file:
+              level: "WARN"
+          spark:
+            console:
+              level: "INFO"
+            file:
+              level: "INFO"
+            loggers:
+              ROOT:
+                level: "INFO"
+      volumeMounts:
+        - name: ivy-settings
+          mountPath: /tmp/ivy-settings.xml
+          subPath: ivy-settings.xml
+        - name: hdfs-env
+          mountPath: /etc/hadoop/conf/core-site.xml
+          subPath: core-site.xml
+        - name: hdfs-env
+          mountPath: /etc/hadoop/conf/hdfs-site.xml
+          subPath: hdfs-site.xml
+        - name: hive-env
+          mountPath: /etc/hadoop/conf/hive-site.xml
+          subPath: hive-site.xml
+  executor:
+    podOverrides:
+      metadata:
+        labels:
+          queue: "root.test.batch"
+          applicationId: spark-connect-interpret
+      spec:
+        initContainers:
+          - name: job
+            resources:
+              limits:
+                cpu: 500m
+                memory: 256Mi
+              requests:
+                cpu: 250m
+                memory: 128Mi
+        # Two sidecars per executor, sharing the pod's network: geocode-ws at http://localhost:8080
+        # and matching-ws at http://localhost:8090. Tasks wait up to 20 minutes for them to start.
+        containers:
+          - name: geocode-ws
+            image: docker-mirror.gbif.org/gbif/geocode-ws:2.0.7-x
+            imagePullPolicy: IfNotPresent
+            ports:
+              - name: geocode-ws
+                containerPort: 8080
+              - name: geocode-admin
+                containerPort: 8081
+            # GEOCODE_DB_URL, GEOCODE_DB_USERNAME and GEOCODE_DB_PASSWORD come from this Secret, which is
+            # created in the namespace by hand and never committed (see README). The database is only
+            # used at start-up (the centroids layer) with the default layers.
+            envFrom:
+              - secretRef:
+                  name: geocode-ws-db
+            env:
+              - name: GEOCODE_DB_POOL_MAX
+                value: "1"
+              - name: GEOCODE_DB_POOL_MIN
+                value: "1"
+              # Heap follows the container limit: 80% of 12Gi = 9.6Gi. The live heap after GC of 2.0.7-x is
+              # ~4.5 GiB (measured in spark-geocode on test, and in production executors under load). In
+              # production at 12Gi the JVM used up to 9.7 GiB, ~2.3 GiB below the limit.
+              - name: JAVA_OPTS
+                value: "-XX:MaxRAMPercentage=80 -XX:+ExitOnOutOfMemoryError"
+            resources:
+              requests:
+                cpu: "8"
+                memory: 12Gi
+              limits:
+                cpu: "8"
+                memory: 12Gi
+            volumeMounts:
+              - name: geocode-layers
+                mountPath: /data/layers
+                readOnly: true
+              # Stackable runs the pod as UID 1000, not the image's 10001, so the image's /app/tmp
+              # (java.io.tmpdir, where Tomcat makes its work directory) is not writable.
+              - name: geocode-tmp
+                mountPath: /app/tmp
+          # Name matching against the Catalogue of Life (xcol) index, as in spark-taxonomy. Use the amd64
+          # image: the arm64 one only runs on ARM nodes.
+          - name: matching-ws
+            image: docker-mirror.gbif.org/matching-ws:xcol-amd64-316691-20261127-180316
+            imagePullPolicy: IfNotPresent
+            ports:
+              - name: matching-ws
+                containerPort: 8090
+            env:
+              # Port 8080 is geocode-ws's. The image passes --server.port=$SERVER_PORT to Spring Boot.
+              - name: SERVER_PORT
+                value: "8090"
+              # Stop the per-request INFO log lines, which cost CPU in a sidecar that runs at its limit:
+              # MatchController (one line per request) and MatchingService (aggregate matches). The image's
+              # logback.xml sets these loggers to INFO by name, so each must be named here: a package level
+              # does not override them. EXTRA_RUN_ARGS is appended, unquoted, to the java command.
+              - name: EXTRA_RUN_ARGS
+                value: "--logging.level.life.catalogue.matching.controller.MatchController=WARN --logging.level.life.catalogue.matching.controller.v1.MatchV1Controller=WARN --logging.level.life.catalogue.matching.service=WARN"
+            resources:
+              # The image runs with -Xmx4g (ZGC) and memory-maps a ~1.9 GB index
+              requests:
+                cpu: "4"
+                memory: 8Gi
+              limits:
+                cpu: "4"
+                memory: 8Gi
+        volumes:
+          # Shapefiles from database/export-shapefiles.sh in gbif/geocode, read-only over NFS.
+          # They must be readable by the pod's user (UID 1000 under Stackable; world-readable today).
+          - name: geocode-layers
+            nfs:
+              server: storage.gbif.org
+              path: /mnt/large/maps/geocode/layers
+              readOnly: true
+          - name: geocode-tmp
+            emptyDir: {}
+    replicas: 6
+    config:
+      resources:
+        cpu:
+          min: "4"
+          max: "8"
+        memory:
+          # Pod total: Spark executor (12Gi) + geocode-ws (12Gi) + matching-ws (8Gi)
+          limit: "32Gi"
+      logging:
+        enableVectorAgent: true
+        containers:
+          vector:
+            file:
+              level: "WARN"
+          spark:
+            console:
+              level: "INFO"
+            file:
+              level: "INFO"
+            loggers:
+              ROOT:
+                level: "INFO"
+      volumeMounts:
+        - name: ivy-settings
+          mountPath: /tmp/ivy-settings.xml
+          subPath: ivy-settings.xml
+        - name: hdfs-env
+          mountPath: /etc/hadoop/conf/core-site.xml
+          subPath: core-site.xml
+        - name: hdfs-env
+          mountPath: /etc/hadoop/conf/hdfs-site.xml
+          subPath: hdfs-site.xml
+        - name: hive-env
+          mountPath: /etc/hadoop/conf/hive-site.xml
+          subPath: hive-site.xml

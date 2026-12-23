@@ -11,7 +11,7 @@
 
   <artifactId>spark-connect</artifactId>
   <name>Pipelines :: GBIF :: Ingestion :: Spark Connect</name>
-  <description>Interprets verbatim Avro to Parquet on a Spark Connect server</description>
+  <description>Interprets verbatim Avro to Parquet, on Spark Connect or as a submitted job</description>
 
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
@@ -135,6 +135,14 @@
                 <relocation>
                   <pattern>com.google.common</pattern>
                   <shadedPattern>org.gbif.shaded.guava</shadedPattern>
+                </relocation>
+                <relocation>
+                  <pattern>okhttp3</pattern>
+                  <shadedPattern>org.gbif.shaded.okhttp3</shadedPattern>
+                </relocation>
+                <relocation>
+                  <pattern>okio</pattern>
+                  <shadedPattern>org.gbif.shaded.okio</shadedPattern>
                 </relocation>
               </relocations>
             </configuration>

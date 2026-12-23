@@ -35,7 +35,7 @@ import org.gbif.pipelines.io.avro.event.EventHdfsRecord;
 
 /**
  * Interprets the occurrences and events of a dataset from verbatim Avro to Parquet, on Spark
- * Connect.
+ * Connect or as a normal Spark job.
  */
 public class InterpretJob {
 
@@ -59,14 +59,10 @@ public class InterpretJob {
             Integer.valueOf(args.get("attempt")),
             MetadataRecord.newBuilder().setId(args.get("dataset")).build());
 
-    SparkSession spark = SparkSession.builder().remote(args.get("spark")).getOrCreate();
+    SparkSession spark = session(args.get("spark"));
     try {
       // Enough for the largest datasets. Spark merges those that turn out small.
       spark.conf().set("spark.sql.shuffle.partitions", args.getOrDefault("partitions", "4000"));
-
-      // Send this jar to the server, for the functions below
-      spark.addArtifact(
-          InterpretJob.class.getProtectionDomain().getCodeSource().getLocation().toURI());
 
       Map<String, String> countryChecklists = map(args.get("countryChecklists"));
 
@@ -136,6 +132,22 @@ public class InterpretJob {
     } finally {
       spark.close();
     }
+  }
+
+  /**
+   * On the given Spark Connect server, or if none, as submitted by spark-submit. This is compiled
+   * with the Spark Connect client, but a submitted job runs with the same classes of Spark itself.
+   * Those don't have remote and addArtifact, so they can only be called for a server.
+   */
+  private static SparkSession session(String server) throws Exception {
+    if (server == null) {
+      return SparkSession.builder().getOrCreate();
+    }
+    SparkSession spark = SparkSession.builder().remote(server).getOrCreate();
+    // Send this jar to the server, for the functions
+    spark.addArtifact(
+        InterpretJob.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    return spark;
   }
 
   private static List<String> list(String arg) {
