@@ -2,12 +2,9 @@ package org.gbif.pipelines.core.phylogeny;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
@@ -162,9 +159,6 @@ public final class PhylogeneticTreeBuilder {
           .thenComparing(
               OccurrencePhylogenetic::getGbifId, Comparator.nullsLast(Comparator.naturalOrder()));
 
-  /** A tree of a file, by index: trees can have no name, or the same one */
-  private record TreeKey(String fileName, int treeIndex) {}
-
   /**
    * Step 1: puts the nodes of all the trees of the files in one list, tree by tree, and numbers
    * them, see {@link NumberedTrees}.
@@ -172,42 +166,18 @@ public final class PhylogeneticTreeBuilder {
    * @param files the parsed tree files published with the dataset
    */
   public static NumberedTrees numberNodes(List<TreeParseResult> files) {
-    Map<TreeKey, PhylogeneticTree> trees = new LinkedHashMap<>();
-    Map<TreeKey, List<TreeNode>> nodesByTree = new HashMap<>();
+    List<PhylogeneticTree> trees = new ArrayList<>();
+    List<TreeNode> nodes = new ArrayList<>();
     for (TreeParseResult file : files) {
       List<String> names = file.getTreeNames();
       for (int index = 0; index < names.size(); index++) {
-        trees.put(
-            new TreeKey(file.getFileName(), index),
-            new PhylogeneticTree(file.getFileName(), index, names.get(index)));
+        trees.add(new PhylogeneticTree(file.getFileName(), index, names.get(index)));
       }
-      for (TreeNode node : file.getNodes()) {
-        nodesByTree
-            .computeIfAbsent(
-                new TreeKey(node.getFileName(), node.getTreeIndex()), key -> new ArrayList<>())
-            .add(node);
-      }
+      // already tree by tree, in the order of the tree names, see TreeParseResult#getNodes
+      nodes.addAll(file.getNodes());
     }
-
-    List<TreeNode> nodes = new ArrayList<>();
-    List<TreePositions> treePositions = new ArrayList<>();
-    trees.forEach(
-        (key, tree) -> {
-          int start = nodes.size();
-          nodes.addAll(nodesByTree.getOrDefault(key, List.of()));
-          treePositions.add(new TreePositions(tree, start, nodes.size()));
-        });
-    return new NumberedTrees(nodes, treePositions);
+    return new NumberedTrees(trees, nodes);
   }
-
-  /**
-   * Where the nodes of a tree are in {@link NumberedTrees}.
-   *
-   * @param start the position of the tree's first node
-   * @param end the position just after the tree's last node, equal to start for a tree without
-   *     nodes
-   */
-  private record TreePositions(PhylogeneticTree tree, int start, int end) {}
 
   /**
    * Step 2, for a node referenced by occurrences: links it to the one with the lowest gbifID, with
@@ -235,13 +205,9 @@ public final class PhylogeneticTreeBuilder {
 
     private final List<TreeNode> nodes;
 
-    /** One per tree, in the order of {@link #getTrees} */
-    private final List<TreePositions> treePositions;
-
-    private NumberedTrees(List<TreeNode> nodes, List<TreePositions> treePositions) {
-      this.trees = treePositions.stream().map(TreePositions::tree).toList();
+    private NumberedTrees(List<PhylogeneticTree> trees, List<TreeNode> nodes) {
+      this.trees = trees;
       this.nodes = nodes;
-      this.treePositions = treePositions;
     }
 
     /** False if no node has a label, so there is nothing to link */
@@ -294,6 +260,9 @@ public final class PhylogeneticTreeBuilder {
     /** Index of the tree whose rows must be read next */
     private int nextTree;
 
+    /** Position of the first node of that tree */
+    private int nextTreeStart;
+
     private LinkedTrees(NumberedTrees numbered, Iterator<NodeLink> links) {
       this.numbered = numbered;
       this.links = links;
@@ -309,17 +278,28 @@ public final class PhylogeneticTreeBuilder {
      * counts and conflicts are complete once all its rows have been read.
      */
     public Iterator<NodeRow> rows(PhylogeneticTree tree) {
-      List<TreePositions> treePositions = numbered.treePositions;
-      if (nextTree >= treePositions.size() || treePositions.get(nextTree).tree() != tree) {
+      List<PhylogeneticTree> trees = getTrees();
+      if (nextTree >= trees.size() || trees.get(nextTree) != tree) {
         throw new IllegalStateException("The rows of the trees must be read in order, once");
       }
-      TreePositions positions = treePositions.get(nextTree++);
+      // the nodes are sorted tree by tree: the tree's nodes are the ones from where the previous
+      // tree ended up to the first node of another tree
+      List<TreeNode> nodes = numbered.nodes;
+      int start = nextTreeStart;
+      int end = start;
+      while (end < nodes.size() && belongsTo(nodes.get(end), tree)) {
+        end++;
+      }
+      nextTree++;
+      nextTreeStart = end;
+
+      int treeEnd = end;
       return new Iterator<>() {
-        private int position = positions.start();
+        private int position = start;
 
         @Override
         public boolean hasNext() {
-          return position < positions.end();
+          return position < treeEnd;
         }
 
         @Override
@@ -331,6 +311,11 @@ public final class PhylogeneticTreeBuilder {
           return tree.count(row(tree, current, numbered.nodes.get(current)));
         }
       };
+    }
+
+    private static boolean belongsTo(TreeNode node, PhylogeneticTree tree) {
+      return node.getTreeIndex() == tree.getIndex()
+          && node.getFileName().equals(tree.getFileName());
     }
 
     /** The row of a node, counted in its tree */

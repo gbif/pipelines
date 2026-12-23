@@ -36,8 +36,8 @@ public class TreeParseResult implements Serializable {
   @Builder.Default private List<String> treeNames = new ArrayList<>();
 
   /**
-   * All nodes, tips and internal nodes, of all trees in the file, in tree order (preorder). Empty
-   * when not valid.
+   * All nodes, tips and internal nodes, of all trees in the file: tree by tree, in the order of
+   * {@link #treeNames}, and each tree in preorder. Empty when not valid.
    */
   @Builder.Default private List<TreeNode> nodes = new ArrayList<>();
 

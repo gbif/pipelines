@@ -579,6 +579,10 @@ public class PhylogeneticTreeBuilderTest {
       node.setTreeIndex(file.getTreeNames().indexOf(node.getTreeName()));
       file.getNodes().add(node);
     }
+    // tree by tree, as the reader gives them; a stable sort keeps each tree's nodes in order
+    files
+        .values()
+        .forEach(file -> file.getNodes().sort(Comparator.comparingInt(TreeNode::getTreeIndex)));
     return new ArrayList<>(files.values());
   }
 
