@@ -2,12 +2,12 @@ package org.gbif.pipelines.core.parsers.location.parser;
 
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
 import org.gbif.pipelines.io.avro.LocationRecord;
-import org.gbif.rest.client.geocode.GeocodeResponse;
 
 /**
  * Finds the Key Biodiversity Area (https://www.keybiodiversityareas.org/) sites containing the
@@ -19,7 +19,7 @@ public class KbaSiteParser {
   public static final Set<String> KBA_LAYERS = Set.of("KBA");
 
   public static List<String> parseKbaSites(
-      LocationRecord lr, KeyValueStore<GeocodeRequest, GeocodeResponse> kvStore) {
-    return GeocodeLayerParser.parseLayerIds(lr, kvStore, KBA_LAYERS);
+      LocationRecord lr, Function<GeocodeRequest, GeocodeResponse> geocoder) {
+    return GeocodeLayerParser.parseLayerIds(lr, geocoder, KBA_LAYERS);
   }
 }

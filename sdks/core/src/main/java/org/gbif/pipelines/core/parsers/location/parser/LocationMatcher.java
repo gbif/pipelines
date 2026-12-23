@@ -12,16 +12,16 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.gbif.api.vocabulary.Country;
 import org.gbif.api.vocabulary.OccurrenceIssue;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
 import org.gbif.pipelines.core.parsers.common.ParsedField;
-import org.gbif.rest.client.geocode.GeocodeResponse;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
 
 /** Matches the location fields related to Country and Coordinates to find possible mismatches. */
 @Slf4j
@@ -36,7 +36,7 @@ public class LocationMatcher {
 
   private final GeocodeRequest latLng;
   private final Country country;
-  private final KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore;
+  private final Function<GeocodeRequest, GeocodeResponse> geocoder;
   private final List<UnaryOperator<GeocodeRequest>> alternativeTransformations = new ArrayList<>();
   private final boolean allowCoordinatesFlipping;
 
@@ -125,7 +125,7 @@ public class LocationMatcher {
         return Optional.of(Collections.singletonList(Country.ANTARCTICA));
       }
 
-      GeocodeResponse geocodeResponse = geocodeKvStore.get(latLng);
+      GeocodeResponse geocodeResponse = geocoder.apply(latLng);
       if (geocodeResponse != null && !geocodeResponse.getLocations().isEmpty()) {
         return Optional.of(
             geocodeResponse.getLocations().stream()

@@ -18,9 +18,7 @@ import com.beust.jcommander.Parameter;
 import com.beust.jcommander.Parameters;
 import java.io.IOException;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
 import lombok.extern.slf4j.Slf4j;
@@ -32,7 +30,6 @@ import org.apache.spark.api.java.function.FilterFunction;
 import org.apache.spark.api.java.function.FlatMapFunction;
 import org.apache.spark.api.java.function.MapFunction;
 import org.apache.spark.sql.*;
-import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.converters.OccurrenceExtensionConverter;
 import org.gbif.pipelines.core.functions.SerializableSupplier;
@@ -467,37 +464,7 @@ public class IdentifiersPipeline {
     Dataset<ExtendedRecord> expanded =
         records.flatMap(
             (FlatMapFunction<ExtendedRecord, ExtendedRecord>)
-                er -> {
-                  String occurrenceQName = DwcTerm.Occurrence.qualifiedName();
-                  Map<String, List<Map<String, String>>> extensions = er.getExtensions();
-                  List<Map<String, String>> occurrenceExts =
-                      extensions != null ? extensions.get(occurrenceQName) : null;
-
-                  // Case 1: Event/Taxon record with occurrence extensions
-                  if (occurrenceExts != null) {
-                    if (occurrenceExts.isEmpty()) {
-                      // Empty extensions — expected for some archives (see issue #471)
-                      log.debug(
-                          "Event/Taxon core archive with empty occurrence extensions for record [{}]",
-                          er.getId());
-                      return Collections.<ExtendedRecord>emptyIterator();
-                    }
-                    // Convert and return occurrence extension records
-                    List<ExtendedRecord> erOcc = OccurrenceExtensionConverter.convert(er);
-                    return erOcc.iterator();
-                  }
-
-                  // Case 2: Core type is Occurrence
-                  if (occurrenceQName.equals(er.getCoreRowType())) {
-                    return Collections.singletonList(er).iterator();
-                  }
-
-                  // Case 3: Unexpected — no occurrence extensions, not an occurrence core
-                  log.warn(
-                      "Record [{}] has no occurrence extensions and is not an Occurrence core. Possible data inconsistency.",
-                      er.getId());
-                  return Collections.<ExtendedRecord>emptyIterator();
-                },
+                er -> OccurrenceExtensionConverter.toOccurrences(er).iterator(),
             Encoders.bean(ExtendedRecord.class));
 
     // write out the expanded records for debugging/inspection

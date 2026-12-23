@@ -4,15 +4,15 @@ import static org.gbif.api.vocabulary.OccurrenceIssue.COUNTRY_DERIVED_FROM_COORD
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.function.Function;
 import org.gbif.api.vocabulary.Country;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
 import org.gbif.pipelines.core.parsers.common.ParsedField;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse.Location;
 import org.gbif.pipelines.core.parsers.location.parser.CoordinatesFunction;
 import org.gbif.pipelines.core.parsers.location.parser.LocationMatcher;
 import org.gbif.pipelines.core.parsers.location.parser.ParsedLocation;
-import org.gbif.rest.client.geocode.GeocodeResponse;
-import org.gbif.rest.client.geocode.GeocodeResponse.Location;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -20,7 +20,7 @@ public class LocationMatcherTest {
 
   private static final Double LATITUDE_CANADA = 60.4;
   private static final Double LONGITUDE_CANADA = -131.3;
-  private static final KeyValueStore<GeocodeRequest, GeocodeResponse> GEOCODE_KV_STORE;
+  private static final Function<GeocodeRequest, GeocodeResponse> GEOCODE_KV_STORE;
 
   static {
     KeyValueTestStore store = new KeyValueTestStore();
@@ -34,7 +34,7 @@ public class LocationMatcherTest {
         GeocodeRequest.create(8.6, -82.9, 30_000d),
         toGeocodeResponse(Country.COSTA_RICA, Country.PANAMA));
     store.put(GeocodeRequest.create(-61d, -130d), toGeocodeNonISOResponse("Southern Ocean"));
-    GEOCODE_KV_STORE = GeocodeKvStore.create(store);
+    GEOCODE_KV_STORE = store;
   }
 
   private static GeocodeResponse toGeocodeResponse(Country country) {

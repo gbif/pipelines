@@ -14,18 +14,16 @@
 package org.gbif.pipelines.transform;
 
 import java.io.Serializable;
-import java.time.Instant;
+import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
-import org.gbif.api.vocabulary.TagName;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.interpreters.core.LocationInterpreter;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.LocationRecord;
 import org.gbif.pipelines.io.avro.MetadataRecord;
 import org.gbif.pipelines.transform.factory.GeocodeKVSFactory;
-import org.gbif.rest.client.geocode.GeocodeResponse;
 
 @Slf4j
 public class LocationTransform implements Serializable {
@@ -40,79 +38,17 @@ public class LocationTransform implements Serializable {
     return new LocationTransform(config);
   }
 
-  public LocationRecord convert(ExtendedRecord source, MetadataRecord mdr) throws Exception {
-    if (source == null || source.getCoreTerms() == null || source.getCoreTerms().isEmpty()) {
-      throw new IllegalArgumentException("ExtendedRecord is null or has null/empty core terms");
-    }
-
-    KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore =
-        GeocodeKVSFactory.getKvStore(config);
-    return convert(source, mdr, geocodeKvStore);
+  public LocationRecord convert(ExtendedRecord source, MetadataRecord mdr) {
+    return convert(source, mdr, GeocodeKVSFactory.getGeocoder(config));
   }
 
   public LocationRecord convert(
       ExtendedRecord source,
       MetadataRecord mdr,
-      KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore)
-      throws Exception {
-
+      Function<GeocodeRequest, GeocodeResponse> geocoder) {
     if (source == null || source.getCoreTerms() == null || source.getCoreTerms().isEmpty()) {
       throw new IllegalArgumentException("ExtendedRecord is null or has null/empty core terms");
     }
-
-    LocationRecord record =
-        LocationRecord.newBuilder()
-            .setId(source.getId())
-            .setCoreId(source.getCoreId())
-            .setCreated(Instant.now().toEpochMilli())
-            .build();
-
-    // Sequentially apply interpreters
-    LocationInterpreter.interpretCountryAndCoordinates(
-            geocodeKvStore, mdr, allowCoordinatesFlipping(mdr))
-        .accept(source, record);
-    LocationInterpreter.interpretContinent(geocodeKvStore).accept(source, record);
-    LocationInterpreter.interpretGadm(geocodeKvStore).accept(source, record);
-    LocationInterpreter.interpretMarineRegionId(geocodeKvStore).accept(source, record);
-    LocationInterpreter.interpretKbaSiteId(geocodeKvStore).accept(source, record);
-    LocationInterpreter.interpretWaterBody(source, record);
-    LocationInterpreter.interpretStateProvince(source, record);
-    LocationInterpreter.interpretMinimumElevationInMeters(source, record);
-    LocationInterpreter.interpretMaximumElevationInMeters(source, record);
-    LocationInterpreter.interpretElevation(source, record);
-    LocationInterpreter.interpretMinimumDepthInMeters(source, record);
-    LocationInterpreter.interpretMaximumDepthInMeters(source, record);
-    LocationInterpreter.interpretDepth(source, record);
-    LocationInterpreter.interpretMinimumDistanceAboveSurfaceInMeters(source, record);
-    LocationInterpreter.interpretMaximumDistanceAboveSurfaceInMeters(source, record);
-    LocationInterpreter.interpretCoordinatePrecision(source, record);
-    LocationInterpreter.interpretCoordinateUncertaintyInMeters(source, record);
-    LocationInterpreter.calculateCentroidDistance(geocodeKvStore).accept(source, record);
-    LocationInterpreter.interpretLocality(source, record);
-    LocationInterpreter.interpretFootprintWKT(source, record);
-    LocationInterpreter.interpretHigherGeography(source, record);
-    LocationInterpreter.interpretGeoreferencedBy(source, record);
-    LocationInterpreter.interpretGbifRegion(record);
-    LocationInterpreter.interpretPublishedByGbifRegion(record);
-    LocationInterpreter.setCoreId(source, record);
-    LocationInterpreter.setParentEventId(source, record);
-
-    return record;
-  }
-
-  private boolean allowCoordinatesFlipping(MetadataRecord mdr) {
-    return mdr != null
-        && mdr.getMachineTags() != null
-        && mdr.getMachineTags().stream()
-            .anyMatch(
-                mt ->
-                    TagName.ALLOW_COORDINATES_FLIPPING
-                            .getNamespace()
-                            .getNamespace()
-                            .equalsIgnoreCase(mt.getNamespace())
-                        && TagName.ALLOW_COORDINATES_FLIPPING
-                            .getName()
-                            .equalsIgnoreCase(mt.getName())
-                        && "true".equalsIgnoreCase(mt.getValue()));
+    return LocationInterpreter.interpret(source, mdr, geocoder);
   }
 }

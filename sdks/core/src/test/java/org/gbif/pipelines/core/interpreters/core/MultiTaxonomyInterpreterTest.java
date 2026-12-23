@@ -4,13 +4,14 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
 import org.gbif.kvs.species.NameUsageMatchRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.MultiTaxonRecord;
-import org.gbif.rest.client.geocode.GeocodeResponse;
 import org.gbif.rest.client.species.NameUsageMatchResponse;
 import org.gbif.rest.client.species.NameUsageMatchResponse.Diagnostics;
 import org.gbif.rest.client.species.NameUsageMatchResponse.MatchType;
@@ -53,18 +54,15 @@ public class MultiTaxonomyInterpreterTest {
               @Override
               public void close() throws IOException {}
             },
-            new KeyValueStore<>() {
+            new Function<>() {
               @Override
-              public GeocodeResponse get(GeocodeRequest nameUsageMatchRequest) {
+              public GeocodeResponse apply(GeocodeRequest nameUsageMatchRequest) {
                 geocodeCalled[0] = true;
                 GeocodeResponse r = new GeocodeResponse();
                 r.setLocations(
                     List.of(GeocodeResponse.Location.builder().isoCountryCode2Digit("ZA").build()));
                 return r;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             List.of("fake-checklist-key"),
             Map.of("ZA", "fake-checklist-key"));
@@ -114,18 +112,15 @@ public class MultiTaxonomyInterpreterTest {
               @Override
               public void close() throws IOException {}
             },
-            new KeyValueStore<>() {
+            new Function<>() {
               @Override
-              public GeocodeResponse get(GeocodeRequest nameUsageMatchRequest) {
+              public GeocodeResponse apply(GeocodeRequest nameUsageMatchRequest) {
                 geocodeCalled[0] = true;
                 GeocodeResponse r = new GeocodeResponse();
                 r.setLocations(
                     List.of(GeocodeResponse.Location.builder().isoCountryCode2Digit("ZA").build()));
                 return r;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             List.of("fake-checklist-key"),
             Map.of("ZA", "za-checklist-key"));
@@ -178,18 +173,15 @@ public class MultiTaxonomyInterpreterTest {
               @Override
               public void close() throws IOException {}
             },
-            new KeyValueStore<>() {
+            new Function<>() {
               @Override
-              public GeocodeResponse get(GeocodeRequest nameUsageMatchRequest) {
+              public GeocodeResponse apply(GeocodeRequest nameUsageMatchRequest) {
                 geocodeCalled[0] = true;
                 GeocodeResponse r = new GeocodeResponse();
                 r.setLocations(
                     List.of(GeocodeResponse.Location.builder().isoCountryCode2Digit("ZA").build()));
                 return r;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             List.of("fake-checklist-key"),
             Map.of("ZA", "za-checklist-key"));
@@ -242,18 +234,15 @@ public class MultiTaxonomyInterpreterTest {
               @Override
               public void close() throws IOException {}
             },
-            new KeyValueStore<>() {
+            new Function<>() {
               @Override
-              public GeocodeResponse get(GeocodeRequest nameUsageMatchRequest) {
+              public GeocodeResponse apply(GeocodeRequest nameUsageMatchRequest) {
                 geocodeCalled[0] = true;
                 GeocodeResponse r = new GeocodeResponse();
                 r.setLocations(
                     List.of(GeocodeResponse.Location.builder().isoCountryCode2Digit("ZA").build()));
                 return r;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             List.of("fake-checklist-key"),
             Map.of("ZA", "za-checklist-key"));
@@ -306,18 +295,15 @@ public class MultiTaxonomyInterpreterTest {
               @Override
               public void close() throws IOException {}
             },
-            new KeyValueStore<>() {
+            new Function<>() {
               @Override
-              public GeocodeResponse get(GeocodeRequest nameUsageMatchRequest) {
+              public GeocodeResponse apply(GeocodeRequest nameUsageMatchRequest) {
                 geocodeCalled[0] = true;
                 GeocodeResponse r = new GeocodeResponse();
                 r.setLocations(
                     List.of(GeocodeResponse.Location.builder().isoCountryCode2Digit("ZA").build()));
                 return r;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             List.of("fake-checklist-key"),
             Map.of("ZA", "za-checklist-key"));
@@ -370,18 +356,15 @@ public class MultiTaxonomyInterpreterTest {
               @Override
               public void close() throws IOException {}
             },
-            new KeyValueStore<>() {
+            new Function<>() {
               @Override
-              public GeocodeResponse get(GeocodeRequest nameUsageMatchRequest) {
+              public GeocodeResponse apply(GeocodeRequest nameUsageMatchRequest) {
                 geocodeCalled[0] = true;
                 GeocodeResponse r = new GeocodeResponse();
                 r.setLocations(
                     List.of(GeocodeResponse.Location.builder().isoCountryCode2Digit("US").build()));
                 return r;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             List.of("fake-checklist-key"),
             Map.of("ZA", "za-checklist-key"));
@@ -435,9 +418,9 @@ public class MultiTaxonomyInterpreterTest {
               @Override
               public void close() throws IOException {}
             },
-            new KeyValueStore<>() {
+            new Function<>() {
               @Override
-              public GeocodeResponse get(GeocodeRequest nameUsageMatchRequest) {
+              public GeocodeResponse apply(GeocodeRequest nameUsageMatchRequest) {
                 geocodeCalled[0] = true;
                 GeocodeResponse r = new GeocodeResponse();
                 r.setLocations(
@@ -449,9 +432,6 @@ public class MultiTaxonomyInterpreterTest {
                             .build()));
                 return r;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             List.of("fake-checklist-key"),
             Map.of("ZA", "za-checklist-key"));

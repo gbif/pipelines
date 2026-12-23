@@ -4,17 +4,17 @@ import static org.gbif.api.vocabulary.OccurrenceIssue.*;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.function.Function;
 import org.gbif.api.vocabulary.Continent;
 import org.gbif.api.vocabulary.Country;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
 import org.gbif.pipelines.core.parsers.common.ParsedField;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse.Location;
 import org.gbif.pipelines.core.parsers.location.parser.ContinentParser;
 import org.gbif.pipelines.core.utils.ExtendedRecordBuilder;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.LocationRecord;
-import org.gbif.rest.client.geocode.GeocodeResponse;
-import org.gbif.rest.client.geocode.GeocodeResponse.Location;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -22,7 +22,7 @@ public class ContinentParserTest {
 
   private static final String TEST_ID = "1";
 
-  private static final KeyValueStore<GeocodeRequest, GeocodeResponse> GEOCODE_KV_STORE;
+  private static final Function<GeocodeRequest, GeocodeResponse> GEOCODE_KV_STORE;
 
   static {
     KeyValueTestStore testStore = new KeyValueTestStore();
@@ -32,7 +32,7 @@ public class ContinentParserTest {
     testStore.put(
         GeocodeRequest.create(10.3, -1.8961), toGeocodeResponse(Continent.AFRICA, Country.GHANA));
 
-    GEOCODE_KV_STORE = GeocodeKvStore.create(testStore);
+    GEOCODE_KV_STORE = testStore;
   }
 
   private static GeocodeResponse toGeocodeResponse(Continent continent, Country country) {
@@ -56,7 +56,7 @@ public class ContinentParserTest {
     return new GeocodeResponse(Collections.singletonList(location));
   }
 
-  private KeyValueStore<GeocodeRequest, GeocodeResponse> getGeocodeKvStore() {
+  private Function<GeocodeRequest, GeocodeResponse> getGeocodeKvStore() {
     return GEOCODE_KV_STORE;
   }
 

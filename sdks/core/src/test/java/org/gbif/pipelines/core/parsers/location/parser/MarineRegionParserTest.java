@@ -5,20 +5,19 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
 import java.util.List;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
+import java.util.function.Function;
 import org.gbif.pipelines.core.interpreters.KeyValueTestStore;
 import org.gbif.pipelines.core.interpreters.core.LocationInterpreter;
-import org.gbif.pipelines.core.parsers.location.GeocodeKvStore;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse.Location;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.LocationRecord;
-import org.gbif.rest.client.geocode.GeocodeResponse;
-import org.gbif.rest.client.geocode.GeocodeResponse.Location;
 import org.junit.Test;
 
 public class MarineRegionParserTest {
 
-  private static final KeyValueStore<GeocodeRequest, GeocodeResponse> KEY_VALUE_STORE;
+  private static final Function<GeocodeRequest, GeocodeResponse> KEY_VALUE_STORE;
 
   static {
     KeyValueTestStore store = new KeyValueTestStore();
@@ -39,7 +38,7 @@ public class MarineRegionParserTest {
     store.put(
         GeocodeRequest.create(10d, 10d),
         new GeocodeResponse(Arrays.asList(location("Political", "NGA", 0d))));
-    KEY_VALUE_STORE = GeocodeKvStore.create(store);
+    KEY_VALUE_STORE = store;
   }
 
   private static Location location(String type, String id, Double distance) {

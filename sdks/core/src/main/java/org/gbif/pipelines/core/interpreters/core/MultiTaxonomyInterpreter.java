@@ -9,21 +9,22 @@ import static org.gbif.pipelines.core.utils.ModelUtils.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.gbif.api.vocabulary.Country;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
 import org.gbif.kvs.species.NameUsageMatchRequest;
 import org.gbif.pipelines.core.parsers.VocabularyParser;
 import org.gbif.pipelines.core.parsers.common.ParsedField;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
 import org.gbif.pipelines.core.parsers.location.parser.LocationParser;
 import org.gbif.pipelines.core.parsers.location.parser.ParsedLocation;
 import org.gbif.pipelines.core.utils.ModelUtils;
 import org.gbif.pipelines.io.avro.*;
-import org.gbif.rest.client.geocode.GeocodeResponse;
 import org.gbif.rest.client.species.NameUsageMatchResponse;
 
 /**
@@ -44,7 +45,7 @@ public class MultiTaxonomyInterpreter {
    */
   public static BiConsumer<ExtendedRecord, MultiTaxonRecord> interpretMultiTaxonomy(
       KeyValueStore<NameUsageMatchRequest, NameUsageMatchResponse> kvStore,
-      KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore,
+      Function<GeocodeRequest, GeocodeResponse> geocoder,
       List<String> checklistKeys,
       Map<String, String> countryChecklistKeyMap) {
     return (er, mtr) -> {
@@ -65,9 +66,7 @@ public class MultiTaxonomyInterpreter {
       }
 
       // country specific checklist keys
-      if (countryChecklistKeyMap != null
-          && !countryChecklistKeyMap.isEmpty()
-          && geocodeKvStore != null) {
+      if (countryChecklistKeyMap != null && !countryChecklistKeyMap.isEmpty() && geocoder != null) {
 
         AtomicReference<String> isoCountryCode = new AtomicReference<>();
 
@@ -93,7 +92,7 @@ public class MultiTaxonomyInterpreter {
         if (isoCountryCode.get() == null) {
 
           // do the geocode lookup as we don't have ISO country code yet
-          ParsedField<ParsedLocation> parsedResult = LocationParser.parse(er, geocodeKvStore);
+          ParsedField<ParsedLocation> parsedResult = LocationParser.parse(er, geocoder);
 
           // set values in the location record
           ParsedLocation parsedLocation = parsedResult.getResult();

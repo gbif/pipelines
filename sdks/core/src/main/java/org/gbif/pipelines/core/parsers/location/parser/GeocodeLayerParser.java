@@ -6,23 +6,21 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
 import org.gbif.pipelines.io.avro.LocationRecord;
-import org.gbif.rest.client.geocode.GeocodeResponse;
 
 /** Finds the identifiers of features in the given geocode layers which contain the coordinates. */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class GeocodeLayerParser {
 
   public static List<String> parseLayerIds(
-      LocationRecord lr,
-      KeyValueStore<GeocodeRequest, GeocodeResponse> kvStore,
-      Set<String> layers) {
+      LocationRecord lr, Function<GeocodeRequest, GeocodeResponse> geocoder, Set<String> layers) {
     Objects.requireNonNull(lr, "LocationRecord is required");
-    Objects.requireNonNull(kvStore, "GeocodeService kvStore is required");
+    Objects.requireNonNull(geocoder, "Geocoder is required");
 
     // Take parsed values. Uncertainty isn't needed, but included anyway so we hit the cache.
     GeocodeRequest latLng =
@@ -39,7 +37,7 @@ public class GeocodeLayerParser {
       return Collections.emptyList();
     }
 
-    GeocodeResponse geocodeResponse = kvStore.get(latLng);
+    GeocodeResponse geocodeResponse = geocoder.apply(latLng);
     if (geocodeResponse == null || geocodeResponse.getLocations() == null) {
       return Collections.emptyList();
     }

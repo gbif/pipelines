@@ -14,7 +14,7 @@ import java.util.TreeSet;
 import java.util.function.UnaryOperator;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
-import org.gbif.kvs.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
 
 /** Models a function that can be applied to a coordinates. */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)

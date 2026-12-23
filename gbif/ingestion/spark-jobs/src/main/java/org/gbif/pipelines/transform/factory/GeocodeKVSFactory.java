@@ -15,6 +15,8 @@ package org.gbif.pipelines.transform.factory;
 
 import java.io.IOException;
 import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import javax.imageio.ImageIO;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -110,5 +112,38 @@ public class GeocodeKVSFactory {
     }
 
     return kvStore;
+  }
+
+  /** The store as the plain function used by the interpreters, which don't depend on kvs. */
+  public static Function<
+          org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest,
+          org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse>
+      getGeocoder(PipelinesConfig config) {
+    KeyValueStore<GeocodeRequest, GeocodeResponse> store = getKvStore(config);
+    return r ->
+        convert(store.get(GeocodeRequest.create(r.getLat(), r.getLng(), r.getUncertaintyMeters())));
+  }
+
+  private static org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse convert(
+      GeocodeResponse response) {
+    if (response == null) {
+      return null;
+    }
+    if (response.getLocations() == null) {
+      return new org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse();
+    }
+    return new org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse(
+        response.getLocations().stream()
+            .map(
+                l ->
+                    new org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse.Location(
+                        l.getId(),
+                        l.getType(),
+                        l.getSource(),
+                        l.getName(),
+                        l.getIsoCountryCode2Digit(),
+                        l.getDistance(),
+                        l.getDistanceMeters()))
+            .collect(Collectors.toList()));
   }
 }

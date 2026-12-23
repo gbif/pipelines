@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 
@@ -23,8 +24,31 @@ import org.gbif.pipelines.io.avro.ExtendedRecord;
  *
  * @see <a href="https://github.com/gbif/ipt/wiki/BestPracticesSamplingEventData>Sampling event</a>
  */
+@Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class OccurrenceExtensionConverter {
+
+  /**
+   * The occurrences of a record: those in its occurrence extension if it has one, or the record
+   * itself if it is an occurrence.
+   */
+  public static List<ExtendedRecord> toOccurrences(ExtendedRecord er) {
+    Map<String, List<Map<String, String>>> extensions = er.getExtensions();
+    List<Map<String, String>> occurrences =
+        extensions != null ? extensions.get(Occurrence.qualifiedName()) : null;
+
+    if (occurrences != null) {
+      // Empty extensions are expected for some archives (see issue #471)
+      return occurrences.isEmpty() ? Collections.emptyList() : convert(er);
+    }
+    if (Occurrence.qualifiedName().equals(er.getCoreRowType())) {
+      return Collections.singletonList(er);
+    }
+    log.warn(
+        "Record [{}] has no occurrence extensions and is not an Occurrence core. Possible data inconsistency.",
+        er.getId());
+    return Collections.emptyList();
+  }
 
   public static List<ExtendedRecord> convert(ExtendedRecord er) {
 

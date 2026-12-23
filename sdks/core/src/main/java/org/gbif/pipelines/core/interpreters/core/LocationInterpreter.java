@@ -13,12 +13,14 @@ import static org.gbif.pipelines.core.utils.ModelUtils.extractNullAwareValue;
 import static org.gbif.pipelines.core.utils.ModelUtils.extractOptValue;
 
 import com.google.common.base.Strings;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -28,6 +30,7 @@ import org.gbif.api.vocabulary.Continent;
 import org.gbif.api.vocabulary.Country;
 import org.gbif.api.vocabulary.GbifRegion;
 import org.gbif.api.vocabulary.OccurrenceIssue;
+import org.gbif.api.vocabulary.TagName;
 import org.gbif.common.parsers.CountryParser;
 import org.gbif.common.parsers.core.OccurrenceParseResult;
 import org.gbif.common.parsers.core.ParseResult;
@@ -35,15 +38,14 @@ import org.gbif.common.parsers.geospatial.DoubleAccuracy;
 import org.gbif.common.parsers.geospatial.MeterRangeParser;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.dwc.terms.GbifTerm;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
 import org.gbif.pipelines.core.parsers.SimpleTypeParser;
 import org.gbif.pipelines.core.parsers.common.ParsedField;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
 import org.gbif.pipelines.core.parsers.location.parser.*;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.LocationRecord;
 import org.gbif.pipelines.io.avro.MetadataRecord;
-import org.gbif.rest.client.geocode.GeocodeResponse;
 import org.geotools.api.referencing.crs.CoordinateReferenceSystem;
 
 /** Interprets the location terms of a {@link ExtendedRecord}. */
@@ -59,6 +61,62 @@ public class LocationInterpreter {
 
   private static final CountryParser COUNTRY_PARSER = CountryParser.getInstance();
 
+  /** Interprets all the location terms of a record. */
+  public static LocationRecord interpret(
+      ExtendedRecord er, MetadataRecord mdr, Function<GeocodeRequest, GeocodeResponse> geocoder) {
+    LocationRecord lr =
+        LocationRecord.newBuilder()
+            .setId(er.getId())
+            .setCoreId(er.getCoreId())
+            .setCreated(Instant.now().toEpochMilli())
+            .build();
+
+    interpretCountryAndCoordinates(geocoder, mdr, allowCoordinatesFlipping(mdr)).accept(er, lr);
+    interpretContinent(geocoder).accept(er, lr);
+    interpretGadm(geocoder).accept(er, lr);
+    interpretMarineRegionId(geocoder).accept(er, lr);
+    interpretKbaSiteId(geocoder).accept(er, lr);
+    interpretWaterBody(er, lr);
+    interpretStateProvince(er, lr);
+    interpretMinimumElevationInMeters(er, lr);
+    interpretMaximumElevationInMeters(er, lr);
+    interpretElevation(er, lr);
+    interpretMinimumDepthInMeters(er, lr);
+    interpretMaximumDepthInMeters(er, lr);
+    interpretDepth(er, lr);
+    interpretMinimumDistanceAboveSurfaceInMeters(er, lr);
+    interpretMaximumDistanceAboveSurfaceInMeters(er, lr);
+    interpretCoordinatePrecision(er, lr);
+    interpretCoordinateUncertaintyInMeters(er, lr);
+    calculateCentroidDistance(geocoder).accept(er, lr);
+    interpretLocality(er, lr);
+    interpretFootprintWKT(er, lr);
+    interpretHigherGeography(er, lr);
+    interpretGeoreferencedBy(er, lr);
+    interpretGbifRegion(lr);
+    interpretPublishedByGbifRegion(lr);
+    setCoreId(er, lr);
+    setParentEventId(er, lr);
+
+    return lr;
+  }
+
+  private static boolean allowCoordinatesFlipping(MetadataRecord mdr) {
+    return mdr != null
+        && mdr.getMachineTags() != null
+        && mdr.getMachineTags().stream()
+            .anyMatch(
+                mt ->
+                    TagName.ALLOW_COORDINATES_FLIPPING
+                            .getNamespace()
+                            .getNamespace()
+                            .equalsIgnoreCase(mt.getNamespace())
+                        && TagName.ALLOW_COORDINATES_FLIPPING
+                            .getName()
+                            .equalsIgnoreCase(mt.getName())
+                        && "true".equalsIgnoreCase(mt.getValue()));
+  }
+
   /** Determines if the record contains geospatial issues. */
   static boolean hasGeospatialIssues(LocationRecord lr) {
     return Optional.ofNullable(lr.getIssues())
@@ -71,14 +129,14 @@ public class LocationInterpreter {
    * DwcTerm#decimalLatitude} and the {@link DwcTerm#decimalLongitude} terms.
    */
   public static BiConsumer<ExtendedRecord, LocationRecord> interpretCountryAndCoordinates(
-      KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore,
+      Function<GeocodeRequest, GeocodeResponse> geocoder,
       MetadataRecord mdr,
       boolean allowCoordinatesFlipping) {
     return (er, lr) -> {
-      if (geocodeKvStore != null) {
+      if (geocoder != null) {
         // parse the terms
         ParsedField<ParsedLocation> parsedResult =
-            LocationParser.parse(er, geocodeKvStore, allowCoordinatesFlipping);
+            LocationParser.parse(er, geocoder, allowCoordinatesFlipping);
 
         // set values in the location record
         ParsedLocation parsedLocation = parsedResult.getResult();
@@ -125,10 +183,10 @@ public class LocationInterpreter {
    * to populate GADM administrative area GIDs.
    */
   public static BiConsumer<ExtendedRecord, LocationRecord> interpretGadm(
-      KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore) {
+      Function<GeocodeRequest, GeocodeResponse> geocoder) {
     return (er, lr) -> {
-      if (geocodeKvStore != null && lr.getHasCoordinate()) {
-        GadmParser.parseGadm(lr, geocodeKvStore).ifPresent(lr::setGadm);
+      if (geocoder != null && lr.getHasCoordinate()) {
+        GadmParser.parseGadm(lr, geocoder).ifPresent(lr::setGadm);
       }
     };
   }
@@ -139,10 +197,10 @@ public class LocationInterpreter {
    * IHO and LME layers) containing the coordinates.
    */
   public static BiConsumer<ExtendedRecord, LocationRecord> interpretMarineRegionId(
-      KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore) {
+      Function<GeocodeRequest, GeocodeResponse> geocoder) {
     return (er, lr) -> {
-      if (geocodeKvStore != null && Boolean.TRUE.equals(lr.getHasCoordinate())) {
-        List<String> marineRegions = MarineRegionParser.parseMarineRegions(lr, geocodeKvStore);
+      if (geocoder != null && Boolean.TRUE.equals(lr.getHasCoordinate())) {
+        List<String> marineRegions = MarineRegionParser.parseMarineRegions(lr, geocoder);
         if (!marineRegions.isEmpty()) {
           lr.setMarineRegionID(marineRegions);
         }
@@ -156,10 +214,10 @@ public class LocationInterpreter {
    * containing the coordinates.
    */
   public static BiConsumer<ExtendedRecord, LocationRecord> interpretKbaSiteId(
-      KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore) {
+      Function<GeocodeRequest, GeocodeResponse> geocoder) {
     return (er, lr) -> {
-      if (geocodeKvStore != null && Boolean.TRUE.equals(lr.getHasCoordinate())) {
-        List<String> kbaSiteIds = KbaSiteParser.parseKbaSites(lr, geocodeKvStore);
+      if (geocoder != null && Boolean.TRUE.equals(lr.getHasCoordinate())) {
+        List<String> kbaSiteIds = KbaSiteParser.parseKbaSites(lr, geocoder);
         if (!kbaSiteIds.isEmpty()) {
           lr.setKbaSiteID(kbaSiteIds);
         }
@@ -233,10 +291,10 @@ public class LocationInterpreter {
 
   /** {@link DwcTerm#continent} interpretation. */
   public static BiConsumer<ExtendedRecord, LocationRecord> interpretContinent(
-      KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore) {
+      Function<GeocodeRequest, GeocodeResponse> geocoder) {
     return (er, lr) -> {
-      if (geocodeKvStore != null) {
-        ParsedField<Continent> c = ContinentParser.parseContinent(er, lr, geocodeKvStore);
+      if (geocoder != null) {
+        ParsedField<Continent> c = ContinentParser.parseContinent(er, lr, geocoder);
         if (c.isSuccessful()) {
           if (c.getResult() == null) {
             lr.setContinent(null); // Marine occurrence
@@ -383,10 +441,10 @@ public class LocationInterpreter {
 
   /** {@link GbifTerm#distanceFromCentroidInMeters} interpretation. */
   public static BiConsumer<ExtendedRecord, LocationRecord> calculateCentroidDistance(
-      KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore) {
+      Function<GeocodeRequest, GeocodeResponse> geocoder) {
     return (er, lr) -> {
-      if (geocodeKvStore != null && lr.getHasCoordinate()) {
-        CentroidCalculator.calculateCentroidDistance(lr, geocodeKvStore)
+      if (geocoder != null && lr.getHasCoordinate()) {
+        CentroidCalculator.calculateCentroidDistance(lr, geocoder)
             .ifPresent(lr::setDistanceFromCentroidInMeters);
       }
     };

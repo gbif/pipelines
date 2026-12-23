@@ -9,24 +9,24 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import org.gbif.api.vocabulary.OccurrenceIssue;
 import org.gbif.dwc.terms.DwcTerm;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.LocationRecord;
 import org.gbif.pipelines.io.avro.MachineTag;
 import org.gbif.pipelines.io.avro.MetadataRecord;
-import org.gbif.rest.client.geocode.GeocodeResponse;
 import org.junit.Test;
 
 public class LocationTransformTest {
 
-  private static final KeyValueStore<GeocodeRequest, GeocodeResponse> GEOCODE_KV_STORE =
-      new KeyValueStore<>() {
+  private static final Function<GeocodeRequest, GeocodeResponse> GEOCODER =
+      new Function<>() {
         @Override
-        public GeocodeResponse get(GeocodeRequest key) {
+        public GeocodeResponse apply(GeocodeRequest key) {
           GeocodeResponse response = new GeocodeResponse();
           response.setLocations(
               List.of(
@@ -38,12 +38,11 @@ public class LocationTransformTest {
                       .build()));
           return response;
         }
-
-        @Override
-        public void close() {}
       };
 
-  /** Ensure the kvs is only called with the same lat, lng, uncertainty to maximize cache usage */
+  /**
+   * Ensure the geocoder is only called with the same lat, lng, uncertainty to maximize cache usage
+   */
   @Test
   public void testConvert() throws Exception {
 
@@ -52,10 +51,10 @@ public class LocationTransformTest {
     AtomicInteger timesCalled = new AtomicInteger(0);
     final Set<GeocodeRequest> requests = new HashSet<>();
 
-    final KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore =
-        new KeyValueStore<>() {
+    final Function<GeocodeRequest, GeocodeResponse> geocoder =
+        new Function<>() {
           @Override
-          public GeocodeResponse get(GeocodeRequest key) {
+          public GeocodeResponse apply(GeocodeRequest key) {
             requests.add(key);
             timesCalled.incrementAndGet();
             GeocodeResponse response = new GeocodeResponse();
@@ -69,9 +68,6 @@ public class LocationTransformTest {
                         .build()));
             return response;
           }
-
-          @Override
-          public void close() {}
         };
 
     LocationTransform transform = LocationTransform.create(pipelinesConfig);
@@ -87,7 +83,7 @@ public class LocationTransformTest {
     MetadataRecord mdr = new MetadataRecord();
     mdr.setId("1");
 
-    transform.convert(source, mdr, geocodeKvStore);
+    transform.convert(source, mdr, geocoder);
 
     assertEquals(6, timesCalled.get());
     assertEquals(1, requests.size());
@@ -119,7 +115,7 @@ public class LocationTransformTest {
                 .setValue("true")
                 .build()));
 
-    LocationRecord record = transform.convert(source, mdr, GEOCODE_KV_STORE);
+    LocationRecord record = transform.convert(source, mdr, GEOCODER);
 
     assertEquals(40.0, record.getDecimalLatitude(), 0.001);
     assertEquals(100.0, record.getDecimalLongitude(), 0.001);
@@ -137,7 +133,7 @@ public class LocationTransformTest {
                 .setValue("false")
                 .build()));
 
-    record = transform.convert(source, mdr, GEOCODE_KV_STORE);
+    record = transform.convert(source, mdr, GEOCODER);
 
     assertNull(record.getDecimalLatitude());
     assertNull(record.getDecimalLongitude());

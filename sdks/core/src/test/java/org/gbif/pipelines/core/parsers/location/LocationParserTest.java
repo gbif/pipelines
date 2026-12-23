@@ -8,16 +8,16 @@ import static org.gbif.api.vocabulary.OccurrenceIssue.GEODETIC_DATUM_ASSUMED_WGS
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.function.Function;
 import org.gbif.api.vocabulary.Country;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
 import org.gbif.pipelines.core.parsers.common.ParsedField;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse.Location;
 import org.gbif.pipelines.core.parsers.location.parser.LocationParser;
 import org.gbif.pipelines.core.parsers.location.parser.ParsedLocation;
 import org.gbif.pipelines.core.utils.ExtendedRecordBuilder;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
-import org.gbif.rest.client.geocode.GeocodeResponse;
-import org.gbif.rest.client.geocode.GeocodeResponse.Location;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -33,7 +33,7 @@ public class LocationParserTest {
   private static final Double LONGITUDE_ALMOST_ZIMBABWE = 25.7;
   private static final Double DISTANCE_ALMOST_ZIMBABWE_TO_ZIMBABWE = 0.0458;
 
-  private static final KeyValueStore<GeocodeRequest, GeocodeResponse> GEOCODE_KV_STORE;
+  private static final Function<GeocodeRequest, GeocodeResponse> GEOCODE_KV_STORE;
 
   static {
     KeyValueTestStore testStore = new KeyValueTestStore();
@@ -49,7 +49,7 @@ public class LocationParserTest {
     testStore.put(
         GeocodeRequest.create(LATITUDE_ALMOST_ZIMBABWE, LONGITUDE_ALMOST_ZIMBABWE),
         toGeocodeResponse(Country.ZAMBIA, Country.ZIMBABWE, DISTANCE_ALMOST_ZIMBABWE_TO_ZIMBABWE));
-    GEOCODE_KV_STORE = GeocodeKvStore.create(testStore);
+    GEOCODE_KV_STORE = testStore;
   }
 
   private static GeocodeResponse toGeocodeResponse(Country country) {
@@ -75,7 +75,7 @@ public class LocationParserTest {
     return new GeocodeResponse(Arrays.asList(location1, location2));
   }
 
-  private KeyValueStore<GeocodeRequest, GeocodeResponse> getGeocodeKvStore() {
+  private Function<GeocodeRequest, GeocodeResponse> getGeocodeKvStore() {
     return GEOCODE_KV_STORE;
   }
 

@@ -3,30 +3,28 @@ package org.gbif.pipelines.core.parsers.location.parser;
 import static org.gbif.api.vocabulary.OccurrenceIssue.*;
 
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.gbif.api.vocabulary.Continent;
 import org.gbif.api.vocabulary.Country;
 import org.gbif.common.parsers.core.ParseResult;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
 import org.gbif.pipelines.core.parsers.VocabularyParser;
 import org.gbif.pipelines.core.parsers.common.ParsedField;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.LocationRecord;
-import org.gbif.rest.client.geocode.GeocodeResponse;
 
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class ContinentParser {
 
   public static ParsedField<Continent> parseContinent(
-      ExtendedRecord er,
-      LocationRecord lr,
-      KeyValueStore<GeocodeRequest, GeocodeResponse> kvStore) {
+      ExtendedRecord er, LocationRecord lr, Function<GeocodeRequest, GeocodeResponse> geocoder) {
     Objects.requireNonNull(er, "ExtendedRecord is required");
     Objects.requireNonNull(lr, "LocationRecord is required");
-    Objects.requireNonNull(kvStore, "GeocodeService kvStore is required");
+    Objects.requireNonNull(geocoder, "Geocoder is required");
 
     Set<String> issues = new TreeSet<>();
 
@@ -53,7 +51,7 @@ public class ContinentParser {
 
     // Use these to retrieve the Continent.
     if (latLng.getLat() != null && latLng.getLng() != null) {
-      Optional<List<Continent>> continentsKv = getContinentFromCoordinates(latLng, kvStore);
+      Optional<List<Continent>> continentsKv = getContinentFromCoordinates(latLng, geocoder);
 
       if (continentsKv.isPresent()) {
         // We are on land somewhere
@@ -110,9 +108,9 @@ public class ContinentParser {
   }
 
   private static Optional<List<Continent>> getContinentFromCoordinates(
-      GeocodeRequest latLng, KeyValueStore<GeocodeRequest, GeocodeResponse> geocodeKvStore) {
+      GeocodeRequest latLng, Function<GeocodeRequest, GeocodeResponse> geocoder) {
     if (latLng.isValid()) {
-      GeocodeResponse geocodeResponse = geocodeKvStore.get(latLng);
+      GeocodeResponse geocodeResponse = geocoder.apply(latLng);
       if (geocodeResponse != null && !geocodeResponse.getLocations().isEmpty()) {
         List<Continent> continents =
             geocodeResponse.getLocations().stream()

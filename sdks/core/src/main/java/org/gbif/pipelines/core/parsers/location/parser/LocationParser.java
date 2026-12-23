@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.gbif.api.vocabulary.Country;
@@ -16,13 +17,12 @@ import org.gbif.common.parsers.core.ParseResult;
 import org.gbif.common.parsers.geospatial.MeterRangeParser;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.dwc.terms.Term;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
 import org.gbif.pipelines.core.parsers.VocabularyParser;
 import org.gbif.pipelines.core.parsers.common.ParsedField;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
 import org.gbif.pipelines.core.utils.ModelUtils;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
-import org.gbif.rest.client.geocode.GeocodeResponse;
 
 /**
  * Parses the location fields.
@@ -41,16 +41,16 @@ public class LocationParser {
   public static final double COORDINATE_PRECISION_UPPER_BOUND = 1d;
 
   public static ParsedField<ParsedLocation> parse(
-      ExtendedRecord er, KeyValueStore<GeocodeRequest, GeocodeResponse> kvStore) {
-    return parse(er, kvStore, true);
+      ExtendedRecord er, Function<GeocodeRequest, GeocodeResponse> geocoder) {
+    return parse(er, geocoder, true);
   }
 
   public static ParsedField<ParsedLocation> parse(
       ExtendedRecord er,
-      KeyValueStore<GeocodeRequest, GeocodeResponse> kvStore,
+      Function<GeocodeRequest, GeocodeResponse> geocoder,
       boolean allowCoordinatesFlipping) {
     ModelUtils.checkNullOrEmpty(er);
-    Objects.requireNonNull(kvStore, "GeocodeService kvStore is required");
+    Objects.requireNonNull(geocoder, "Geocoder is required");
 
     Set<String> issues = new TreeSet<>();
 
@@ -95,7 +95,7 @@ public class LocationParser {
         LocationMatcher.create(
                 parsedLocation.getLatLng(),
                 parsedLocation.getCountry(),
-                kvStore,
+                geocoder,
                 allowCoordinatesFlipping)
             .additionalTransform(CoordinatesFunction.NEGATED_LAT_FN)
             .additionalTransform(CoordinatesFunction.NEGATED_LNG_FN)

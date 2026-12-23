@@ -4,8 +4,8 @@ import static org.gbif.api.vocabulary.OccurrenceIssue.*;
 import static org.junit.Assert.*;
 
 import org.gbif.api.vocabulary.OccurrenceIssue;
-import org.gbif.kvs.geocode.GeocodeRequest;
 import org.gbif.pipelines.core.parsers.common.ParsedField;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
 import org.junit.Test;
 
 public class CoordinateParseUtilsTest {

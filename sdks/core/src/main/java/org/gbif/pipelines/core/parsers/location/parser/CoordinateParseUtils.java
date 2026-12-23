@@ -16,8 +16,8 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.gbif.common.parsers.NumberParser;
-import org.gbif.kvs.geocode.GeocodeRequest;
 import org.gbif.pipelines.core.parsers.common.ParsedField;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
 
 /** Utilities for assisting in the parsing of latitude and longitude strings into Decimals. */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)

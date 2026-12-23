@@ -24,28 +24,27 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.gbif.api.vocabulary.Country;
 import org.gbif.api.vocabulary.OccurrenceIssue;
 import org.gbif.dwc.terms.DwcTerm;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.geocode.GeocodeRequest;
 import org.gbif.pipelines.core.interpreters.Interpretation;
 import org.gbif.pipelines.core.interpreters.KeyValueTestStore;
-import org.gbif.pipelines.core.parsers.location.GeocodeKvStore;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse.Location;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.IssueRecord;
 import org.gbif.pipelines.io.avro.LocationRecord;
 import org.gbif.pipelines.io.avro.MetadataRecord;
-import org.gbif.rest.client.geocode.GeocodeResponse;
-import org.gbif.rest.client.geocode.GeocodeResponse.Location;
 import org.junit.Assert;
 import org.junit.Ignore;
 import org.junit.Test;
 
 public class LocationInterpreterTest {
 
-  private static final KeyValueStore<GeocodeRequest, GeocodeResponse> KEY_VALUE_STORE;
+  private static final Function<GeocodeRequest, GeocodeResponse> KEY_VALUE_STORE;
 
   private static final String ID = "777";
 
@@ -64,7 +63,7 @@ public class LocationInterpreterTest {
     store.put(GeocodeRequest.create(-2.391647, -80.594588), toGeocodeResponse(Country.ECUADOR));
     store.put(
         GeocodeRequest.create(41.89, 12.45), toGeocodeCentroidResponse(Country.VATICAN, 1110.7));
-    KEY_VALUE_STORE = GeocodeKvStore.create(store);
+    KEY_VALUE_STORE = store;
   }
 
   private static GeocodeResponse toGeocodeResponse(Country country) {
