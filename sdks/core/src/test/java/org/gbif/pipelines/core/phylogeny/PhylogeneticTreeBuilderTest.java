@@ -3,6 +3,7 @@ package org.gbif.pipelines.core.phylogeny;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -10,11 +11,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.LabelMatch;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.LabelledNode;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.LinkedTrees;
-import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeLabel;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeLink;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeRow;
-import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeToMatch;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NumberedTrees;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.NodeType;
 import org.gbif.pipelines.core.phylogeny.TreeParseResult.TreeNode;
@@ -151,10 +152,7 @@ public class PhylogeneticTreeBuilderTest {
             .build();
 
     List<TestTree> result =
-        build(
-            Collections.singletonList(file),
-            occurrencesOf(List.of()),
-            eachLabel(label -> NO_MATCH));
+        build(Collections.singletonList(file), List.of(), eachLabel(label -> NO_MATCH));
 
     // tree_b has no labelled nodes, it's still returned, in file order, with no rows
     Assert.assertEquals(2, result.size());
@@ -167,18 +165,12 @@ public class PhylogeneticTreeBuilderTest {
   }
 
   @Test
-  public void noLabelledNodesDoesNotReadOccurrencesTest() {
+  public void noLabelledNodesDoesNotLinkTest() {
     TreeParseResult invalid = TreeParseResult.builder().fileName("broken.nwk").build();
 
-    List<TestTree> result =
-        build(
-            Collections.singletonList(invalid),
-            labels -> {
-              throw new AssertionError("Occurrences must not be read without labelled nodes");
-            },
-            eachLabel(label -> NO_MATCH));
+    LinkedTrees linked = link(Collections.singletonList(invalid), NOT_LINKED);
 
-    Assert.assertTrue(result.isEmpty());
+    Assert.assertTrue(linked.getTrees().isEmpty());
   }
 
   @Test
@@ -209,7 +201,7 @@ public class PhylogeneticTreeBuilderTest {
     List<TestTree> result =
         build(
             files(support, tip("cats.nex", "tree1", "Puma"), unlabelled),
-            occurrencesOf(List.of()),
+            List.of(),
             labels -> {
               calls.add(labels);
               return eachLabel(label -> NO_MATCH).apply(labels);
@@ -229,42 +221,38 @@ public class PhylogeneticTreeBuilderTest {
   }
 
   @Test
-  public void occurrencesAreReadByFileTreeAndLabelTest() {
-    List<Set<NodeLabel>> calls = new ArrayList<>();
+  public void labelledNodesTest() {
+    List<List<LabelledNode>> calls = new ArrayList<>();
 
-    build(
+    link(
         files(
             tip("cats.nex", "tree1", "Puma"),
+            support("cats.nex", "tree1", "95"),
             tip("cats.nex", "tree1", "Puma"),
             tip("dogs.nwk", null, "Canis")),
-        labels -> {
-          calls.add(labels);
-          return List.of();
-        },
-        eachLabel(label -> NO_MATCH));
+        nodes -> {
+          List<LabelledNode> labelled = new ArrayList<>();
+          nodes.forEach(labelled::add);
+          calls.add(labelled);
+          return Collections.emptyIterator();
+        });
 
-    // distinct, with the file and tree each occurrence must name
+    // once, each labelled node with its position and what an occurrence must name
     Assert.assertEquals(
         List.of(
-            Set.of(
-                new NodeLabel("cats.nex", "tree1", "Puma"),
-                new NodeLabel("dogs.nwk", null, "Canis"))),
+            List.of(
+                new LabelledNode(0, "cats.nex", 0, "tree1", "Puma"),
+                new LabelledNode(2, "cats.nex", 0, "tree1", "Puma"),
+                new LabelledNode(3, "dogs.nwk", 0, null, "Canis"))),
         calls);
   }
 
   @Test
-  public void onlyUnlabelledNodesDoesNotReadOccurrencesTest() {
-    List<TestTree> result =
-        build(
-            files(support("cats.nex", "tree1", "95"), tip("cats.nex", "tree1", null)),
-            labels -> {
-              throw new AssertionError("Occurrences must not be read without labelled nodes");
-            },
-            labels -> {
-              throw new AssertionError("No labels to match");
-            });
+  public void onlyUnlabelledNodesDoesNotLinkTest() {
+    LinkedTrees linked =
+        link(files(support("cats.nex", "tree1", "95"), tip("cats.nex", "tree1", null)), NOT_LINKED);
 
-    Assert.assertEquals(2, tree(result, "cats.nex", "tree1").getRows().size());
+    Assert.assertEquals(2, rows(linked, linked.getTrees().get(0)).size());
   }
 
   @Test
@@ -323,8 +311,7 @@ public class PhylogeneticTreeBuilderTest {
                 tip("cats.nex", "tree1", "Puma"),
                 tip("cats.nex", "tree1", "clade_x"),
                 node("cats.nex", "tree2", "Felidae", NodeType.INTERNAL)),
-            occurrencesOf(
-                Collections.singletonList(occurrence("1", "cats.nex", null, "Puma", "10"))),
+            Collections.singletonList(occurrence("1", "cats.nex", null, "Puma", "10")),
             matchLabels);
 
     TestTree tree = tree(result, "cats.nex", "tree1");
@@ -348,10 +335,7 @@ public class PhylogeneticTreeBuilderTest {
   @Test
   public void labelLeftOutByTheMatcherIsUnmatchedTest() {
     List<TestTree> result =
-        build(
-            files(tip("cats.nex", "tree1", "Puma")),
-            occurrencesOf(Collections.emptyList()),
-            labels -> Map.of());
+        build(files(tip("cats.nex", "tree1", "Puma")), List.of(), labels -> Map.of());
 
     TestTree tree = tree(result, "cats.nex", "tree1");
     Assert.assertEquals(
@@ -375,13 +359,12 @@ public class PhylogeneticTreeBuilderTest {
     List<TestTree> result =
         build(
             files,
-            occurrencesOf(
-                List.of(
-                    // a tree name can't link an unnamed tree, no tree name does
-                    occurrence("1", "cats.nwk", "tree1", "Puma", "10"),
-                    occurrence("2", "cats.nwk", null, "Puma", "10"),
-                    // a repeated name links all its trees
-                    occurrence("3", "dogs.nex", "a", "Canis", "20"))),
+            List.of(
+                // a tree name can't link an unnamed tree, no tree name does
+                occurrence("1", "cats.nwk", "tree1", "Puma", "10"),
+                occurrence("2", "cats.nwk", null, "Puma", "10"),
+                // a repeated name links all its trees
+                occurrence("3", "dogs.nex", "a", "Canis", "20")),
             eachLabel(label -> NO_MATCH));
 
     Assert.assertEquals(3, result.size());
@@ -400,7 +383,7 @@ public class PhylogeneticTreeBuilderTest {
                 node("cats.nex", "tree1", "Felidae", NodeType.INTERNAL),
                 tip("cats.nex", "tree1", "Puma"),
                 tip("cats.nex", "tree1", null)),
-            occurrencesOf(List.of()),
+            List.of(),
             eachLabel(label -> NO_MATCH));
 
     PhylogeneticTree tree = tree(result, "cats.nex", "tree1").tree();
@@ -410,49 +393,48 @@ public class PhylogeneticTreeBuilderTest {
   }
 
   @Test
-  public void matchesAreReadAsTheRowsAreTest() {
-    List<List<NodeToMatch>> calls = new ArrayList<>();
+  public void linksAreReadAsTheRowsAreTest() {
+    List<List<Integer>> calls = new ArrayList<>();
     LinkedTrees linked =
-        PhylogeneticTreeBuilder.link(
+        link(
             files(
                 tip("cats.nex", "tree1", "Puma"),
                 tip("cats.nex", "tree2", "Felis"),
                 tip("cats.nex", "tree1", "Lynx")),
-            occurrencesOf(List.of()),
             nodes -> {
-              calls.add(nodes);
+              List<Integer> positions = new ArrayList<>();
+              nodes.forEach(node -> positions.add(node.position()));
+              calls.add(positions);
               return List.of(
-                      new LabelMatch(0, new PhylogenyTaxonomy("Puma", "1", null)),
-                      new LabelMatch(2, new PhylogenyTaxonomy("Felis", "3", null)))
+                      new NodeLink(0, null, new PhylogenyTaxonomy("Puma", "1", null), null),
+                      new NodeLink(2, "7", new PhylogenyTaxonomy("Felis", "3", null), "conflict"))
                   .iterator();
             });
 
     // positions in the order the rows are read: tree by tree, each in tree order
-    Assert.assertEquals(
-        List.of(
-            List.of(
-                new NodeToMatch(0, "Puma"),
-                new NodeToMatch(1, "Lynx"),
-                new NodeToMatch(2, "Felis"))),
-        calls);
+    Assert.assertEquals(List.of(List.of(0, 1, 2)), calls);
     PhylogeneticTree tree1 = linked.getTrees().get(0);
-    List<NodeRow> rows = new ArrayList<>();
-    linked.rows(tree1).forEachRemaining(rows::add);
+    List<NodeRow> rows = rows(linked, tree1);
     Assert.assertEquals("1", rows.get(0).taxonomy().getTaxonKey());
     // left out by the matcher
     Assert.assertEquals(new PhylogenyTaxonomy(), rows.get(1).taxonomy());
     Assert.assertEquals(1, tree1.getMatchedByTaxonomy());
     Assert.assertEquals(1, tree1.getUnmatched());
-    Assert.assertEquals("3", linked.rows(linked.getTrees().get(1)).next().taxonomy().getTaxonKey());
+    // linked to an occurrence, with its conflict
+    PhylogeneticTree tree2 = linked.getTrees().get(1);
+    NodeRow felis = linked.rows(tree2).next();
+    Assert.assertEquals("7", felis.gbifId());
+    Assert.assertEquals("3", felis.taxonomy().getTaxonKey());
+    Assert.assertEquals(1, tree2.getMatchedByOccurrence());
+    Assert.assertEquals(Set.of("conflict"), tree2.getConflicts());
   }
 
   @Test
   public void rowsMustBeReadInOrderTest() {
     LinkedTrees linked =
-        PhylogeneticTreeBuilder.link(
+        link(
             files(tip("cats.nex", "tree1", "Puma"), tip("cats.nex", "tree2", "Felis")),
-            occurrencesOf(List.of()),
-            byLabel(eachLabel(label -> NO_MATCH)));
+            linker(List.of(), eachLabel(label -> NO_MATCH)));
 
     PhylogeneticTree tree2 = linked.getTrees().get(1);
     Assert.assertThrows(IllegalStateException.class, () -> linked.rows(tree2));
@@ -461,35 +443,79 @@ public class PhylogeneticTreeBuilderTest {
     Assert.assertThrows(IllegalStateException.class, () -> linked.rows(tree2));
   }
 
+  private static final Function<Iterable<LabelledNode>, Iterator<NodeLink>> NOT_LINKED =
+      nodes -> {
+        throw new AssertionError("Nothing to link without labelled nodes");
+      };
+
+  /** Like the Spark job: numbers the nodes, and links them only if any is labelled */
+  private static LinkedTrees link(
+      List<TreeParseResult> files, Function<Iterable<LabelledNode>, Iterator<NodeLink>> linker) {
+    NumberedTrees numbered = PhylogeneticTreeBuilder.numberNodes(files);
+    return numbered.withLinks(
+        numbered.hasLabelledNodes()
+            ? linker.apply(numbered.labelledNodes())
+            : Collections.emptyIterator());
+  }
+
   /** Links the nodes, and reads the rows of every tree, in order */
   private static List<TestTree> build(
       List<TreeParseResult> files,
-      Function<Set<NodeLabel>, List<OccurrencePhylogenetic>> matchOccurrencesWithTreeLabels,
+      List<OccurrencePhylogenetic> occurrences,
       Function<Set<String>, Map<String, PhylogenyTaxonomy>> matchLabels) {
-    LinkedTrees linked =
-        PhylogeneticTreeBuilder.link(files, matchOccurrencesWithTreeLabels, byLabel(matchLabels));
+    LinkedTrees linked = link(files, linker(occurrences, matchLabels));
     List<TestTree> trees = new ArrayList<>();
     for (PhylogeneticTree tree : linked.getTrees()) {
-      List<NodeRow> rows = new ArrayList<>();
-      linked.rows(tree).forEachRemaining(rows::add);
-      trees.add(new TestTree(tree, rows));
+      trees.add(new TestTree(tree, rows(linked, tree)));
     }
     return trees;
   }
 
+  private static List<NodeRow> rows(LinkedTrees linked, PhylogeneticTree tree) {
+    List<NodeRow> rows = new ArrayList<>();
+    linked.rows(tree).forEachRemaining(rows::add);
+    return rows;
+  }
+
   /**
-   * Like the Spark job: each distinct label matched once, in one call, and the matches in the order
-   * of the nodes. A label left out of the map is left out of the matches.
+   * Like the Spark job: each node linked to the occurrences referencing it, and the labels of the
+   * others matched, each distinct label once, in one call, not made when every node is linked. The
+   * links in the order of the nodes, a label left out of the map is left out of the links.
    */
-  private static Function<List<NodeToMatch>, Iterator<LabelMatch>> byLabel(
+  private static Function<Iterable<LabelledNode>, Iterator<NodeLink>> linker(
+      List<OccurrencePhylogenetic> occurrences,
       Function<Set<String>, Map<String, PhylogenyTaxonomy>> matchLabels) {
     return nodes -> {
-      Map<String, PhylogenyTaxonomy> taxonomies =
-          matchLabels.apply(nodes.stream().map(NodeToMatch::label).collect(Collectors.toSet()));
-      return nodes.stream()
-          .filter(node -> taxonomies.containsKey(node.label()))
-          .map(node -> new LabelMatch(node.position(), taxonomies.get(node.label())))
-          .iterator();
+      List<NodeLink> links = new ArrayList<>();
+      List<LabelledNode> toMatch = new ArrayList<>();
+      for (LabelledNode node : nodes) {
+        List<OccurrencePhylogenetic> referencing =
+            occurrences.stream()
+                .filter(
+                    occurrence ->
+                        node.label().equals(occurrence.getTipId())
+                            && PhylogeneticTreeBuilder.references(
+                                occurrence, node.fileName(), node.treeName()))
+                .toList();
+        if (referencing.isEmpty()) {
+          toMatch.add(node);
+        } else {
+          links.add(PhylogeneticTreeBuilder.chooseOccurrence(node, referencing));
+        }
+      }
+      if (!toMatch.isEmpty()) {
+        Map<String, PhylogenyTaxonomy> taxonomies =
+            matchLabels.apply(
+                toMatch.stream().map(LabelledNode::label).collect(Collectors.toSet()));
+        toMatch.stream()
+            .filter(node -> taxonomies.containsKey(node.label()))
+            .forEach(
+                node ->
+                    links.add(
+                        new NodeLink(node.position(), null, taxonomies.get(node.label()), null)));
+      }
+      links.sort(Comparator.comparingInt(NodeLink::position));
+      return links.iterator();
     };
   }
 
@@ -527,7 +553,7 @@ public class PhylogeneticTreeBuilderTest {
   /** Matches with a label matcher that never finds a taxon */
   private static List<TestTree> build(
       List<TreeNode> treeNodes, List<OccurrencePhylogenetic> occurrences) {
-    return build(files(treeNodes), occurrencesOf(occurrences), eachLabel(label -> NO_MATCH));
+    return build(files(treeNodes), occurrences, eachLabel(label -> NO_MATCH));
   }
 
   /** Matches each label on its own */
@@ -554,20 +580,6 @@ public class PhylogeneticTreeBuilderTest {
       file.getNodes().add(node);
     }
     return new ArrayList<>(files.values());
-  }
-
-  /** Like the Spark join: the occurrences referencing the given labels */
-  private static Function<Set<NodeLabel>, List<OccurrencePhylogenetic>> occurrencesOf(
-      List<OccurrencePhylogenetic> occurrences) {
-    return labels ->
-        occurrences.stream()
-            .filter(c -> labels.stream().anyMatch(label -> references(c, label)))
-            .toList();
-  }
-
-  private static boolean references(OccurrencePhylogenetic occurrence, NodeLabel label) {
-    return label.label().equals(occurrence.getTipId())
-        && PhylogeneticTreeBuilder.references(occurrence, label.fileName(), label.treeName());
   }
 
   private static TreeNode tip(String fileName, String treeName, String label) {

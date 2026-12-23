@@ -23,6 +23,7 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.apache.spark.sql.Dataset;
@@ -33,7 +34,7 @@ import org.apache.spark.storage.StorageLevel;
 import org.gbif.pipelines.spark.util.MapperUtil;
 
 /**
- * Hands the node labels of the trees from the driver to Spark through files, a JSON object per
+ * Hands the labelled nodes of the trees from the driver to Spark through files, a JSON object per
  * line, in {@code {outputPath}/{datasetKey}/phylogenetics_labels}. A tree can have millions of
  * labels: a dataset made from a list on the driver keeps them in the query plan and copies them
  * into every task, so the driver holds them several times and runs out of memory. Written line by
@@ -43,6 +44,7 @@ import org.gbif.pipelines.spark.util.MapperUtil;
  * {@code phylogenetics}, so the cleanup of old attempts leaves it alone. Datasets cached for the
  * run, see {@link #persist}, are unpersisted when closed too.
  */
+@Slf4j
 class PhylogenyLabelFiles implements AutoCloseable {
 
   static final String PHYLOGENETICS_LABELS = PHYLOGENETICS + "_labels";
@@ -69,13 +71,17 @@ class PhylogenyLabelFiles implements AutoCloseable {
    */
   Dataset<Row> writeAndRead(String name, Iterable<?> rows, StructType schema) throws IOException {
     Path file = fs.makeQualified(new Path(dir, name + ".json"));
+    long start = System.currentTimeMillis();
+    long written = 0;
     try (Writer writer =
         new BufferedWriter(new OutputStreamWriter(fs.create(file, true), StandardCharsets.UTF_8))) {
       for (Object row : rows) {
         writer.write(JSON.writeValueAsString(row));
         writer.write('\n');
+        written++;
       }
     }
+    log.info("Wrote {} {} for Spark in {} ms", written, name, System.currentTimeMillis() - start);
     return spark.read().schema(schema).json(file.toString());
   }
 

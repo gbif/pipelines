@@ -237,13 +237,17 @@ tree (`nodeCount` from a registry that doesn't). A full interpretation is routed
 records only, as before. If the registry can't be reached, the run keeps its runner and its
 resources by records.
 
-The trees are parsed and their CSVs written on the driver. The labels no occurrence references are
-matched on the executors, each distinct label once, and their taxonomy is read back in node order,
+The trees are parsed and their CSVs written on the driver. Each labelled node is linked on the
+executors: to the occurrences referencing it, keeping the lowest gbifID and any conflict, or else to
+the taxonomy of its label, each distinct label matched once. The links are read back in node order,
 a partition at a time, while the CSVs are written: the driver holds the nodes of the trees, not the
-taxonomy of every node. The labels are handed to Spark through files written line by line in
-`{outputPath}/{datasetKey}/phylogenetics_labels`, deleted at the end of the run, not as datasets
-made from lists on the driver, which copy them into every task. The Open Tree of Life synthetic
-tree, 2.7M nodes, takes about 1.3 GB of driver heap.
+occurrences referencing them nor the taxonomy of every node, so its memory doesn't grow with the
+records of the dataset. The labelled nodes are handed to Spark through a file written line by line
+in `{outputPath}/{datasetKey}/phylogenetics_labels`, deleted at the end of the run, not as a dataset
+made from a list on the driver, which copies it into every task. For the Open Tree of Life
+synthetic tree, 2.7M nodes, parsing it, linking it and reading its rows ran in a 1 GB heap (measured
+outside Spark, with `-Xmx1000m`; 800 MB wasn't enough): the driver needs that on top of Spark's own
+memory.
 
 ## Batch
 

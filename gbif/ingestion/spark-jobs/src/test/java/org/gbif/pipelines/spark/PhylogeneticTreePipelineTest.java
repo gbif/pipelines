@@ -17,6 +17,7 @@ import static org.gbif.pipelines.spark.util.MapperUtil.MAPPER;
 import static org.gbif.pipelines.spark.util.MapperUtil.MAPPER_NON_EMPTY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -35,7 +36,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -49,8 +49,8 @@ import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.SparkSession;
 import org.gbif.api.vocabulary.Extension;
 import org.gbif.pipelines.core.converters.OccurrenceJsonConverter;
-import org.gbif.pipelines.core.phylogeny.OccurrencePhylogenetic;
-import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeLabel;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.LabelledNode;
+import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeLink;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.NodeRow;
 import org.gbif.pipelines.core.phylogeny.PhylogeneticTreeBuilder.PhylogeneticTree;
 import org.gbif.pipelines.core.phylogeny.PhylogenyFileMetadata;
@@ -561,7 +561,7 @@ class PhylogeneticTreePipelineTest {
   }
 
   @Test
-  void onlyReferencingOccurrencesAreCollectedTest(@TempDir Path dir) throws IOException {
+  void linksToOccurrencesOrLabelsTest(@TempDir Path dir) throws IOException {
     Supplier<Dataset<Occurrence>> occurrences =
         occurrences(
             occurrence("1", "Puma", "cats.nex", "tree_a", "10", "Puma"),
@@ -571,26 +571,51 @@ class PhylogeneticTreePipelineTest {
             occurrence("4", "Puma", "dogs.nex", null, "10", "Puma"),
             // an unnamed tree is only referenced without tree name
             occurrence("5", "Canis", "dogs.nwk", "tree1", "20", "Canis"),
-            occurrence("6", "Canis", "dogs.nwk", null, "20", "Canis"));
+            occurrence("6", "Canis", "dogs.nwk", null, "20", "Canis"),
+            // different taxonKeys: a conflict
+            occurrence("8", "Lynx", "cats.nex", null, "31", "Lynx"),
+            occurrence("7", "Lynx", "cats.nex", null, "30", "Lynx"));
 
-    List<OccurrencePhylogenetic> collected;
-    try (PhylogenyLabelFiles labelFiles =
-        new PhylogenyLabelFiles(spark, local(dir), dir.toString(), DATASET_KEY)) {
-      collected =
-          PhylogeneticTreePipeline.matchOccurrencesWithTreeLabels(
-              labelFiles,
-              occurrences,
-              Set.of(
-                  new NodeLabel("cats.nex", "tree_a", "Puma"),
-                  new NodeLabel("dogs.nwk", null, "Canis")));
+    List<NodeLink> links = new ArrayList<>();
+    try (PhylogenyNodeLinker linker =
+        new PhylogenyNodeLinker(
+            spark,
+            local(dir),
+            dir.toString(),
+            DATASET_KEY,
+            occurrences,
+            PhylogeneticTreePipelineTest::matchLabel)) {
+      linker
+          .link(
+              List.of(
+                  new LabelledNode(0, "cats.nex", 0, "tree_a", "Puma"),
+                  new LabelledNode(2, "cats.nex", 0, "tree_a", "Lynx"),
+                  new LabelledNode(5, "dogs.nwk", 0, null, "Canis"),
+                  // no occurrence references them, their labels are matched
+                  new LabelledNode(7, "cats.nex", 0, "tree_a", "Canidae"),
+                  new LabelledNode(9, "cats.nex", 0, "tree_a", "Felis")))
+          .forEachRemaining(links::add);
     }
     // the label files are deleted
     assertFalse(
         Files.exists(dir.resolve(DATASET_KEY).resolve(PhylogenyLabelFiles.PHYLOGENETICS_LABELS)));
 
+    // in the order of the positions
+    assertEquals(List.of(0, 2, 5, 7, 9), links.stream().map(NodeLink::position).toList());
+    // the lowest gbifID of 1 and 2: 3 names another tree, 4 another file
+    NodeLink puma = links.get(0);
+    assertEquals("1", puma.gbifId());
+    assertEquals("10", puma.taxonomy().getTaxonKey());
+    assertNull(puma.conflict());
+    NodeLink lynx = links.get(1);
+    assertEquals("7", lynx.gbifId());
     assertEquals(
-        List.of("1", "2", "6"),
-        collected.stream().map(OccurrencePhylogenetic::getGbifId).sorted().toList());
+        "Node 'Lynx' in tree 'tree_a' is referenced by occurrences with different taxonKeys: "
+            + "7 (taxonKey 30), 8 (taxonKey 31); using 7",
+        lynx.conflict());
+    assertEquals("6", links.get(2).gbifId());
+    assertEquals(new NodeLink(7, null, matchLabel("Canidae"), null), links.get(3));
+    assertEquals(new NodeLink(9, null, matchLabel("Felis"), null), links.get(4));
   }
 
   @Test
