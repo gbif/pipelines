@@ -18,6 +18,7 @@ import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.converters.OccurrenceExtensionConverter;
 import org.gbif.pipelines.core.interpreters.core.BasicInterpreter;
 import org.gbif.pipelines.core.interpreters.core.DefaultValuesInterpreter;
+import org.gbif.pipelines.core.interpreters.core.GrscicollInterpreter;
 import org.gbif.pipelines.core.interpreters.core.LocationInterpreter;
 import org.gbif.pipelines.core.interpreters.core.TaxonomyInterpreter;
 import org.gbif.pipelines.core.interpreters.core.TemporalInterpreter;
@@ -107,6 +108,19 @@ record Terms(MetadataRecord metadata, Vocabularies vocabularies)
           DwcTerm.taxonID,
           DwcTerm.taxonConceptID);
 
+  /** The terms that identify an institution or collection. */
+  private static final List<Term> COLLECTION =
+      List.of(
+          DwcTerm.institutionID,
+          DwcTerm.institutionCode,
+          DwcTerm.ownerInstitutionCode,
+          DwcTerm.collectionID,
+          DwcTerm.collectionCode);
+
+  /** Every term read by {@link GrscicollInterpreter}, which only looks up specimens. */
+  static final List<Term> GRSCICOLL =
+      Stream.concat(COLLECTION.stream(), Stream.of(DwcTerm.basisOfRecord)).toList();
+
   /** With the default orderings of the existing pipeline. */
   private static final TemporalInterpreter DATES =
       TemporalInterpreter.builder()
@@ -131,6 +145,9 @@ record Terms(MetadataRecord metadata, Vocabularies vocabularies)
                 toJson(er.getCoreTerms(), LOCATION),
                 // from the identification extension if the record itself has no identification
                 toJson(IdentificationUtils.getIdentificationFieldTermsSource(er), TAXON),
+                COLLECTION.stream().anyMatch(t -> hasValue(er.getCoreTerms(), t))
+                    ? toJson(er.getCoreTerms(), GRSCICOLL)
+                    : null,
                 MAPPER.writeValueAsString(BasicInterpreter.interpret(er, vocabularies.get())),
                 MAPPER.writeValueAsString(DATES.interpret(er))));
       }

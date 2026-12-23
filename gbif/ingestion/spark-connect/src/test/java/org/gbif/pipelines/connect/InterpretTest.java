@@ -17,8 +17,12 @@ import java.util.stream.Collectors;
 import org.apache.spark.sql.Row;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.dwc.terms.Term;
+import org.gbif.pipelines.core.interpreters.core.GrscicollInterpreter;
 import org.gbif.pipelines.core.interpreters.core.LocationInterpreter;
 import org.gbif.pipelines.core.interpreters.core.MultiTaxonomyInterpreter;
+import org.gbif.pipelines.core.parsers.grscicoll.GrscicollLookupRequest;
+import org.gbif.pipelines.core.parsers.grscicoll.GrscicollLookupResponse;
+import org.gbif.pipelines.core.parsers.grscicoll.GrscicollLookupResponse.Match;
 import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
 import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
 import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse.Location;
@@ -33,6 +37,7 @@ import org.gbif.pipelines.io.avro.LocationRecord;
 import org.gbif.pipelines.io.avro.MachineTag;
 import org.gbif.pipelines.io.avro.MetadataRecord;
 import org.gbif.pipelines.io.avro.MultiTaxonRecord;
+import org.gbif.pipelines.io.avro.grscicoll.GrscicollRecord;
 import org.junit.jupiter.api.Test;
 
 class InterpretTest {
@@ -240,6 +245,38 @@ class InterpretTest {
   }
 
   @Test
+  void matchesTheCollectionsOfSpecimens() throws Exception {
+    Map<String, String> terms = new HashMap<>();
+    Terms.GRSCICOLL.forEach(t -> terms.put(t.qualifiedName(), " a " + t.simpleName() + " "));
+    terms.put(DwcTerm.basisOfRecord.qualifiedName(), "PreservedSpecimen");
+
+    List<GrscicollLookupRequest> requests = new ArrayList<>();
+    Function<GrscicollLookupRequest, GrscicollLookupResponse> lookup =
+        r -> {
+          requests.add(r);
+          Match none = new Match();
+          none.setMatchType(GrscicollLookupResponse.MatchType.NONE);
+          GrscicollLookupResponse response = new GrscicollLookupResponse();
+          response.setInstitutionMatch(none);
+          return response;
+        };
+    GrscicollInterpreter.grscicollInterpreter(lookup, METADATA)
+        .accept(record(terms), GrscicollRecord.newBuilder().build());
+    GrscicollUdf udf = new GrscicollUdf(METADATA, lookup);
+    String result = udf.call(split(record(terms), METADATA).getGrscicollTerms());
+    assertEquals(2, requests.size());
+    assertEquals(requests.get(0), requests.get(1));
+    assertEquals(
+        "[\"INSTITUTION_MATCH_NONE\"]",
+        Terms.MAPPER.readTree(result).at("/issues/issueList").toString());
+
+    terms.put(DwcTerm.basisOfRecord.qualifiedName(), "HumanObservation");
+    udf.call(split(record(terms), METADATA).getGrscicollTerms());
+    assertEquals(2, requests.size());
+    assertNull(split(record(Map.of("x", "y")), METADATA).getGrscicollTerms());
+  }
+
+  @Test
   void aFailedLookupIsNotHidden() {
     String terms =
         "{\"%s\":\"1\",\"%s\":\"1\"}"
@@ -251,6 +288,12 @@ class InterpretTest {
     assertThrows(
         IllegalStateException.class,
         () -> new TaxonomyUdf(List.of("a"), r -> fail()).call("{}", null));
+    String specimen =
+        "{\"%s\":\"PreservedSpecimen\",\"%s\":\"K\"}"
+            .formatted(
+                DwcTerm.basisOfRecord.qualifiedName(), DwcTerm.institutionCode.qualifiedName());
+    assertThrows(
+        IllegalStateException.class, () -> new GrscicollUdf(METADATA, r -> fail()).call(specimen));
   }
 
   private static <T> T fail() {

@@ -4,15 +4,17 @@ Interprets the occurrences of a dataset from verbatim Avro to Parquet, on a Spar
 for any size of dataset. It uses no HBase or key-value stores: lookups go to services running as sidecars of the
 executors.
 
-**Status:** basic fields, dates, location and taxonomy. The output has one row per occurrence: `id`, and the JSON of its
-`basic` (`BasicRecord`), `temporal` (`TemporalRecord`), `location` (`LocationRecord`) and `taxon` (`MultiTaxonRecord`), as
-in the columns written by `spark-jobs`. GBIF IDs are not handled.
+**Status:** basic fields, dates, location, taxonomy and GRSciColl. The output has one row per occurrence: `id`, and the JSON of its
+`basic` (`BasicRecord`), `temporal` (`TemporalRecord`), `location` (`LocationRecord`), `taxon` (`MultiTaxonRecord`) and
+`grscicoll` (`GrscicollRecord`), as in the columns written by `spark-jobs`. `grscicoll` leaves out the ID, and is null if
+the record has no institution or collection. GBIF IDs are not handled.
 
 ```
 verbatim.avro → occurrences, interpret basic fields and dates → records
   → distinct coordinates + country → geocode-ws  → geocodes ┐
   → join geocodes, interpret location ──────────────────────┴→ located
-  → distinct names + checklist     → matching-ws → taxa     → join taxa → Parquet
+  → distinct names + checklist     → matching-ws → taxa     → join taxa
+  → distinct institution + collection → registry → grscicoll → join grscicoll → Parquet
 ```
 
 | class | |
@@ -20,10 +22,10 @@ verbatim.avro → occurrences, interpret basic fields and dates → records
 | `InterpretJob` | the whole job |
 | `Terms` | splits a verbatim record into occurrences (`Occurrence`), interprets their basic fields and dates, and selects the terms of each lookup |
 | `Vocabularies` | downloaded once by the client, and sent to the executors |
-| `GeocodeUdf`, `TaxonomyUdf` | the lookups, one call per distinct set of terms |
+| `GeocodeUdf`, `TaxonomyUdf`, `GrscicollUdf` | the lookups, one call per distinct set of terms |
 | `LocationUdf` | interprets every record, using the joined geocodes (`Geocodes`) |
 | `WithIdUdf` | sets the record's IDs |
-| `GeocodeClient`, `MatchClient` | call the services, through `Http` |
+| `GeocodeClient`, `MatchClient`, `GrscicollClient` | call the services, through `Http` |
 
 ## Large datasets
 
@@ -38,7 +40,7 @@ verbatim.avro → occurrences, interpret basic fields and dates → records
 If an interpreter starts reading a new term, add it to `Terms`. `InterpretTest` fails until you do.
 
 A lookup that fails after retries, or that the service rejects, fails the job. `spark-jobs` instead logs a failed name
-match and records it as no match.
+or GRSciColl match and records it as no match.
 
 ## Run
 
@@ -63,6 +65,7 @@ java --add-opens=java.base/java.nio=ALL-UNNAMED -cp "$(ls *-shaded.jar):lib/*" \
   --vocabularies=https://api.gbif.org/v1 \
   --geocode=http://localhost:8080 \
   --match=http://localhost:8090 \
+  --grscicoll=https://api.gbif.org/v1 \
   --checklists=<checklist key>,<checklist key> \
   --countryChecklists=<country code>:<checklist key>
 ```
@@ -73,5 +76,7 @@ java --add-opens=java.base/java.nio=ALL-UNNAMED -cp "$(ls *-shaded.jar):lib/*" \
 - `--geocode` is called by the executors, so `localhost` means the sidecar. `/geocode/reverse` is added to it. For a
   small test without a sidecar, use `https://api.gbif.org/v1`.
 - `--match` works the same way, with `/species/match` added. For a small test use `https://api.gbif.org/v2`.
+- `--grscicoll` has `/grscicoll/lookup` added. It is part of the registry, so not a sidecar, but a dataset has few
+  distinct institutions and collections.
 - `--countryChecklists` (optional, comma separated) are matched as well for records in that country. The service must
   have every checklist listed.

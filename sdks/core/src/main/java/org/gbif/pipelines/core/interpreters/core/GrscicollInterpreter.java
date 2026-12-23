@@ -16,26 +16,25 @@ import org.gbif.api.vocabulary.BasisOfRecord;
 import org.gbif.api.vocabulary.OccurrenceIssue;
 import org.gbif.common.parsers.core.ParseResult;
 import org.gbif.dwc.terms.DwcTerm;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.grscicoll.GrscicollLookupRequest;
 import org.gbif.pipelines.core.converters.GrscicollRecordConverter;
 import org.gbif.pipelines.core.parsers.VocabularyParser;
+import org.gbif.pipelines.core.parsers.grscicoll.GrscicollLookupRequest;
+import org.gbif.pipelines.core.parsers.grscicoll.GrscicollLookupResponse;
+import org.gbif.pipelines.core.parsers.grscicoll.GrscicollLookupResponse.Match;
+import org.gbif.pipelines.core.parsers.grscicoll.GrscicollLookupResponse.Status;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.MetadataRecord;
 import org.gbif.pipelines.io.avro.grscicoll.GrscicollRecord;
-import org.gbif.rest.client.grscicoll.GrscicollLookupResponse;
-import org.gbif.rest.client.grscicoll.GrscicollLookupResponse.Match;
-import org.gbif.rest.client.grscicoll.GrscicollLookupResponse.Status;
 
 @Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class GrscicollInterpreter {
 
   public static BiConsumer<ExtendedRecord, GrscicollRecord> grscicollInterpreter(
-      KeyValueStore<GrscicollLookupRequest, GrscicollLookupResponse> kvStore, MetadataRecord mdr) {
+      Function<GrscicollLookupRequest, GrscicollLookupResponse> lookup, MetadataRecord mdr) {
     return (er, gr) -> {
-      if (kvStore == null || mdr == null) {
-        throw new IllegalArgumentException("KvStore and MetadataRecord can't be null");
+      if (lookup == null || mdr == null) {
+        throw new IllegalArgumentException("Lookup and MetadataRecord can't be null");
       }
 
       checkNullOrEmpty(er);
@@ -65,13 +64,7 @@ public class GrscicollInterpreter {
         return;
       }
 
-      GrscicollLookupResponse lookupResponse = null;
-
-      try {
-        lookupResponse = kvStore.get(lookupRequest);
-      } catch (Exception ex) {
-        log.error("Error calling the GrSciColl lookup ws", ex);
-      }
+      GrscicollLookupResponse lookupResponse = lookup.apply(lookupRequest);
 
       if (isEmptyResponse(lookupResponse)) {
         // this shouldn't happen but we check it not to flag an issue in these cases

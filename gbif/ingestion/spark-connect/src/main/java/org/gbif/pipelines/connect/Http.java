@@ -1,6 +1,13 @@
 package org.gbif.pipelines.connect;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import com.fasterxml.jackson.core.type.TypeReference;
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URLEncoder;
+import java.util.Map;
+import java.util.stream.Collectors;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
@@ -42,7 +49,28 @@ class Http {
           .disableContentCompression()
           .build();
 
+  private static final int MAX_QUERY = 7_500; // servers commonly reject headers over 8 KB
+
   private record Response(int status, byte[] body) {}
+
+  /** Sends the fields of the request as parameters. Null if they are too long to be real values. */
+  static <T> T get(String uri, Object request, Class<T> type) {
+    String query =
+        Terms.MAPPER
+            .convertValue(request, new TypeReference<Map<String, String>>() {})
+            .entrySet()
+            .stream()
+            .map(e -> e.getKey() + "=" + URLEncoder.encode(e.getValue(), UTF_8))
+            .collect(Collectors.joining("&"));
+    if (query.length() > MAX_QUERY) {
+      return null;
+    }
+    try {
+      return Terms.MAPPER.readValue(get(uri + "?" + query), type);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
 
   /** Retries temporary failures. Anything else fails the task, so no record is silently wrong. */
   static byte[] get(String uri) {

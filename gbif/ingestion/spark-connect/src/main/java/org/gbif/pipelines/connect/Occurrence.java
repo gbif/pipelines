@@ -14,6 +14,7 @@ public class Occurrence {
   private String geocodeTerms;
   private String locationTerms;
   private String taxonTerms;
+  private String grscicollTerms;
   private String basic;
   private String temporal;
 }

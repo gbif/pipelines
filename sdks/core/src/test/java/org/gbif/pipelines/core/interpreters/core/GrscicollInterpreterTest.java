@@ -1,6 +1,6 @@
 package org.gbif.pipelines.core.interpreters.core;
 
-import static org.gbif.rest.client.grscicoll.GrscicollLookupResponse.Status.*;
+import static org.gbif.pipelines.core.parsers.grscicoll.GrscicollLookupResponse.Status.*;
 import static org.junit.Assert.assertEquals;
 
 import org.gbif.api.vocabulary.OccurrenceIssue;

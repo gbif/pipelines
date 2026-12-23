@@ -2,12 +2,11 @@ package org.gbif.pipelines.core.converters;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
+import org.gbif.pipelines.core.parsers.grscicoll.GrscicollLookupResponse;
 import org.gbif.pipelines.io.avro.grscicoll.Match;
-import org.gbif.rest.client.grscicoll.GrscicollLookupResponse;
 
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class GrscicollRecordConverter {
@@ -23,7 +22,7 @@ public class GrscicollRecordConverter {
     return builder.build();
   }
 
-  private static List<String> convertReasons(Set<GrscicollLookupResponse.Reason> reasons) {
+  private static List<String> convertReasons(List<GrscicollLookupResponse.Reason> reasons) {
     if (reasons == null || reasons.isEmpty()) {
       return Collections.emptyList();
     }

@@ -85,6 +85,12 @@ public class InterpretJob {
               "interpret_taxonomy",
               new TaxonomyUdf(list(args.get("checklists")), matcher),
               DataTypes.StringType);
+      spark
+          .udf()
+          .register(
+              "interpret_grscicoll",
+              new GrscicollUdf(metadata, new GrscicollClient(args.get("grscicoll"))),
+              DataTypes.StringType);
       spark.udf().register("with_id", new WithIdUdf(), DataTypes.StringType);
 
       interpret(
@@ -130,6 +136,7 @@ public class InterpretJob {
                     "id",
                     "parentId",
                     "taxonTerms",
+                    "grscicollTerms",
                     "basic",
                     "temporal",
                     "l.location",
@@ -138,13 +145,18 @@ public class InterpretJob {
 
     String[] taxon = {"taxonTerms", "countryChecklist"};
     Dataset<Row> taxa = lookup(located, "interpret_taxonomy", stages + "taxa", taxon);
-    return join(located, taxa, taxon)
+    Dataset<Row> matched = join(located, taxa, taxon).withColumnRenamed("result", "taxon");
+
+    Dataset<Row> grscicoll =
+        lookup(records, "interpret_grscicoll", stages + "grscicoll", "grscicollTerms");
+    return join(matched, grscicoll, "grscicollTerms")
         .select(
             col("id"),
             col("basic"),
             col("temporal"),
             call_udf("with_id", col("location"), col("id"), col("parentId")).as("location"),
-            call_udf("with_id", col("result"), col("id"), col("parentId")).as("taxon"));
+            call_udf("with_id", col("taxon"), col("id"), col("parentId")).as("taxon"),
+            col("result").as("grscicoll"));
   }
 
   /** Calls a function once for each distinct set of inputs: rows of a key and the result. */
