@@ -3,17 +3,16 @@ package org.gbif.pipelines.core.interpreters.core;
 import static org.gbif.api.model.Constants.COL_DATASET_KEY;
 import static org.gbif.api.model.Constants.NUB_DATASET_KEY;
 
-import java.io.IOException;
 import java.util.Map;
+import java.util.function.Function;
 import org.gbif.api.vocabulary.OccurrenceIssue;
 import org.gbif.dwc.terms.DwcTerm;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.species.NameUsageMatchRequest;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchRequest;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse.Diagnostics;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse.MatchType;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.TaxonRecord;
-import org.gbif.rest.client.species.NameUsageMatchResponse;
-import org.gbif.rest.client.species.NameUsageMatchResponse.Diagnostics;
-import org.gbif.rest.client.species.NameUsageMatchResponse.MatchType;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -112,14 +111,11 @@ public class TaxonomyInterpreterTest {
 
     // When
     TaxonomyInterpreter.taxonomyInterpreter(
-            new KeyValueStore<NameUsageMatchRequest, NameUsageMatchResponse>() {
+            new Function<NameUsageMatchRequest, NameUsageMatchResponse>() {
               @Override
-              public NameUsageMatchResponse get(NameUsageMatchRequest nameUsageMatchRequest) {
+              public NameUsageMatchResponse apply(NameUsageMatchRequest nameUsageMatchRequest) {
                 return noMatch;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             NUB_DATASET_KEY.toString())
         .accept(
@@ -155,14 +151,11 @@ public class TaxonomyInterpreterTest {
 
     // When
     TaxonomyInterpreter.taxonomyInterpreter(
-            new KeyValueStore<NameUsageMatchRequest, NameUsageMatchResponse>() {
+            new Function<NameUsageMatchRequest, NameUsageMatchResponse>() {
               @Override
-              public NameUsageMatchResponse get(NameUsageMatchRequest nameUsageMatchRequest) {
+              public NameUsageMatchResponse apply(NameUsageMatchRequest nameUsageMatchRequest) {
                 return noMatch;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             COL_DATASET_KEY.toString())
         .accept(

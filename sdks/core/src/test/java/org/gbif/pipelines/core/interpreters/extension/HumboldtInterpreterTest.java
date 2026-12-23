@@ -67,7 +67,7 @@ public class HumboldtInterpreterTest {
                     DwcTerm.degreeOfEstablishment.qualifiedName(),
                     new MockVocabularyLookups.GenericMockVocabularyLookup())
                 .build())
-        .kvStore(new NameUsageMatchKeyValueTestStore())
+        .matcher(new NameUsageMatchKeyValueTestStore())
         .checklistKeys(List.of(DEFAULT_CHECKLIST_KEY, ANOTHER_CHECKLIST_KEY))
         .create()
         .interpret(er, hr);

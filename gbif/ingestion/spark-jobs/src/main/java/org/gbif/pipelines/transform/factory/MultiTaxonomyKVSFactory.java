@@ -13,8 +13,10 @@
  */
 package org.gbif.pipelines.transform.factory;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.util.Optional;
+import java.util.function.Function;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,6 +39,7 @@ import org.gbif.rest.client.species.NameUsageMatchResponse;
 public class MultiTaxonomyKVSFactory {
 
   private static final Object LOCK = new Object();
+  private static final ObjectMapper MAPPER = new ObjectMapper();
 
   private static KeyValueStore<NameUsageMatchRequest, NameUsageMatchResponse> kvStore;
 
@@ -105,5 +108,47 @@ public class MultiTaxonomyKVSFactory {
     }
 
     return kvStore;
+  }
+
+  /** The store as the plain function used by the interpreters, which don't depend on kvs. */
+  public static Function<
+          org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchRequest,
+          org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse>
+      getMatcher(PipelinesConfig config) {
+    KeyValueStore<NameUsageMatchRequest, NameUsageMatchResponse> store = getKvStore(config);
+    return r -> {
+      NameUsageMatchRequest request =
+          NameUsageMatchRequest.builder()
+              .withChecklistKey(r.getChecklistKey())
+              .withTaxonID(r.getTaxonID())
+              .withTaxonConceptID(r.getTaxonConceptID())
+              .withScientificNameID(r.getScientificNameID())
+              .withScientificName(r.getScientificName())
+              .withScientificNameAuthorship(r.getScientificNameAuthorship())
+              .withTaxonRank(r.getTaxonRank())
+              .withVerbatimTaxonRank(r.getVerbatimTaxonRank())
+              .withGenericName(r.getGenericName())
+              .withSpecificEpithet(r.getSpecificEpithet())
+              .withInfraspecificEpithet(r.getInfraspecificEpithet())
+              .withKingdom(r.getKingdom())
+              .withPhylum(r.getPhylum())
+              .withClazz(r.getClazz())
+              .withOrder(r.getOrder())
+              .withSuperfamily(r.getSuperfamily())
+              .withFamily(r.getFamily())
+              .withSubfamily(r.getSubfamily())
+              .withTribe(r.getTribe())
+              .withSubtribe(r.getSubtribe())
+              .withGenus(r.getGenus())
+              .build();
+      try {
+        return MAPPER.convertValue(
+            store.get(request),
+            org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse.class);
+      } catch (Exception ex) {
+        log.error(ex.getMessage(), ex);
+        return null; // interpreted as no match
+      }
+    };
   }
 }

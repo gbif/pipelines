@@ -1,20 +1,18 @@
 package org.gbif.pipelines.core.interpreters.core;
 
-import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import org.gbif.dwc.terms.DwcTerm;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.species.NameUsageMatchRequest;
 import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
 import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchRequest;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse.Diagnostics;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse.MatchType;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.MultiTaxonRecord;
-import org.gbif.rest.client.species.NameUsageMatchResponse;
-import org.gbif.rest.client.species.NameUsageMatchResponse.Diagnostics;
-import org.gbif.rest.client.species.NameUsageMatchResponse.MatchType;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -41,18 +39,15 @@ public class MultiTaxonomyInterpreterTest {
     // When
     BiConsumer<ExtendedRecord, MultiTaxonRecord> consumer =
         MultiTaxonomyInterpreter.interpretMultiTaxonomy(
-            new KeyValueStore<>() {
+            new Function<>() {
 
               @Override
-              public NameUsageMatchResponse get(NameUsageMatchRequest nameUsageMatchRequest) {
+              public NameUsageMatchResponse apply(NameUsageMatchRequest nameUsageMatchRequest) {
                 if (nameUsageMatchRequest.getChecklistKey().equals("za-checklist-key")) {
                   nameUsageCalledWithChecklist[0] = true;
                 }
                 return noMatch;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             new Function<>() {
               @Override
@@ -99,18 +94,15 @@ public class MultiTaxonomyInterpreterTest {
     // When
     BiConsumer<ExtendedRecord, MultiTaxonRecord> consumer =
         MultiTaxonomyInterpreter.interpretMultiTaxonomy(
-            new KeyValueStore<>() {
+            new Function<>() {
 
               @Override
-              public NameUsageMatchResponse get(NameUsageMatchRequest nameUsageMatchRequest) {
+              public NameUsageMatchResponse apply(NameUsageMatchRequest nameUsageMatchRequest) {
                 if (nameUsageMatchRequest.getChecklistKey().equals("za-checklist-key")) {
                   nameUsageCalledWithChecklist[0] = true;
                 }
                 return noMatch;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             new Function<>() {
               @Override
@@ -160,18 +152,15 @@ public class MultiTaxonomyInterpreterTest {
     // When
     BiConsumer<ExtendedRecord, MultiTaxonRecord> consumer =
         MultiTaxonomyInterpreter.interpretMultiTaxonomy(
-            new KeyValueStore<>() {
+            new Function<>() {
 
               @Override
-              public NameUsageMatchResponse get(NameUsageMatchRequest nameUsageMatchRequest) {
+              public NameUsageMatchResponse apply(NameUsageMatchRequest nameUsageMatchRequest) {
                 if (nameUsageMatchRequest.getChecklistKey().equals("za-checklist-key")) {
                   nameUsageCalledWithChecklist[0] = true;
                 }
                 return noMatch;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             new Function<>() {
               @Override
@@ -221,18 +210,15 @@ public class MultiTaxonomyInterpreterTest {
     // When
     BiConsumer<ExtendedRecord, MultiTaxonRecord> consumer =
         MultiTaxonomyInterpreter.interpretMultiTaxonomy(
-            new KeyValueStore<>() {
+            new Function<>() {
 
               @Override
-              public NameUsageMatchResponse get(NameUsageMatchRequest nameUsageMatchRequest) {
+              public NameUsageMatchResponse apply(NameUsageMatchRequest nameUsageMatchRequest) {
                 if (nameUsageMatchRequest.getChecklistKey().equals("za-checklist-key")) {
                   nameUsageCalledWithChecklist[0] = true;
                 }
                 return noMatch;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             new Function<>() {
               @Override
@@ -282,18 +268,15 @@ public class MultiTaxonomyInterpreterTest {
     // When
     BiConsumer<ExtendedRecord, MultiTaxonRecord> consumer =
         MultiTaxonomyInterpreter.interpretMultiTaxonomy(
-            new KeyValueStore<>() {
+            new Function<>() {
 
               @Override
-              public NameUsageMatchResponse get(NameUsageMatchRequest nameUsageMatchRequest) {
+              public NameUsageMatchResponse apply(NameUsageMatchRequest nameUsageMatchRequest) {
                 if (nameUsageMatchRequest.getChecklistKey().equals("za-checklist-key")) {
                   nameUsageCalledWithChecklist[0] = true;
                 }
                 return noMatch;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             new Function<>() {
               @Override
@@ -343,18 +326,15 @@ public class MultiTaxonomyInterpreterTest {
     // When
     BiConsumer<ExtendedRecord, MultiTaxonRecord> consumer =
         MultiTaxonomyInterpreter.interpretMultiTaxonomy(
-            new KeyValueStore<>() {
+            new Function<>() {
 
               @Override
-              public NameUsageMatchResponse get(NameUsageMatchRequest nameUsageMatchRequest) {
+              public NameUsageMatchResponse apply(NameUsageMatchRequest nameUsageMatchRequest) {
                 if (nameUsageMatchRequest.getChecklistKey().equals("za-checklist-key")) {
                   nameUsageCalledWithChecklist[0] = true;
                 }
                 return noMatch;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             new Function<>() {
               @Override
@@ -405,18 +385,15 @@ public class MultiTaxonomyInterpreterTest {
     // When
     BiConsumer<ExtendedRecord, MultiTaxonRecord> consumer =
         MultiTaxonomyInterpreter.interpretMultiTaxonomy(
-            new KeyValueStore<>() {
+            new Function<>() {
 
               @Override
-              public NameUsageMatchResponse get(NameUsageMatchRequest nameUsageMatchRequest) {
+              public NameUsageMatchResponse apply(NameUsageMatchRequest nameUsageMatchRequest) {
                 if (nameUsageMatchRequest.getChecklistKey().equals("za-checklist-key")) {
                   nameUsageCalledWithChecklist[0] = true;
                 }
                 return noMatch;
               }
-
-              @Override
-              public void close() throws IOException {}
             },
             new Function<>() {
               @Override

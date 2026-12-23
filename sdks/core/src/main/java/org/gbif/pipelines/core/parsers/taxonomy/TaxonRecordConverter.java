@@ -8,7 +8,6 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.gbif.api.model.Constants;
 import org.gbif.pipelines.io.avro.*;
-import org.gbif.rest.client.species.NameUsageMatchResponse;
 
 /** Adapts a {@link NameUsageMatchResponse} into a {@link TaxonRecord} */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
@@ -92,12 +91,6 @@ public class TaxonRecordConverter {
     if (diagnosticsApi == null) {
       return null;
     }
-
-    // alternatives
-    List<TaxonRecord> alternatives =
-        diagnosticsApi.getAlternatives().stream()
-            .map(match -> convertInternal(match, TaxonRecord.newBuilder().build()))
-            .collect(Collectors.toList());
 
     Diagnostic.Builder builder =
         Diagnostic.newBuilder()

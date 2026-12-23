@@ -15,6 +15,7 @@
 
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
+    <httpclient5.version>5.3.1</httpclient5.version>
   </properties>
 
   <dependencies>
@@ -57,6 +58,11 @@
           <artifactId>*</artifactId>
         </exclusion>
       </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.httpcomponents.client5</groupId>
+      <artifactId>httpclient5</artifactId>
+      <version>${httpclient5.version}</version>
     </dependency>
     <dependency>
       <groupId>org.apache.spark</groupId>
@@ -117,10 +123,14 @@
                 </filter>
               </filters>
               <relocations>
-                <!-- Spark has older versions of these, which it loads first -->
+                <!-- Spark has, or may have, other versions of these, which it loads first -->
                 <relocation>
                   <pattern>com.fasterxml.jackson</pattern>
                   <shadedPattern>org.gbif.shaded.jackson</shadedPattern>
+                </relocation>
+                <relocation>
+                  <pattern>org.apache.hc</pattern>
+                  <shadedPattern>org.gbif.shaded.hc</shadedPattern>
                 </relocation>
                 <relocation>
                   <pattern>com.google.common</pattern>

@@ -12,28 +12,25 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.gbif.api.model.Constants;
 import org.gbif.dwc.terms.DwcTerm;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.species.NameUsageMatchRequest;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchRequest;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse;
 import org.gbif.pipelines.core.parsers.taxonomy.TaxonRecordConverter;
 import org.gbif.pipelines.core.utils.IdentificationUtils;
 import org.gbif.pipelines.core.utils.ModelUtils;
 import org.gbif.pipelines.io.avro.*;
-import org.gbif.rest.client.species.NameUsageMatchResponse;
 
 /**
  * Interpreter for taxonomic fields present in an {@link ExtendedRecord} avro file. These fields
  * should be based in the Darwin Core specification (http://rs.tdwg.org/dwc/terms/).
  *
- * <p>The interpretation uses the species match kv store to match the taxonomic fields to an
- * existing species.
+ * <p>The interpretation uses the name matcher to match the taxonomic fields to an existing species.
  */
-@Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class TaxonomyInterpreter {
 
@@ -59,15 +56,15 @@ public class TaxonomyInterpreter {
    * Interprets a utils from the taxonomic fields specified in the {@link ExtendedRecord} received.
    */
   public static BiConsumer<ExtendedRecord, TaxonRecord> taxonomyInterpreter(
-      KeyValueStore<NameUsageMatchRequest, NameUsageMatchResponse> kvStore, String checklistKey) {
+      Function<NameUsageMatchRequest, NameUsageMatchResponse> matcher, String checklistKey) {
     return (er, tr) -> {
-      if (kvStore == null) {
+      if (matcher == null) {
         return;
       }
 
       ModelUtils.checkNullOrEmpty(er);
       NameUsageMatchRequest nameUsageMatchRequest = createNameUsageMatchRequest(er, checklistKey);
-      createTaxonRecord(nameUsageMatchRequest, kvStore, checklistKey, tr);
+      createTaxonRecord(nameUsageMatchRequest, matcher, checklistKey, tr);
       tr.setId(er.getId());
     };
   }
@@ -107,12 +104,12 @@ public class TaxonomyInterpreter {
 
   protected static void createTaxonRecord(
       NameUsageMatchRequest nameUsageMatchRequest,
-      KeyValueStore<NameUsageMatchRequest, NameUsageMatchResponse> kvStore,
+      Function<NameUsageMatchRequest, NameUsageMatchResponse> matcher,
       String checklistKey,
       TaxonRecord tr) {
     matchTaxon(
         nameUsageMatchRequest,
-        kvStore,
+        matcher,
         tr,
         r -> {
           if (Constants.NUB_DATASET_KEY.toString().equals(checklistKey)) {
@@ -130,17 +127,12 @@ public class TaxonomyInterpreter {
 
   public static void matchTaxon(
       NameUsageMatchRequest nameUsageMatchRequest,
-      KeyValueStore<NameUsageMatchRequest, NameUsageMatchResponse> kvStore,
+      Function<NameUsageMatchRequest, NameUsageMatchResponse> matcher,
       Issues issuesModel,
       Consumer<NameUsageMatchResponse> noMatchConsumer,
       Consumer<NameUsageMatchResponse> matchConsumer) {
 
-    NameUsageMatchResponse usageMatch = null;
-    try {
-      usageMatch = kvStore.get(nameUsageMatchRequest);
-    } catch (Exception ex) {
-      log.error(ex.getMessage(), ex);
-    }
+    NameUsageMatchResponse usageMatch = matcher.apply(nameUsageMatchRequest);
 
     if (usageMatch == null
         || isEmpty(usageMatch)

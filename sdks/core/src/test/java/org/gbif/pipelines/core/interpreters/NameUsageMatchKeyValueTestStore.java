@@ -4,18 +4,18 @@ import java.io.Serializable;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.species.NameUsageMatchRequest;
-import org.gbif.rest.client.species.NameUsageMatchResponse;
+import java.util.function.Function;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchRequest;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse;
 
 public class NameUsageMatchKeyValueTestStore
-    implements KeyValueStore<NameUsageMatchRequest, NameUsageMatchResponse>, Serializable {
+    implements Function<NameUsageMatchRequest, NameUsageMatchResponse>, Serializable {
 
   public static final String DEFAULT_CHECKLIST_KEY = UUID.randomUUID().toString();
   public static final String ANOTHER_CHECKLIST_KEY = UUID.randomUUID().toString();
 
   @Override
-  public NameUsageMatchResponse get(NameUsageMatchRequest nameUsageMatchRequest) {
+  public NameUsageMatchResponse apply(NameUsageMatchRequest nameUsageMatchRequest) {
     if (nameUsageMatchRequest.getScientificName().equalsIgnoreCase("None")) {
       return null;
     }
@@ -25,9 +25,6 @@ public class NameUsageMatchKeyValueTestStore
       return createAnotherChecklistResponse(nameUsageMatchRequest);
     }
   }
-
-  @Override
-  public void close() {}
 
   private NameUsageMatchResponse createDefaultResponse(NameUsageMatchRequest request) {
     NameUsageMatchResponse response = new NameUsageMatchResponse();

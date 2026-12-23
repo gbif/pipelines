@@ -1,0 +1,254 @@
+package org.gbif.pipelines.connect;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.apache.spark.sql.Row;
+import org.gbif.dwc.terms.DwcTerm;
+import org.gbif.dwc.terms.Term;
+import org.gbif.pipelines.core.interpreters.core.LocationInterpreter;
+import org.gbif.pipelines.core.interpreters.core.MultiTaxonomyInterpreter;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeRequest;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse;
+import org.gbif.pipelines.core.parsers.location.geocode.GeocodeResponse.Location;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchRequest;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse.Diagnostics;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse.MatchType;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse.RankedName;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse.Usage;
+import org.gbif.pipelines.io.avro.ExtendedRecord;
+import org.gbif.pipelines.io.avro.LocationRecord;
+import org.gbif.pipelines.io.avro.MachineTag;
+import org.gbif.pipelines.io.avro.MetadataRecord;
+import org.gbif.pipelines.io.avro.MultiTaxonRecord;
+import org.junit.jupiter.api.Test;
+import scala.Tuple5;
+
+class InterpretTest {
+
+  private static final Function<GeocodeRequest, GeocodeResponse> DENMARK =
+      r ->
+          new GeocodeResponse(
+              List.of(
+                  Location.builder()
+                      .type("Political")
+                      .isoCountryCode2Digit("DK")
+                      .distance(0d)
+                      .build(),
+                  Location.builder().type("Continent").id("EUROPE").distance(0d).build(),
+                  Location.builder().type("GADM0").id("DNK").name("Denmark").distance(0d).build()));
+
+  /** Matches everything, with a name that shows the whole request. */
+  private static final Function<NameUsageMatchRequest, NameUsageMatchResponse> ECHO =
+      r ->
+          NameUsageMatchResponse.builder()
+              .withUsage(Usage.builder().withKey("1").withName(r.toString()).build())
+              .withClassification(List.of(RankedName.builder().withKey("1").build()))
+              .withDiagnostics(Diagnostics.builder().withMatchType(MatchType.EXACT).build())
+              .build();
+
+  private static final Map<String, String> COUNTRY_CHECKLISTS = Map.of("DK", "danish");
+  private static final MetadataRecord METADATA =
+      MetadataRecord.newBuilder().setId("dataset").setDatasetPublishingCountry("SE").build();
+
+  private static ExtendedRecord record(Map<String, String> terms) {
+    return ExtendedRecord.newBuilder()
+        .setId("1")
+        .setCoreId("1")
+        .setCoreRowType(DwcTerm.Occurrence.qualifiedName())
+        .setCoreTerms(new HashMap<>(terms))
+        .build();
+  }
+
+  private static Tuple5<String, String, String, String, String> split(
+      ExtendedRecord er, MetadataRecord metadata) throws Exception {
+    return new Terms(metadata).call(er).next();
+  }
+
+  private static Row location(String terms) throws Exception {
+    return new LocationUdf(METADATA, COUNTRY_CHECKLISTS, DENMARK).call(terms, null);
+  }
+
+  /** A term that is read but not listed would be silently missing from the output. */
+  @Test
+  void everyLocationTermReadIsListed() {
+    Set<Object> read = new HashSet<>();
+    // Without coordinates every alternative is tried, and with them the geocoded fields are
+    for (Map<String, String> terms :
+        List.of(
+            Map.of("any", "value"),
+            Map.of(
+                DwcTerm.decimalLatitude.qualifiedName(), "55.6",
+                DwcTerm.decimalLongitude.qualifiedName(), "12.5"))) {
+      Map<String, String> recording =
+          new HashMap<>(terms) {
+            @Override
+            public String get(Object key) {
+              read.add(key);
+              return super.get(key);
+            }
+          };
+      ExtendedRecord er = ExtendedRecord.newBuilder().setId("1").setCoreTerms(recording).build();
+      LocationInterpreter.interpret(er, METADATA, DENMARK);
+      MultiTaxonomyInterpreter.countryChecklistKey(er, DENMARK, COUNTRY_CHECKLISTS);
+    }
+    Set<Object> expected =
+        Terms.LOCATION.stream().map(Term::qualifiedName).collect(Collectors.toSet());
+    expected.add(DwcTerm.parentEventID.qualifiedName()); // set by WithIdUdf
+    assertEquals(expected, read);
+  }
+
+  /** With a different value in every term, the results are the same only if all are used. */
+  @Test
+  void interpretsAsTheInterpretersDo() throws Exception {
+    Map<String, String> terms = new HashMap<>();
+    for (DwcTerm term : DwcTerm.values()) {
+      terms.put(term.qualifiedName(), " a " + term.simpleName() + " ");
+    }
+    terms.put(DwcTerm.decimalLatitude.qualifiedName(), "55.6");
+    terms.put(DwcTerm.decimalLongitude.qualifiedName(), "12.5");
+    Map<String, String> withoutName = new HashMap<>(terms);
+    withoutName.remove(DwcTerm.scientificName.qualifiedName());
+
+    // The identification can also come from the extension
+    ExtendedRecord extension =
+        record(Map.of(DwcTerm.decimalLatitude.qualifiedName(), "55.6", "x", "y"));
+    extension.setExtensions(Map.of(DwcTerm.Identification.qualifiedName(), List.of(terms)));
+
+    for (ExtendedRecord er : List.of(record(terms), record(withoutName), extension)) {
+      LocationRecord expectedLocation = LocationInterpreter.interpret(er, METADATA, DENMARK);
+      MultiTaxonRecord expectedTaxon = MultiTaxonRecord.newBuilder().setCoreId("1").build();
+      MultiTaxonomyInterpreter.interpretMultiTaxonomy(
+              ECHO, DENMARK, List.of("a", "b"), COUNTRY_CHECKLISTS)
+          .accept(er, expectedTaxon);
+
+      var split = split(er, METADATA);
+      Row location = location(split._4());
+      String taxon =
+          new TaxonomyUdf(List.of("a", "b"), ECHO).call(split._5(), location.getString(1));
+
+      assertSame(expectedLocation, location.getString(0), split);
+      assertSame(expectedTaxon, taxon, split);
+    }
+  }
+
+  private static void assertSame(
+      Object expected, String actual, Tuple5<String, String, String, String, String> split)
+      throws Exception {
+    var a = Terms.MAPPER.readTree(new WithIdUdf().call(actual, split._1(), split._2()));
+    var e = Terms.MAPPER.readTree(Terms.MAPPER.writeValueAsString(expected));
+    for (JsonNode n : List.of(a, e)) {
+      ((com.fasterxml.jackson.databind.node.ObjectNode) n).remove("created");
+    }
+    assertEquals(e, a);
+  }
+
+  @Test
+  void addsTheChecklistOfTheCountry() throws Exception {
+    Row denmark = location("{\"" + DwcTerm.country.qualifiedName() + "\":\"Denmark\"}");
+    assertEquals("danish", denmark.getString(1));
+    assertNull(location("{\"" + DwcTerm.country.qualifiedName() + "\":\"Sweden\"}").get(1));
+
+    List<String> matched = new ArrayList<>();
+    new TaxonomyUdf(
+            List.of("a"),
+            r -> {
+              matched.add(r.getChecklistKey());
+              return null;
+            })
+        .call("{}", "danish");
+    assertEquals(List.of("a", "danish"), matched);
+  }
+
+  @Test
+  void appliesTheDatasetDefaultsOnlyToMissingTerms() throws Exception {
+    MetadataRecord metadata = MetadataRecord.newBuilder().setId("dataset").build();
+    metadata.setMachineTags(
+        List.of(
+            MachineTag.newBuilder()
+                .setNamespace("default-term.gbif.org")
+                .setName("country")
+                .setValue("Denmark")
+                .build()));
+    String country = DwcTerm.country.qualifiedName();
+    assertEquals(
+        "{\"" + country + "\":\"Denmark\"}", split(record(Map.of("x", "y")), metadata)._4());
+    assertEquals("{}", split(record(Map.of(country, "")), metadata)._4());
+    assertFalse(new Terms(metadata).call(record(Map.of())).hasNext());
+  }
+
+  /** Everything the interpretation needs must be in the distinct lookups, or it is not scalable. */
+  @Test
+  void interpretingNeedsNoMoreGeocodes() throws Exception {
+    String lat = DwcTerm.decimalLatitude.qualifiedName();
+    String lng = DwcTerm.decimalLongitude.qualifiedName();
+    for (Map<String, String> terms :
+        List.of(
+            Map.of(lat, "55.6", lng, "12.5"),
+            // not in that country, so other coordinates are tried
+            Map.of(lat, "55.6", lng, "12.5", DwcTerm.country.qualifiedName(), "Brazil"),
+            Map.of(lat, "55.6", lng, "12.5", DwcTerm.geodeticDatum.qualifiedName(), "ED50"),
+            Map.of(
+                lat,
+                "55.6",
+                lng,
+                "12.5",
+                DwcTerm.coordinateUncertaintyInMeters.qualifiedName(),
+                "100"),
+            Map.of(DwcTerm.verbatimCoordinates.qualifiedName(), "55.6, 12.5"),
+            Map.of(DwcTerm.footprintWKT.qualifiedName(), "POINT (12.5 55.6)"),
+            Map.of(DwcTerm.country.qualifiedName(), "Denmark"))) {
+      Map<String, String> all = new HashMap<>(terms);
+      all.put(DwcTerm.locality.qualifiedName(), "somewhere");
+      var split = split(record(all), METADATA);
+      assertFalse(String.valueOf(split._3()).contains("somewhere"));
+      String geocodes =
+          split._3() == null
+              ? null
+              : new GeocodeUdf(METADATA, COUNTRY_CHECKLISTS, DENMARK).call(split._3());
+
+      Row expected = location(split._4());
+      Row actual =
+          new LocationUdf(METADATA, COUNTRY_CHECKLISTS, r -> fail()).call(split._4(), geocodes);
+      assertSame(Terms.MAPPER.readTree(expected.getString(0)), actual.getString(0));
+      assertEquals(expected.get(1), actual.get(1));
+    }
+  }
+
+  private static void assertSame(JsonNode expected, String actual) throws Exception {
+    JsonNode a = Terms.MAPPER.readTree(actual);
+    ((com.fasterxml.jackson.databind.node.ObjectNode) a).remove("created");
+    ((com.fasterxml.jackson.databind.node.ObjectNode) expected).remove("created");
+    assertEquals(expected, a);
+  }
+
+  @Test
+  void aFailedLookupIsNotHidden() {
+    String terms =
+        "{\"%s\":\"1\",\"%s\":\"1\"}"
+            .formatted(
+                DwcTerm.decimalLatitude.qualifiedName(), DwcTerm.decimalLongitude.qualifiedName());
+    assertThrows(
+        IllegalStateException.class,
+        () -> new LocationUdf(METADATA, Map.of(), r -> fail()).call(terms, null));
+    assertThrows(
+        IllegalStateException.class,
+        () -> new TaxonomyUdf(List.of("a"), r -> fail()).call("{}", null));
+  }
+
+  private static <T> T fail() {
+    throw new IllegalStateException("down");
+  }
+}

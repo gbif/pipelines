@@ -16,15 +16,12 @@ package org.gbif.pipelines.transform;
 import java.io.Serializable;
 import java.time.Instant;
 import lombok.extern.slf4j.Slf4j;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.species.NameUsageMatchRequest;
 import org.gbif.pipelines.core.config.model.PipelinesConfig;
 import org.gbif.pipelines.core.interpreters.core.MultiTaxonomyInterpreter;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.MultiTaxonRecord;
 import org.gbif.pipelines.transform.factory.GeocodeKVSFactory;
 import org.gbif.pipelines.transform.factory.MultiTaxonomyKVSFactory;
-import org.gbif.rest.client.species.NameUsageMatchResponse;
 
 @Slf4j
 public record MultiTaxonomyTransform(PipelinesConfig config) implements Serializable {
@@ -35,9 +32,6 @@ public record MultiTaxonomyTransform(PipelinesConfig config) implements Serializ
 
   public MultiTaxonRecord convert(ExtendedRecord source) {
 
-    KeyValueStore<NameUsageMatchRequest, NameUsageMatchResponse> kvStore =
-        MultiTaxonomyKVSFactory.getKvStore(config);
-
     MultiTaxonRecord mtr =
         MultiTaxonRecord.newBuilder()
             .setId(source.getId())
@@ -46,7 +40,7 @@ public record MultiTaxonomyTransform(PipelinesConfig config) implements Serializ
             .build();
 
     MultiTaxonomyInterpreter.interpretMultiTaxonomy(
-            kvStore,
+            MultiTaxonomyKVSFactory.getMatcher(config),
             GeocodeKVSFactory.getGeocoder(config),
             config.getNameUsageMatchingService().getChecklistKeys(),
             config.getNameUsageMatchingService().getCountryChecklistKeyMap())

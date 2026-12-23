@@ -28,12 +28,12 @@ import org.gbif.common.parsers.NumberParser;
 import org.gbif.dwc.terms.DwcTerm;
 import org.gbif.dwc.terms.EcoTerm;
 import org.gbif.dwc.terms.Term;
-import org.gbif.kvs.KeyValueStore;
-import org.gbif.kvs.species.NameUsageMatchRequest;
 import org.gbif.pipelines.core.interpreters.ExtensionInterpretation;
 import org.gbif.pipelines.core.interpreters.core.TaxonomyInterpreter;
 import org.gbif.pipelines.core.interpreters.core.VocabularyInterpreter;
 import org.gbif.pipelines.core.parsers.SimpleTypeParser;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchRequest;
+import org.gbif.pipelines.core.parsers.taxonomy.NameUsageMatchResponse;
 import org.gbif.pipelines.core.parsers.taxonomy.TaxonRecordConverter;
 import org.gbif.pipelines.core.parsers.vocabulary.VocabularyService;
 import org.gbif.pipelines.core.utils.ModelUtils;
@@ -43,7 +43,6 @@ import org.gbif.pipelines.io.avro.HumboldtRecord;
 import org.gbif.pipelines.io.avro.TaxonHumboldtRecord;
 import org.gbif.pipelines.io.avro.TaxonHumboldtUsage;
 import org.gbif.pipelines.io.avro.VocabularyConcept;
-import org.gbif.rest.client.species.NameUsageMatchResponse;
 
 @Builder(buildMethodName = "create")
 @Slf4j
@@ -53,7 +52,7 @@ public class HumboldtInterpreter {
 
   private static final BooleanParser BOOLEAN_PARSER = BooleanParser.getInstance();
 
-  private final KeyValueStore<NameUsageMatchRequest, NameUsageMatchResponse> kvStore;
+  private final Function<NameUsageMatchRequest, NameUsageMatchResponse> matcher;
   private final List<String> checklistKeys;
   private final VocabularyService vocabularyService;
 
@@ -407,7 +406,7 @@ public class HumboldtInterpreter {
       extractListValue(rawValue)
           .forEach(
               value -> {
-                if (kvStore == null) {
+                if (matcher == null) {
                   return;
                 }
 
@@ -424,7 +423,7 @@ public class HumboldtInterpreter {
 
                   TaxonomyInterpreter.matchTaxon(
                       nameUsageMatchRequest,
-                      kvStore,
+                      matcher,
                       thr,
                       response -> {
                         thr.setUsage(
