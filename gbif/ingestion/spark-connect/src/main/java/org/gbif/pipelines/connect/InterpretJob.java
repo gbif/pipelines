@@ -139,6 +139,8 @@ public class InterpretJob {
                     "grscicollTerms",
                     "basic",
                     "temporal",
+                    "multimedia",
+                    "dnaDerivedData",
                     "l.location",
                     "l.countryChecklist"),
             stages + "located");
@@ -154,6 +156,8 @@ public class InterpretJob {
             col("id"),
             col("basic"),
             col("temporal"),
+            col("multimedia"),
+            col("dnaDerivedData"),
             call_udf("with_id", col("location"), col("id"), col("parentId")).as("location"),
             call_udf("with_id", col("taxon"), col("id"), col("parentId")).as("taxon"),
             col("result").as("grscicoll"));

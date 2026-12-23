@@ -4,13 +4,13 @@ Interprets the occurrences of a dataset from verbatim Avro to Parquet, on a Spar
 for any size of dataset. It uses no HBase or key-value stores: lookups go to services running as sidecars of the
 executors.
 
-**Status:** basic fields, dates, location, taxonomy and GRSciColl. The output has one row per occurrence: `id`, and the JSON of its
-`basic` (`BasicRecord`), `temporal` (`TemporalRecord`), `location` (`LocationRecord`), `taxon` (`MultiTaxonRecord`) and
-`grscicoll` (`GrscicollRecord`), as in the columns written by `spark-jobs`. `grscicoll` leaves out the ID, and is null if
-the record has no institution or collection. GBIF IDs are not handled.
+**Status:** occurrences only, not events: basic fields, dates, extensions, location, taxonomy and GRSciColl. GBIF IDs are
+not handled. The output has one row per occurrence: its `id`, and a JSON record in each of `basic`, `temporal`,
+`multimedia`, `dnaDerivedData`, `location`, `taxon` and `grscicoll`, as in the columns written by `spark-jobs`.
+`grscicoll` leaves out the ID, and is null if the record has no institution or collection.
 
 ```
-verbatim.avro → occurrences, interpret basic fields and dates → records
+verbatim.avro → occurrences, interpret basic fields, dates and extensions → records
   → distinct coordinates + country → geocode-ws  → geocodes ┐
   → join geocodes, interpret location ──────────────────────┴→ located
   → distinct names + checklist     → matching-ws → taxa     → join taxa
@@ -20,7 +20,8 @@ verbatim.avro → occurrences, interpret basic fields and dates → records
 | class | |
 |---|---|
 | `InterpretJob` | the whole job |
-| `Terms` | splits a verbatim record into occurrences (`Occurrence`), interprets their basic fields and dates, and selects the terms of each lookup |
+| `Terms` | splits a verbatim record into occurrences (`Occurrence`), interprets their basic fields, dates and extensions, and selects the terms of each lookup |
+| `Extensions` | multimedia (from four sources) and DNA |
 | `Vocabularies` | downloaded once by the client, and sent to the executors |
 | `GeocodeUdf`, `TaxonomyUdf`, `GrscicollUdf` | the lookups, one call per distinct set of terms |
 | `LocationUdf` | interprets every record, using the joined geocodes (`Geocodes`) |

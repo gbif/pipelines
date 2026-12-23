@@ -10,7 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import org.gbif.dwc.terms.DwcTerm;
-import org.gbif.dwc.terms.GbifTerm;
+import org.gbif.dwc.terms.MixsTerm;
 import org.gbif.pipelines.core.parsers.vocabulary.VocabularyService;
 import org.gbif.vocabulary.lookup.InMemoryVocabularyLookup;
 import org.gbif.vocabulary.lookup.PreFilters;
@@ -41,7 +41,7 @@ record Vocabularies(String id, Map<String, byte[]> exports)
           "Sex",
           DwcTerm.occurrenceStatus.qualifiedName(),
           "OccurrenceStatus",
-          GbifTerm.DNADerivedData.qualifiedName(),
+          MixsTerm.target_gene.qualifiedName(),
           "target_gene");
 
   private static final Map<String, VocabularyService> LOADED = new ConcurrentHashMap<>();

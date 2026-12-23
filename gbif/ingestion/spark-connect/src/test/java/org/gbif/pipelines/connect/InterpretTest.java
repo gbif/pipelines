@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
@@ -15,7 +16,12 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.apache.spark.sql.Row;
+import org.gbif.api.vocabulary.Extension;
+import org.gbif.dwc.terms.AcTerm;
+import org.gbif.dwc.terms.DcTerm;
 import org.gbif.dwc.terms.DwcTerm;
+import org.gbif.dwc.terms.GbifDnaTerm;
+import org.gbif.dwc.terms.MixsTerm;
 import org.gbif.dwc.terms.Term;
 import org.gbif.pipelines.core.interpreters.core.GrscicollInterpreter;
 import org.gbif.pipelines.core.interpreters.core.LocationInterpreter;
@@ -274,6 +280,37 @@ class InterpretTest {
     udf.call(split(record(terms), METADATA).getGrscicollTerms());
     assertEquals(2, requests.size());
     assertNull(split(record(Map.of("x", "y")), METADATA).getGrscicollTerms());
+  }
+
+  @Test
+  void interpretsTheExtensions() throws Exception {
+    ExtendedRecord er = record(Map.of(DwcTerm.associatedMedia.qualifiedName(), "http://a.org/1"));
+    er.setExtensions(
+        Map.of(
+            Extension.MULTIMEDIA.getRowType(),
+            List.of(Map.of(DcTerm.identifier.qualifiedName(), "http://a.org/2")),
+            Extension.IMAGE.getRowType(),
+            List.of(Map.of(DcTerm.identifier.qualifiedName(), "http://a.org/3")),
+            Extension.AUDUBON.getRowType(),
+            List.of(Map.of(AcTerm.accessURI.qualifiedName(), "http://a.org/4")),
+            Extension.DNA_DERIVED_DATA.getRowType(),
+            List.of(
+                Map.of(
+                    GbifDnaTerm.dna_sequence.qualifiedName(), "ACGT",
+                    MixsTerm.target_gene.qualifiedName(), "Test"))));
+    Occurrence split = split(er, METADATA);
+    for (int i = 1; i <= 4; i++) {
+      assertTrue(split.getMultimedia().contains("http://a.org/" + i), split.getMultimedia());
+    }
+    JsonNode dna = Terms.MAPPER.readTree(split.getDnaDerivedData());
+    assertEquals(
+        "Test",
+        dna.at("/dnaDerivedDataItems/0/targetGene/concept").asText(),
+        split.getDnaDerivedData());
+
+    Occurrence without = split(record(Map.of("x", "y")), METADATA);
+    assertFalse(without.getMultimedia().contains("multimediaItems"));
+    assertFalse(without.getDnaDerivedData().contains("dnaDerivedDataItems"));
   }
 
   @Test

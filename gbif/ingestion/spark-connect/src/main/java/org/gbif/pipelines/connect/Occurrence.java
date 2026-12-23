@@ -17,4 +17,6 @@ public class Occurrence {
   private String grscicollTerms;
   private String basic;
   private String temporal;
+  private String multimedia;
+  private String dnaDerivedData;
 }

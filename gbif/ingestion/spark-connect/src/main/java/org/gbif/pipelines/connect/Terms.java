@@ -28,9 +28,9 @@ import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.MetadataRecord;
 
 /**
- * Splits a verbatim record into its occurrences. For each it interprets the basic fields and dates,
- * which need no lookup services, and selects the terms that are looked up or interpreted together
- * later. All are JSON.
+ * Splits a verbatim record into its occurrences. For each it interprets the basic fields, dates and
+ * extensions, which need no lookup services, and selects the terms that are looked up or
+ * interpreted together later. All are JSON.
  */
 record Terms(MetadataRecord metadata, Vocabularies vocabularies)
     implements FlatMapFunction<ExtendedRecord, Occurrence> {
@@ -149,7 +149,9 @@ record Terms(MetadataRecord metadata, Vocabularies vocabularies)
                     ? toJson(er.getCoreTerms(), GRSCICOLL)
                     : null,
                 MAPPER.writeValueAsString(BasicInterpreter.interpret(er, vocabularies.get())),
-                MAPPER.writeValueAsString(DATES.interpret(er))));
+                MAPPER.writeValueAsString(DATES.interpret(er)),
+                MAPPER.writeValueAsString(Extensions.multimedia(er)),
+                MAPPER.writeValueAsString(Extensions.dna(er, vocabularies.get()))));
       }
     }
     return rows.iterator();
