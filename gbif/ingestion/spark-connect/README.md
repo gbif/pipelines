@@ -104,6 +104,9 @@ spark-submit --master <master> --packages org.apache.spark:spark-avro_2.12:3.5.6
 ### Arguments
 
 - `--input` and `--output` are read and written by Spark, not by a Spark Connect client.
+- `--input` is a file, a folder of files, or a pattern such as `<path>/*.avro`. All must be of one dataset, as every
+  record gets the metadata of `--dataset`.
+- `--attempt` is only copied to `crawlid`.
 - `--vocabularies` is called by the client or driver. The latest releases are used, except for GeoTime and eventType: the
   exports of their releases are not found, so their current drafts are used.
 - `--geocode` is called by the executors, so `localhost` means the sidecar. `/geocode/reverse` is added to it. For a
