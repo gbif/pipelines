@@ -1,12 +1,13 @@
 # Spark Connect interpretation
 
-Interprets the occurrences of a dataset from verbatim Avro to Parquet, on a Spark Connect server. The code is the same
-for any size of dataset. It uses no HBase or key-value stores: lookups go to services running as sidecars of the
-executors.
+Interprets the occurrences and events of a dataset from verbatim Avro to Parquet, on a Spark Connect server. The code is
+the same for any size of dataset. It uses no HBase or key-value stores: lookups go to services running as sidecars of
+the executors.
 
-**Status:** occurrences only, not events. The output is the occurrence table, with the same columns as the
-`occurrence` HDFS view written by `spark-jobs`. GBIF IDs (`gbifid`) and clustering (`isincluster`) are not handled, so
-are null.
+**Status:** the output is the occurrence table and, for an event dataset, the event table, with the same columns as the
+`occurrence` and `event` HDFS views written by `spark-jobs`. GBIF IDs of occurrences (`gbifid`) and clustering
+(`isincluster`) are not handled, so are null. The JSON for Elasticsearch, including the fields events inherit from their
+parents and the metadata derived from their occurrences, is not written.
 
 ```
 verbatim.avro → occurrences: clean verbatim values, interpret basic fields, dates and extensions → records
@@ -15,6 +16,9 @@ verbatim.avro → occurrences: clean verbatim values, interpret basic fields, da
   → distinct institution + collection    → registry    → join
   → join records, convert to the table   → Parquet
 ```
+
+Events are interpreted in the same way. Instead of names and collections, they look up the distinct Humboldt extensions,
+and join to their parents, one level at a time.
 
 | class | |
 |---|---|
@@ -25,6 +29,9 @@ verbatim.avro → occurrences: clean verbatim values, interpret basic fields, da
 | `GeocodeUdf`, `TaxonomyUdf`, `GrscicollUdf` | the lookups, one call per distinct set of terms |
 | `LocationUdf` | interprets every record, using the joined geocodes (`Geocodes`) |
 | `FlatTable` | converts the interpreted records to a row of the table |
+| `EventTerms`, `Event`, `EventTable` | the same as `Terms`, `Occurrence` and `FlatTable`, for events |
+| `HumboldtUdf` | interprets a Humboldt extension, with a call for each name in it |
+| `Lineage` | finds all the parents of each event |
 | `GeocodeClient`, `MatchClient`, `GrscicollClient` | call the services, through `Http` |
 
 ## Large datasets
@@ -72,8 +79,8 @@ java --add-opens=java.base/java.nio=ALL-UNNAMED -cp "$(ls *-shaded.jar):lib/*" \
 ```
 
 - `--input` and `--output` are read and written by the server, not the client.
-- `--vocabularies` is called by the client. The latest releases are used, except for GeoTime: the export of its release
-  is not found, so its current draft is used.
+- `--vocabularies` is called by the client. The latest releases are used, except for GeoTime and eventType: the
+  exports of their releases are not found, so their current drafts are used.
 - `--geocode` is called by the executors, so `localhost` means the sidecar. `/geocode/reverse` is added to it. For a
   small test without a sidecar, use `https://api.gbif.org/v1`.
 - `--match` works the same way, with `/species/match` added. For a small test use `https://api.gbif.org/v2`.
@@ -82,3 +89,4 @@ java --add-opens=java.base/java.nio=ALL-UNNAMED -cp "$(ls *-shaded.jar):lib/*" \
 - `--countryChecklists` (optional, comma separated) are matched as well for records in that country. The service must
   have every checklist listed.
 - `--classifications` (optional) adds a column for each checklist, such as `gbif_classification`.
+- `--events=<path>` (optional) also writes the event table there.

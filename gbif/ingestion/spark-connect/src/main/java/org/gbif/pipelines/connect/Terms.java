@@ -123,7 +123,7 @@ record Terms(MetadataRecord metadata, Vocabularies vocabularies)
       Stream.concat(COLLECTION.stream(), Stream.of(DwcTerm.basisOfRecord)).toList();
 
   /** With the default orderings of the existing pipeline. */
-  private static final TemporalInterpreter DATES =
+  static final TemporalInterpreter DATES =
       TemporalInterpreter.builder()
           .orderings(new PipelinesConfig().getDefaultDateFormat())
           .create();
@@ -131,6 +131,9 @@ record Terms(MetadataRecord metadata, Vocabularies vocabularies)
   /** As in the existing pipeline, which leaves out empty values. */
   static final ObjectMapper MAPPER =
       new ObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_EMPTY);
+
+  /** Keeps empty values, as they can cause an issue. Only events have them. */
+  static final ObjectMapper ALL_VALUES = new ObjectMapper();
 
   @Override
   public Iterator<Occurrence> call(ExtendedRecord verbatim) throws Exception {
@@ -206,11 +209,11 @@ record Terms(MetadataRecord metadata, Vocabularies vocabularies)
     Map<String, String> selected = new LinkedHashMap<>();
     for (Term term : terms) {
       String value = values.get(term.qualifiedName());
-      if (value != null && !value.isEmpty()) {
+      if (value != null) {
         selected.put(term.qualifiedName(), value);
       }
     }
-    return MAPPER.writeValueAsString(selected);
+    return ALL_VALUES.writeValueAsString(selected);
   }
 
   /** A record of only these terms, for the interpreters. They need an ID, but it is not used. */

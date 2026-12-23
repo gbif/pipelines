@@ -84,7 +84,7 @@ record FlatTable(MetadataRecord metadata) implements MapFunction<Row, Occurrence
         .convert();
   }
 
-  private static <T> T read(Row row, String column, Class<T> type) throws Exception {
+  static <T> T read(Row row, String column, Class<T> type) throws Exception {
     String json = row.getAs(column);
     return json == null ? null : Terms.MAPPER.readValue(json, type);
   }

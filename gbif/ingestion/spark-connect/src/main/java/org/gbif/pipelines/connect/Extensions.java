@@ -24,7 +24,7 @@ import org.gbif.pipelines.io.avro.MultimediaRecord;
 class Extensions {
 
   /** The extensions that are kept, as in the configuration of the existing pipeline. */
-  private static final Set<String> KEPT =
+  static final Set<String> KEPT =
       Set.of(
           "http://rs.tdwg.org/dwc/terms/Occurrence",
           "http://rs.tdwg.org/ac/terms/Multimedia",
@@ -51,7 +51,8 @@ class Extensions {
           "http://rs.tdwg.org/dwc/terms/ResourceRelationship",
           "http://rs.gbif.org/terms/1.0/DNADerivedData",
           "https://tdwg.github.io/attribution/people/dwc/AgentActions",
-          "http://rs.gbif.org/terms/1.0/PhylogeneticMaterialCitation");
+          "http://rs.gbif.org/terms/1.0/PhylogeneticMaterialCitation",
+          "http://rs.tdwg.org/eco/terms/Event");
 
   private static final List<DateComponentOrdering> DATES =
       new PipelinesConfig().getDefaultDateFormat();

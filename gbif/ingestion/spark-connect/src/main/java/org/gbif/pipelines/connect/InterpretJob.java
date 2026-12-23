@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.apache.spark.api.java.function.FilterFunction;
 import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoders;
@@ -30,8 +31,12 @@ import org.gbif.pipelines.core.ws.metadata.MetadataServiceClient;
 import org.gbif.pipelines.io.avro.ExtendedRecord;
 import org.gbif.pipelines.io.avro.MetadataRecord;
 import org.gbif.pipelines.io.avro.OccurrenceHdfsRecord;
+import org.gbif.pipelines.io.avro.event.EventHdfsRecord;
 
-/** Interprets the occurrences of a dataset from verbatim Avro to Parquet, on Spark Connect. */
+/**
+ * Interprets the occurrences and events of a dataset from verbatim Avro to Parquet, on Spark
+ * Connect.
+ */
 public class InterpretJob {
 
   /** Lookups done by one task, so that few are repeated if it fails. */
@@ -92,11 +97,32 @@ public class InterpretJob {
               new GrscicollUdf(metadata, new GrscicollClient(args.get("grscicoll"))),
               DataTypes.StringType);
 
+      Vocabularies vocabularies = Vocabularies.download(args.get("vocabularies"));
+      spark
+          .udf()
+          .register(
+              "interpret_humboldt",
+              new HumboldtUdf(list(args.get("checklists")), vocabularies, matcher),
+              DataTypes.StringType);
+
+      if (args.containsKey("events")) {
+        interpretEvents(
+                spark,
+                args.get("input"),
+                new EventTerms(vocabularies),
+                args.get("events") + "-stages/")
+            .map(new EventTable(metadata), Encoders.bean(EventHdfsRecord.class))
+            .write()
+            .option("compression", "zstd")
+            .mode(SaveMode.Overwrite)
+            .parquet(args.get("events"));
+      }
+
       Dataset<Row> interpreted =
           interpret(
               spark,
               args.get("input"),
-              new Terms(metadata, Vocabularies.download(args.get("vocabularies"))),
+              new Terms(metadata, vocabularies),
               args.get("output") + "-stages/");
       Dataset<Row> table =
           interpreted
@@ -130,23 +156,20 @@ public class InterpretJob {
   static Dataset<Row> interpret(SparkSession spark, String input, Terms terms, String stages) {
     Dataset<Row> records =
         save(
-            spark
-                .read()
-                .format("avro")
-                .load(input)
-                .as(Encoders.bean(ExtendedRecord.class))
+            read(spark, input)
                 .flatMap(terms, Encoders.bean(Occurrence.class))
                 .withColumn("row", monotonically_increasing_id()),
             stages + "records");
 
-    Dataset<Row> geocodes = lookup(records, "geocode", stages + "geocodes", "geocodeTerms");
     Dataset<Row> located =
-        save(
-            join(records, geocodes, "geocodeTerms")
-                .withColumn(
-                    "l", call_udf("interpret_location", col("locationTerms"), col("result")))
-                .select("row", "taxonTerms", "grscicollTerms", "l.location", "l.countryChecklist"),
-            stages + "located");
+        locate(
+            records,
+            stages,
+            "row",
+            "l.location",
+            "l.countryChecklist",
+            "taxonTerms",
+            "grscicollTerms");
 
     String[] taxon = {"taxonTerms", "countryChecklist"};
     Dataset<Row> taxa = lookup(located, "interpret_taxonomy", stages + "taxa", taxon);
@@ -163,6 +186,48 @@ public class InterpretJob {
     return records
         .select("row", "verbatim", "basic", "temporal", "multimedia", "dnaDerivedData")
         .join(matched, "row");
+  }
+
+  /** One row per event, of the interpreted records. */
+  static Dataset<Row> interpretEvents(
+      SparkSession spark, String input, EventTerms terms, String stages) {
+    Dataset<Row> records =
+        save(
+            read(spark, input)
+                .filter((FilterFunction<ExtendedRecord>) er -> !er.getCoreTerms().isEmpty())
+                .map(terms, Encoders.bean(Event.class))
+                .withColumn("row", monotonically_increasing_id()),
+            stages + "records");
+
+    Dataset<Row> located = locate(records, stages, "row", "l.location", "humboldtTerms", "eventId");
+    Dataset<Row> humboldt =
+        lookup(records, "interpret_humboldt", stages + "humboldt", "humboldtTerms");
+    Dataset<Row> matched =
+        join(located, humboldt, "humboldtTerms")
+            .join(Lineage.of(records, stages + "lineage"), new String[] {"eventId"}, "left")
+            .select(
+                col("row"),
+                col("location"),
+                col("result").as("humboldt"),
+                col("lineage"),
+                col("hasCycle"));
+    return records
+        .select("row", "verbatim", "eventCore", "temporal", "multimedia")
+        .join(matched, "row");
+  }
+
+  private static Dataset<ExtendedRecord> read(SparkSession spark, String input) {
+    return spark.read().format("avro").load(input).as(Encoders.bean(ExtendedRecord.class));
+  }
+
+  /** The given columns of the records and of l, their interpreted location. */
+  private static Dataset<Row> locate(Dataset<Row> records, String stages, String... columns) {
+    Dataset<Row> geocodes = lookup(records, "geocode", stages + "geocodes", "geocodeTerms");
+    return save(
+        join(records, geocodes, "geocodeTerms")
+            .withColumn("l", call_udf("interpret_location", col("locationTerms"), col("result")))
+            .select(columns(columns)),
+        stages + "located");
   }
 
   /** Calls a function once for each distinct set of inputs: rows of a key and the result. */
@@ -200,7 +265,7 @@ public class InterpretJob {
     return Arrays.stream(names).map(functions::col).toArray(Column[]::new);
   }
 
-  private static Dataset<Row> save(Dataset<Row> rows, String path) {
+  static Dataset<Row> save(Dataset<Row> rows, String path) {
     rows.write().mode(SaveMode.Overwrite).parquet(path);
     return rows.sparkSession().read().parquet(path);
   }

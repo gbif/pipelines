@@ -25,6 +25,8 @@ record Vocabularies(String id, Map<String, byte[]> exports)
   /** By the term they are for, as in the configuration of the existing pipeline. */
   static final Map<String, String> NAMES =
       Map.of(
+          DwcTerm.eventType.qualifiedName(),
+          "eventType",
           DwcTerm.degreeOfEstablishment.qualifiedName(),
           "DegreeOfEstablishment",
           DwcTerm.lifeStage.qualifiedName(),
@@ -55,8 +57,8 @@ record Vocabularies(String id, Map<String, byte[]> exports)
 
   private static String exportUrl(String api, String name) {
     String vocabulary = api + "/vocabularies/" + name;
-    if (name.equals("GeoTime")) {
-      return vocabulary + "/export"; // the export of its release (1.0.0) is not found
+    if (name.equals("GeoTime") || name.equals("eventType")) {
+      return vocabulary + "/export"; // the export of their release is not found
     }
     try {
       return Terms.MAPPER
