@@ -11,6 +11,7 @@
     <modelVersion>4.0.0</modelVersion>
     <artifactId>spark-jobs</artifactId>
     <properties>
+    <spark-runtime-jackson.version>2.15.2</spark-runtime-jackson.version>
         <!-- Ensure Java 17 is used so text blocks are supported -->
         <maven.compiler.source>17</maven.compiler.source>
         <maven.compiler.target>17</maven.compiler.target>
@@ -287,6 +288,14 @@
             <artifactId>hdfs-tables</artifactId>
         </dependency>
         <dependency>
+            <groupId>org.gbif.occurrence</groupId>
+            <artifactId>occurrence-es-mapping</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>co.elastic.clients</groupId>
+            <artifactId>elasticsearch-java</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.gbif</groupId>
             <artifactId>gbif-api</artifactId>
             <exclusions>
@@ -368,6 +377,13 @@
             <artifactId>jackson-datatype-jsr310</artifactId>
             <version>${jackson.version}</version>
             <scope>provided</scope>
+        </dependency>
+        <!-- not in the Spark image, bundled: its version must be the jackson-databind of the image
+             (/stackable/spark/jars, 2.15.2 for Spark 3.5.1), a newer module fails against it -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.module</groupId>
+            <artifactId>jackson-module-blackbird</artifactId>
+            <version>${spark-runtime-jackson.version}</version>
         </dependency>
         <dependency>
             <groupId>com.fasterxml.jackson.module</groupId>

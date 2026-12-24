@@ -10,4 +10,7 @@ public class DeleteByQueryTask implements Serializable {
 
   private boolean completed;
   private long recordsDeleted;
+
+  /** Documents that couldn't be deleted, e.g. because of shard failures */
+  private int failures;
 }
