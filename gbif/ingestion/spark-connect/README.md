@@ -93,6 +93,8 @@ the executors. Set the dataset and paths in its `args`, then build, copy the jar
 ./run.sh
 ```
 
+`manifest-prod.yaml` and `run-prod.sh` do the same on the production cluster, for iNaturalist.
+
 It needs the Secret `geocode-ws-db`, described in
 [spark-reprocess](https://github.com/timrobertson100/spark-reprocess#database-credentials-one-time-per-namespace).
 Or submit it to any cluster using Java 17, with the same arguments as above except `--spark`:
