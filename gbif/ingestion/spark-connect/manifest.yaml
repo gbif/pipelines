@@ -99,7 +99,7 @@ spec:
     # Spark's CPU limit is higher, as its first and last steps use all they get while the sidecars idle.
     # spark.executor.cores is the number of concurrent tasks, each making one request at a time.
     # The spark container's memory limit is spark.executor.memory + spark.executor.memoryOverhead
-    # (12Gi). executor.config.resources below is kept at the pod total (32Gi).
+    # (12Gi). executor.config.resources below is kept at the pod total (34Gi).
     "spark.executor.cores": "14"
     "spark.task.cpus": "1"
     "spark.kubernetes.executor.request.cores": "4"
@@ -235,18 +235,17 @@ spec:
                 value: "1"
               - name: GEOCODE_DB_POOL_MIN
                 value: "1"
-              # Heap follows the container limit: 80% of 12Gi = 9.6Gi. The live heap after GC of 2.0.7-x is
-              # ~4.5 GiB (measured in spark-geocode on test, and in production executors under load). In
-              # production at 12Gi the JVM used up to 9.7 GiB, ~2.3 GiB below the limit.
+              # Heap follows the container limit: 68% of 14Gi = 9.5Gi. With 1.3M records the container used
+              # 10.5 GiB that can't be freed, so the rest is headroom for longer runs.
               - name: JAVA_OPTS
-                value: "-XX:MaxRAMPercentage=80 -XX:+ExitOnOutOfMemoryError"
+                value: "-XX:MaxRAMPercentage=68 -XX:+ExitOnOutOfMemoryError"
             resources:
               requests:
                 cpu: "8"
-                memory: 12Gi
+                memory: 14Gi
               limits:
                 cpu: "16"
-                memory: 12Gi
+                memory: 14Gi
             volumeMounts:
               - name: geocode-layers
                 mountPath: /data/layers
@@ -299,8 +298,8 @@ spec:
           min: "4"
           max: "16"
         memory:
-          # Pod total: Spark executor (12Gi) + geocode-ws (12Gi) + matching-ws (8Gi)
-          limit: "32Gi"
+          # Pod total: Spark executor (12Gi) + geocode-ws (14Gi) + matching-ws (8Gi)
+          limit: "34Gi"
       logging:
         enableVectorAgent: true
         containers:
