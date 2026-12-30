@@ -102,6 +102,8 @@ spark-submit --master <master> --packages org.apache.spark:spark-avro_2.12:3.5.6
   --class org.gbif.pipelines.connect.InterpretJob spark-connect-*-shaded.jar --dataset=<dataset key> ...
 ```
 
+The Spark UI describes each job by its step, named as the folders in `<output>-stages/`.
+
 ### Arguments
 
 - `--input` and `--output` are read and written by Spark, not by a Spark Connect client.

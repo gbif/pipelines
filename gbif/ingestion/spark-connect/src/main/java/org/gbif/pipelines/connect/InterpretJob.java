@@ -105,11 +105,14 @@ public class InterpretJob {
               DataTypes.StringType);
 
       if (args.containsKey("events")) {
-        interpretEvents(
+        Dataset<Row> events =
+            interpretEvents(
                 spark,
                 args.get("input"),
                 new EventTerms(vocabularies),
-                args.get("events") + "-stages/")
+                args.get("events") + "-stages/");
+        describe(spark, "event table");
+        events
             .map(new EventTable(metadata), Encoders.bean(EventHdfsRecord.class))
             .write()
             .option("compression", "zstd")
@@ -127,6 +130,7 @@ public class InterpretJob {
           interpreted
               .map(new FlatTable(metadata), Encoders.bean(OccurrenceHdfsRecord.class))
               .toDF();
+      describe(spark, "occurrence table");
       FlatTable.withClassifications(table, map(args.get("classifications")))
           .write()
           .option("compression", "zstd")
@@ -287,7 +291,21 @@ public class InterpretJob {
     return Arrays.stream(names).map(functions::col).toArray(Column[]::new);
   }
 
+  /**
+   * Names the next jobs in the Spark UI. Only a submitted job can: a Spark Connect server uses its
+   * own descriptions, and its client has no SparkContext to compile this with.
+   */
+  private static void describe(SparkSession spark, String step) {
+    try {
+      Object context = spark.getClass().getMethod("sparkContext").invoke(spark);
+      context.getClass().getMethod("setJobDescription", String.class).invoke(context, step);
+    } catch (ReflectiveOperationException e) {
+      // On Spark Connect
+    }
+  }
+
   static Dataset<Row> save(Dataset<Row> rows, String path) {
+    describe(rows.sparkSession(), path.substring(path.lastIndexOf('/') + 1));
     rows.write().mode(SaveMode.Overwrite).parquet(path);
     return rows.sparkSession().read().parquet(path);
   }
